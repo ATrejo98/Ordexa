@@ -1,0 +1,2198 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import ModalShell from './components/ModalShell.svelte';
+  import SmartFilterDropdown, { type FilterOption } from './SmartFilterDropdown.svelte';
+  import { matchesSmartFilter, sanitizeHexColor } from './filterUtils';
+  import {
+    fetchAccessLevels,
+    createAccessLevel,
+    updateAccessLevel,
+    deleteAccessLevel,
+    fetchUsers,
+    createUser,
+    updateUser,
+    deleteUser,
+    fetchBases,
+    fetchSystems,
+  } from './api';
+  import { isValidUsernameFormat, sanitizeUsernameInput } from './username';
+  import { formatLastLogin } from './dateFormat';
+  import type {
+    AccessLevel,
+    AuthUserProfile,
+    Base,
+    ExternalSystem,
+    RolePermissions,
+    UserAccountView,
+  } from './types';
+
+  interface Props {
+    isDarkMode: boolean;
+    currentUser: AuthUserProfile;
+    bases: Base[];
+    notify: (
+      msg: string,
+      type?: 'success' | 'error' | 'info' | 'warning',
+      title?: string
+    ) => void;
+    onRequestConfirm: (
+      title: string,
+      message: string,
+      onConfirm: () => Promise<void>,
+      options?: { countdownLabel?: string; actionLabel?: string; busyLabel?: string }
+    ) => void;
+    onProfileRefresh?: () => Promise<void>;
+  }
+
+  let { isDarkMode, currentUser, bases, notify, onRequestConfirm, onProfileRefresh }: Props = $props();
+
+  type SecuritySubtab = 'users' | 'levels';
+  let activeSubtab = $state<SecuritySubtab>('users');
+
+  let levels = $state<AccessLevel[]>([]);
+  let users = $state<UserAccountView[]>([]);
+  let localBases = $state<Base[]>([]);
+  let localSystems = $state<ExternalSystem[]>([]);
+  let loading = $state<boolean>(false);
+
+  const DASHBOARD_TAB_PERM_DEFS: Array<{
+    key: keyof RolePermissions;
+    label: string;
+    short: string;
+    desc: string;
+  }> = [
+    { key: 'can_view_dashboard_general', label: 'General', short: 'General', desc: 'KPIs globales y resumen por estado ENSE' },
+    { key: 'can_view_dashboard_order_types', label: 'Tipos de Orden', short: 'Tipos', desc: 'Desglose por categorías y labores JANTRAR' },
+    { key: 'can_view_dashboard_zones', label: 'Zonas y Bases', short: 'Zonas', desc: 'Incidencia por colonias, sectores y bases' },
+    { key: 'can_view_dashboard_technicians', label: 'Productividad Técnicos', short: 'Técnicos', desc: 'Metas diarias, cumplimiento y rutas' },
+    { key: 'can_view_dashboard_recurrence', label: 'Reincidencia (> 1 OT)', short: 'Reincidencia', desc: 'Clientes recurrentes, días entre OTs y secuencias' },
+    { key: 'can_view_dashboard_warranties', label: 'Auditoría de Garantías', short: 'Garantías', desc: 'Clasificar garantías reales, no aplica y ocultas' },
+  ];
+
+  const CATALOG_SUB_PERM_DEFS: Array<{
+    key: keyof RolePermissions;
+    label: string;
+    short: string;
+    desc: string;
+  }> = [
+    { key: 'can_manage_catalog_technicians', label: 'Técnicos de Campo', short: 'Técnicos', desc: 'Crear, editar y gestionar técnicos y cupos' },
+    { key: 'can_manage_catalog_companies', label: 'Empresas / Proveedores', short: 'Empresas', desc: 'Registrar contratistas y reglas por empresa' },
+    { key: 'can_manage_catalog_order_types', label: 'Tipos de Orden (Labores)', short: 'Tipos OT', desc: 'Homologar tipos de orden y categorías JANTRAR' },
+    { key: 'can_manage_catalog_mct_statuses', label: 'Situaciones MCT', short: 'Situaciones', desc: 'Configurar estados operativos internos de seguimiento' },
+  ];
+
+  const DASHBOARD_TAB_KEYS = DASHBOARD_TAB_PERM_DEFS.map(d => d.key);
+  const CATALOG_SUB_KEYS = CATALOG_SUB_PERM_DEFS.map(d => d.key);
+
+  const MODULAR_PERMISSION_DEFS: Array<{
+    key: keyof RolePermissions;
+    label: string;
+    short: string;
+    desc: string;
+    group: 'ops' | 'admin';
+    ownerOnly?: boolean;
+  }> = [
+    { key: 'can_view_dashboard', label: 'Dashboard Estadístico', short: 'Dashboard', desc: 'Acceso general y pestañas estadísticas configurables', group: 'ops' },
+    { key: 'can_view_import', label: 'Ingestión de Órdenes', short: 'Ingestión', desc: 'Cargar y previsualizar archivos Excel', group: 'ops' },
+    { key: 'can_view_technicians_monitor', label: 'Monitoreo de Técnicos', short: 'Monitoreo', desc: 'Disponibilidad y carga en vivo', group: 'ops' },
+    { key: 'can_view_coverage_map', label: 'Ver Mapa de Cobertura', short: 'Ver Mapa', desc: 'Consultar sectores y colonias', group: 'ops' },
+    { key: 'can_edit_coverage_map', label: 'Modificar Mapa de Cobertura', short: 'Editar Mapa', desc: 'Dibujar polígonos, pines KML/colonias', group: 'ops' },
+    { key: 'can_move_out_of_ense', label: 'Mover Fuera de ENSE', short: 'Fuera ENSE', desc: 'Trasladar o reincorporar órdenes de ENSE', group: 'ops' },
+    { key: 'can_delete_orders', label: 'Eliminar Órdenes de Trabajo', short: 'Eliminar OT', desc: 'Borrado definitivo de órdenes de trabajo (solo Gerencia)', group: 'ops', ownerOnly: true },
+    { key: 'can_view_catalogs_masters', label: 'Catálogos Maestros', short: 'Catálogos', desc: 'Sub-catálogos operativos configurables (acceso y creación)', group: 'admin' },
+    { key: 'can_view_governance', label: 'Consultar Gobernanza (Solo Lectura)', short: 'Ver Gobernanza', desc: 'Visualizar sistemas, homologaciones, SLA y reglas sin modificar configuraciones globales', group: 'admin' },
+    { key: 'can_manage_governance', label: 'Administrar Gobernanza Global', short: 'Admin. Gobernanza', desc: 'Exclusivo Gerencia / Dueño (rango 100 + Todas las Bases/Sistemas): editar sistemas, bases, SLA y reglas', group: 'admin', ownerOnly: true },
+    { key: 'can_view_activity_logs', label: 'Logs de Actividad (SmartOLT)', short: 'Logs Sistema', desc: 'Panel general e historial de movimientos por agente', group: 'admin' },
+  ];
+
+  const OPERATIVE_ONLY_DEFS = MODULAR_PERMISSION_DEFS.filter(
+    d => d.group === 'ops' && d.key !== 'can_view_dashboard'
+  );
+  const ADMIN_EXTRA_DEFS = MODULAR_PERMISSION_DEFS.filter(
+    d => d.group === 'admin' && d.key !== 'can_view_catalogs_masters'
+  );
+
+  function defaultPermsForRank(rank: number): RolePermissions {
+    const dashOn = rank >= 50;
+    const catOn = rank >= 80;
+    const isOwner = rank >= 100;
+    return {
+      can_view_dashboard: dashOn,
+      can_view_dashboard_general: dashOn,
+      can_view_dashboard_order_types: dashOn,
+      can_view_dashboard_zones: dashOn,
+      can_view_dashboard_technicians: dashOn,
+      can_view_dashboard_recurrence: dashOn,
+      can_view_dashboard_warranties: dashOn,
+      can_view_import: true,
+      can_view_technicians_monitor: true,
+      can_view_coverage_map: true,
+      can_edit_coverage_map: rank >= 50,
+      can_move_out_of_ense: rank >= 50,
+      can_delete_orders: isOwner,
+      can_view_catalogs_masters: catOn,
+      can_manage_catalog_technicians: catOn,
+      can_manage_catalog_companies: catOn,
+      can_manage_catalog_order_types: catOn,
+      can_manage_catalog_mct_statuses: catOn,
+      can_view_governance: isOwner,
+      can_manage_governance: isOwner,
+      can_view_activity_logs: rank >= 80,
+    };
+  }
+
+  function extractLevelPerms(lvl: AccessLevel): RolePermissions {
+    const def = defaultPermsForRank(lvl.hierarchy_rank);
+    const raw = lvl.permissions || {};
+    const boolOr = (k: keyof RolePermissions, fallback: boolean) =>
+      typeof raw[k] === 'boolean' ? Boolean(raw[k]) : fallback;
+    const dashMaster = boolOr('can_view_dashboard', def.can_view_dashboard);
+    const catMaster = boolOr('can_view_catalogs_masters', def.can_view_catalogs_masters);
+    const isOwner = lvl.hierarchy_rank >= 100;
+    return {
+      can_view_dashboard: dashMaster,
+      can_view_dashboard_general: dashMaster && boolOr('can_view_dashboard_general', dashMaster),
+      can_view_dashboard_order_types: dashMaster && boolOr('can_view_dashboard_order_types', dashMaster),
+      can_view_dashboard_zones: dashMaster && boolOr('can_view_dashboard_zones', dashMaster),
+      can_view_dashboard_technicians: dashMaster && boolOr('can_view_dashboard_technicians', dashMaster),
+      can_view_dashboard_recurrence: dashMaster && boolOr('can_view_dashboard_recurrence', dashMaster),
+      can_view_dashboard_warranties: dashMaster && boolOr('can_view_dashboard_warranties', dashMaster),
+      can_view_import: boolOr('can_view_import', def.can_view_import),
+      can_view_technicians_monitor: boolOr('can_view_technicians_monitor', def.can_view_technicians_monitor),
+      can_view_coverage_map: boolOr('can_view_coverage_map', def.can_view_coverage_map),
+      can_edit_coverage_map: boolOr('can_edit_coverage_map', def.can_edit_coverage_map),
+      can_move_out_of_ense: boolOr('can_move_out_of_ense', def.can_move_out_of_ense),
+      can_delete_orders: isOwner ? boolOr('can_delete_orders', Boolean(def.can_delete_orders)) : false,
+      can_view_catalogs_masters: catMaster,
+      can_manage_catalog_technicians: catMaster && boolOr('can_manage_catalog_technicians', catMaster),
+      can_manage_catalog_companies: catMaster && boolOr('can_manage_catalog_companies', catMaster),
+      can_manage_catalog_order_types: catMaster && boolOr('can_manage_catalog_order_types', catMaster),
+      can_manage_catalog_mct_statuses: catMaster && boolOr('can_manage_catalog_mct_statuses', catMaster),
+      can_view_governance: boolOr('can_view_governance', def.can_view_governance) || (isOwner && boolOr('can_manage_governance', Boolean(def.can_manage_governance ?? def.can_view_governance))),
+      can_manage_governance: isOwner
+        ? (boolOr('can_view_governance', def.can_view_governance) &&
+            boolOr('can_manage_governance', Boolean(def.can_manage_governance ?? def.can_view_governance)))
+        : false,
+      can_view_activity_logs: boolOr('can_view_activity_logs', def.can_view_activity_logs),
+    };
+  }
+
+  function countEnabledPerms(perms: RolePermissions, keys: Array<keyof RolePermissions>): number {
+    return keys.filter(k => Boolean(perms[k])).length;
+  }
+
+  function togglePermSubgroup(
+    masterKey: 'can_view_dashboard' | 'can_view_catalogs_masters',
+    subKeys: Array<keyof RolePermissions>,
+    subKey: keyof RolePermissions | 'MASTER',
+    checked: boolean
+  ) {
+    const next: RolePermissions = { ...levelPerms };
+    if (subKey === 'MASTER') {
+      (next as any)[masterKey] = checked;
+      for (const k of subKeys) {
+        if (!checked) {
+          (next as any)[k] = false;
+        } else if (subKeys.every(sk => !next[sk])) {
+          (next as any)[k] = Boolean(currentUser.permissions?.[k] ?? true);
+        }
+      }
+      if (checked && subKeys.every(sk => !next[sk])) {
+        for (const k of subKeys) {
+          (next as any)[k] = Boolean(currentUser.permissions?.[k] ?? true);
+        }
+      }
+    } else {
+      (next as any)[subKey] = checked;
+      (next as any)[masterKey] = subKeys.some(sk => Boolean((next as any)[sk]));
+    }
+    levelPerms = next;
+  }
+
+  // Filtros de Usuarios (SmartOLT Incluir / Excluir)
+  let userSearch = $state<string>('');
+  let filterRoleIds = $state<Set<string>>(new Set());
+  let roleFilterMode = $state<'include' | 'exclude'>('include');
+  let filterBaseScopes = $state<Set<string>>(new Set());
+  let baseScopeFilterMode = $state<'include' | 'exclude'>('include');
+  let filterStatuses = $state<Set<string>>(new Set());
+  let statusFilterMode = $state<'include' | 'exclude'>('include');
+
+  // Modal de Nivel de Acceso
+  let isLevelModalOpen = $state<boolean>(false);
+  let editingLevel = $state<AccessLevel | null>(null);
+  let levelName = $state<string>('');
+  let levelCode = $state<string>('');
+  let levelDepartment = $state<string>('ENSE');
+  let levelCompanyScope = $state<string>('Cablenet / ENSE');
+  let levelRank = $state<number>(40);
+  let levelColor = $state<string>('#0EA5E9');
+  let levelDesc = $state<string>('');
+  let levelCanViewSecurity = $state<boolean>(false);
+  let levelCanManageRoles = $state<boolean>(false);
+  let levelCanManageUsers = $state<boolean>(false);
+  let levelCanAssignBases = $state<boolean>(false);
+  let levelIsActive = $state<boolean>(true);
+  let levelPerms = $state<RolePermissions>(defaultPermsForRank(40));
+  let savingLevel = $state<boolean>(false);
+
+  // Modal de Usuario
+  let isUserModalOpen = $state<boolean>(false);
+  let editingUser = $state<UserAccountView | null>(null);
+  let uFullName = $state<string>('');
+  let uUsername = $state<string>('');
+  let uEmail = $state<string>('');
+  let uPhone = $state<string>('');
+  let uRoleId = $state<string>('');
+  let uJobTitle = $state<string>('');
+  let uDepartment = $state<string>('');
+  let uPassword = $state<string>('');
+  let uShowPassword = $state<boolean>(false);
+  let uAllBases = $state<boolean>(false);
+  let uSelectedBaseIds = $state<string[]>([]);
+  let uAllSystems = $state<boolean>(false);
+  let uSelectedSystemIds = $state<string[]>([]);
+  let uIsActive = $state<boolean>(true);
+  let uMustChangePassword = $state<boolean>(false);
+  let savingUser = $state<boolean>(false);
+
+  const COLOR_PRESETS = [
+    '#7C3AED',
+    '#0EA5E9',
+    '#0080FF',
+    '#10B981',
+    '#F59E0B',
+    '#EF4444',
+    '#EC4899',
+    '#6366F1',
+  ];
+
+  let effectiveBases = $derived(bases.length > 0 ? bases : localBases);
+
+  let roleFilterOptions = $derived<FilterOption[]>(
+    levels.map(lvl => ({
+      id: lvl.id,
+      label: lvl.name,
+      sublabel: `Autoridad ${lvl.hierarchy_rank}`,
+      color: lvl.color_hex,
+    }))
+  );
+
+  let baseScopeFilterOptions = $derived<FilterOption[]>([
+    { id: 'GLOBAL', label: 'Alcance Global', sublabel: 'Todas las Bases' },
+    { id: 'RESTRICTED', label: 'Restringidos por Base', sublabel: 'Solo bases asignadas' },
+    ...effectiveBases.map(b => ({
+      id: b.id,
+      label: b.name,
+      sublabel: b.code,
+    })),
+  ]);
+
+  const STATUS_FILTER_OPTIONS: FilterOption[] = [
+    { id: 'ACTIVE', label: 'Cuentas Activas', color: '#10B981' },
+    { id: 'INACTIVE', label: 'Cuentas Desactivadas', color: '#EF4444' },
+  ];
+
+  let assignableLevels = $derived(
+    levels.filter(
+      l =>
+        l.is_active &&
+        (currentUser.hierarchy_rank >= 100
+          ? l.hierarchy_rank <= currentUser.hierarchy_rank
+          : l.hierarchy_rank < currentUser.hierarchy_rank)
+    )
+  );
+
+  let filteredUsers = $derived(
+    users.filter(u => {
+      if (userSearch.trim()) {
+        const q = userSearch.trim().toLowerCase();
+        const match =
+          u.full_name.toLowerCase().includes(q) ||
+          u.username.toLowerCase().includes(q) ||
+          (u.email || '').toLowerCase().includes(q) ||
+          (u.job_title || '').toLowerCase().includes(q) ||
+          u.department.toLowerCase().includes(q) ||
+          u.role_name.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      if (!matchesSmartFilter(filterRoleIds, roleFilterMode, u.role_id, false)) return false;
+      if (!matchesSmartFilter(filterStatuses, statusFilterMode, u.is_active ? 'ACTIVE' : 'INACTIVE')) return false;
+      if (filterBaseScopes.size > 0) {
+        const anyScopeMatch = Array.from(filterBaseScopes).some(tok => {
+          if (tok === 'GLOBAL') return u.all_bases;
+          if (tok === 'RESTRICTED') return !u.all_bases;
+          return u.all_bases || u.assigned_bases.some(b => b.id === tok);
+        });
+        if (baseScopeFilterMode === 'exclude' ? anyScopeMatch : !anyScopeMatch) {
+          return false;
+        }
+      }
+      return true;
+    })
+  );
+
+  let activeUsersCount = $derived(users.filter(u => u.is_active).length);
+  let restrictedBaseUsersCount = $derived(users.filter(u => !u.all_bases).length);
+  let totalActiveSessions = $derived(
+    users.reduce((acc, u) => acc + (u.active_sessions_count || 0), 0)
+  );
+
+  function canAdminTargetRank(targetRank: number): boolean {
+    if (currentUser.hierarchy_rank >= 100) {
+      return targetRank <= currentUser.hierarchy_rank;
+    }
+    return targetRank < currentUser.hierarchy_rank;
+  }
+
+  function canEditUserRow(u: UserAccountView): boolean {
+    if (!currentUser.can_manage_users) return false;
+    if (u.id === currentUser.id) return true;
+    return canAdminTargetRank(u.hierarchy_rank);
+  }
+
+  function canEditLevelRow(lvl: AccessLevel): boolean {
+    if (!currentUser.can_manage_roles) return false;
+    if (currentUser.hierarchy_rank >= 100) return true;
+    return lvl.hierarchy_rank < currentUser.hierarchy_rank;
+  }
+
+  async function loadAllData() {
+    loading = true;
+    try {
+      const [lvls, usrs, syss] = await Promise.all([
+        fetchAccessLevels(),
+        fetchUsers(),
+        fetchSystems().catch(() => []),
+      ]);
+      levels = lvls;
+      users = usrs;
+      localSystems = syss.filter(s => s.is_active);
+      if (bases.length === 0) {
+        localBases = await fetchBases();
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Error cargando módulo de seguridad', 'error', 'Accesos y Usuarios');
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(() => {
+    void loadAllData();
+  });
+
+  // === ACCIONES NIVELES DE ACCESO ===
+
+  function openCreateLevelModal() {
+    editingLevel = null;
+    levelName = '';
+    levelCode = '';
+    levelDepartment = 'ENSE';
+    levelCompanyScope = 'Cablenet / ENSE';
+    levelRank = Math.min(40, Math.max(10, currentUser.hierarchy_rank - 10));
+    levelColor = '#0EA5E9';
+    levelDesc = '';
+    levelCanViewSecurity = false;
+    levelCanManageRoles = false;
+    levelCanManageUsers = false;
+    levelCanAssignBases = false;
+    levelIsActive = true;
+    levelPerms = defaultPermsForRank(levelRank);
+    isLevelModalOpen = true;
+  }
+
+  function openEditLevelModal(lvl: AccessLevel) {
+    editingLevel = lvl;
+    levelName = lvl.name;
+    levelCode = lvl.code;
+    levelDepartment = lvl.department;
+    levelCompanyScope = lvl.company_scope;
+    levelRank = lvl.hierarchy_rank;
+    levelColor = lvl.color_hex || '#0EA5E9';
+    levelDesc = lvl.description || '';
+    levelCanViewSecurity = lvl.can_view_security_module;
+    levelCanManageRoles = lvl.can_manage_roles;
+    levelCanManageUsers = lvl.can_manage_users;
+    levelCanAssignBases = lvl.can_assign_bases;
+    levelIsActive = lvl.is_active;
+    levelPerms = extractLevelPerms(lvl);
+    isLevelModalOpen = true;
+  }
+
+  async function handleSaveLevel(e: SubmitEvent) {
+    e.preventDefault();
+    if (levelName.trim().length < 2) {
+      notify('El nombre del nivel/puesto es obligatorio.', 'warning', 'Validación');
+      return;
+    }
+    const numericRank = Number(levelRank);
+    const isOwnerRank = numericRank >= 100;
+    const anyDashTab = DASHBOARD_TAB_KEYS.some(k => Boolean(levelPerms[k]));
+    const dashMaster = Boolean(levelPerms.can_view_dashboard) && anyDashTab;
+    const anyCatSub = CATALOG_SUB_KEYS.some(k => Boolean(levelPerms[k]));
+    const catMaster = Boolean(levelPerms.can_view_catalogs_masters) && anyCatSub;
+    const sanitizedPerms: RolePermissions = {
+      ...levelPerms,
+      can_view_dashboard: dashMaster,
+      can_view_dashboard_general: dashMaster && Boolean(levelPerms.can_view_dashboard_general),
+      can_view_dashboard_order_types: dashMaster && Boolean(levelPerms.can_view_dashboard_order_types),
+      can_view_dashboard_zones: dashMaster && Boolean(levelPerms.can_view_dashboard_zones),
+      can_view_dashboard_technicians: dashMaster && Boolean(levelPerms.can_view_dashboard_technicians),
+      can_view_dashboard_recurrence: dashMaster && Boolean(levelPerms.can_view_dashboard_recurrence),
+      can_view_dashboard_warranties: dashMaster && Boolean(levelPerms.can_view_dashboard_warranties),
+      can_view_catalogs_masters: catMaster,
+      can_manage_catalog_technicians: catMaster && Boolean(levelPerms.can_manage_catalog_technicians),
+      can_manage_catalog_companies: catMaster && Boolean(levelPerms.can_manage_catalog_companies),
+      can_manage_catalog_order_types: catMaster && Boolean(levelPerms.can_manage_catalog_order_types),
+      can_manage_catalog_mct_statuses: catMaster && Boolean(levelPerms.can_manage_catalog_mct_statuses),
+      can_delete_orders: isOwnerRank ? Boolean(levelPerms.can_delete_orders) : false,
+      can_view_governance: Boolean(levelPerms.can_view_governance) || (isOwnerRank && Boolean(levelPerms.can_manage_governance)),
+      can_manage_governance:
+        isOwnerRank && Boolean(levelPerms.can_view_governance) && Boolean(levelPerms.can_manage_governance),
+    };
+    savingLevel = true;
+    try {
+      if (editingLevel) {
+        await updateAccessLevel(editingLevel.id, {
+          name: levelName.trim(),
+          code: editingLevel.is_system ? undefined : levelCode.trim() || undefined,
+          department: levelDepartment.trim() || 'ENSE',
+          company_scope: levelCompanyScope.trim() || 'Cablenet / ENSE',
+          hierarchy_rank: numericRank,
+          color_hex: levelColor,
+          description: levelDesc.trim() || null,
+          can_view_security_module: levelCanViewSecurity,
+          can_manage_roles: levelCanManageRoles,
+          can_manage_users: levelCanManageUsers,
+          can_assign_bases: levelCanAssignBases,
+          is_active: levelIsActive,
+          permissions: sanitizedPerms,
+        });
+        notify(`Nivel "${levelName.trim()}" actualizado.`, 'success', 'Nivel Actualizado');
+      } else {
+        await createAccessLevel({
+          name: levelName.trim(),
+          code: levelCode.trim() || undefined,
+          department: levelDepartment.trim() || 'ENSE',
+          company_scope: levelCompanyScope.trim() || 'Cablenet / ENSE',
+          hierarchy_rank: numericRank,
+          color_hex: levelColor,
+          description: levelDesc.trim() || null,
+          can_view_security_module: levelCanViewSecurity,
+          can_manage_roles: levelCanManageRoles,
+          can_manage_users: levelCanManageUsers,
+          can_assign_bases: levelCanAssignBases,
+          is_active: levelIsActive,
+          permissions: sanitizedPerms,
+        });
+        notify(`Nivel "${levelName.trim()}" creado correctamente.`, 'success', 'Nuevo Nivel Modular');
+      }
+      isLevelModalOpen = false;
+      await loadAllData();
+      if (onProfileRefresh) await onProfileRefresh();
+    } catch (err: any) {
+      notify(err?.message || 'No se pudo guardar el nivel de acceso', 'error', 'Error');
+    } finally {
+      savingLevel = false;
+    }
+  }
+
+  function handleDeleteLevel(lvl: AccessLevel) {
+    if (lvl.is_system || lvl.users_count > 0) return;
+    onRequestConfirm(
+      `¿Eliminar nivel "${lvl.name}"?`,
+      `Se eliminará permanentemente el nivel modular "${lvl.name}" (${lvl.code}). Asegúrate de que no lo necesites antes de confirmar.`,
+      async () => {
+        await deleteAccessLevel(lvl.id);
+        notify(`Nivel "${lvl.name}" eliminado.`, 'success', 'Nivel Eliminado');
+        await loadAllData();
+      }
+    );
+  }
+
+  // === ACCIONES USUARIOS Y ALCANCE DE BASES ===
+
+  function handleRoleSelectChange(roleId: string) {
+    uRoleId = roleId;
+    const found = levels.find(l => l.id === roleId);
+    if (found && !editingUser) {
+      uJobTitle = found.name;
+      uDepartment = found.department;
+      // Sugerir alcance global automáticamente para Gerencia, restringido para operación MCT
+      if (found.hierarchy_rank >= 100 && currentUser.all_bases) {
+        uAllBases = true;
+      }
+      if (found.hierarchy_rank >= 100 && currentUser.all_systems) {
+        uAllSystems = true;
+      }
+    }
+  }
+
+  function openCreateUserModal() {
+    editingUser = null;
+    const defaultRole =
+      assignableLevels.find(l => l.code === 'OFICIAL_MCT') ||
+      assignableLevels[assignableLevels.length - 1] ||
+      assignableLevels[0];
+    uFullName = '';
+    uUsername = '';
+    uEmail = '';
+    uPhone = '';
+    uRoleId = defaultRole?.id || '';
+    uJobTitle = defaultRole?.name || '';
+    uDepartment = defaultRole?.department || 'ENSE';
+    uPassword = '';
+    uShowPassword = false;
+    uAllBases = false;
+    uSelectedBaseIds =
+      effectiveBases.length === 1 ? [effectiveBases[0].id] : [];
+    uAllSystems = false;
+    uSelectedSystemIds =
+      localSystems.length === 1 ? [localSystems[0].id] : [];
+    uIsActive = true;
+    uMustChangePassword = false;
+    isUserModalOpen = true;
+  }
+
+  function openEditUserModal(u: UserAccountView) {
+    editingUser = u;
+    uFullName = u.full_name;
+    uUsername = sanitizeUsernameInput(u.username);
+    uEmail = u.email || '';
+    uPhone = u.phone || '';
+    uRoleId = u.role_id;
+    uJobTitle = u.job_title || u.role_name;
+    uDepartment = u.department;
+    uPassword = '';
+    uShowPassword = false;
+    uAllBases = u.all_bases;
+    uSelectedBaseIds = u.assigned_bases.map(b => b.id);
+    uAllSystems = u.all_systems;
+    uSelectedSystemIds = (u.assigned_systems || []).map(s => s.id);
+    uIsActive = u.is_active;
+    uMustChangePassword = u.must_change_password;
+    isUserModalOpen = true;
+  }
+
+  function toggleBaseSelection(baseId: string) {
+    if (!currentUser.can_assign_bases) return;
+    if (uSelectedBaseIds.includes(baseId)) {
+      uSelectedBaseIds = uSelectedBaseIds.filter(id => id !== baseId);
+    } else {
+      uSelectedBaseIds = [...uSelectedBaseIds, baseId];
+    }
+  }
+
+  function toggleSystemSelection(systemId: string) {
+    if (!currentUser.can_assign_bases) return;
+    if (uSelectedSystemIds.includes(systemId)) {
+      uSelectedSystemIds = uSelectedSystemIds.filter(id => id !== systemId);
+    } else {
+      uSelectedSystemIds = [...uSelectedSystemIds, systemId];
+    }
+  }
+
+  async function handleSaveUser(e: SubmitEvent) {
+    e.preventDefault();
+    const cleanUsername = sanitizeUsernameInput(uUsername);
+    uUsername = cleanUsername;
+
+    if (uFullName.trim().length < 2) {
+      notify('El nombre completo es obligatorio.', 'warning', 'Validación');
+      return;
+    }
+    if (!isValidUsernameFormat(cleanUsername)) {
+      notify(
+        'El usuario debe tener entre 3 y 60 letras mayúsculas (A-Z), sin números, espacios ni signos.',
+        'warning',
+        'Validación'
+      );
+      return;
+    }
+    if (!uRoleId) {
+      notify('Selecciona un Nivel de Acceso.', 'warning', 'Validación');
+      return;
+    }
+    if (!editingUser && uPassword.trim().length === 0) {
+      notify('La contraseña inicial no puede estar vacía ni contener solo espacios.', 'warning', 'Validación');
+      return;
+    }
+    if (!editingUser && [...uPassword].length < 8) {
+      notify('Ingresa una contraseña inicial de al menos 8 caracteres (puedes usar una frase segura).', 'warning', 'Validación');
+      return;
+    }
+    if (editingUser && uPassword.length > 0 && uPassword.trim().length === 0) {
+      notify('La nueva contraseña no puede consistir únicamente en espacios.', 'warning', 'Validación');
+      return;
+    }
+    if (editingUser && uPassword.length > 0 && [...uPassword].length < 8) {
+      notify('La nueva contraseña debe tener al menos 8 caracteres.', 'warning', 'Validación');
+      return;
+    }
+    if (!uAllBases && uSelectedBaseIds.length === 0) {
+      notify(
+        'Para evitar fugas de información, selecciona al menos 1 Base permitida o activa "Todas las Bases".',
+        'warning',
+        'Alcance Territorial Requerido'
+      );
+      return;
+    }
+    if (!uAllSystems && uSelectedSystemIds.length === 0) {
+      notify(
+        'Selecciona al menos 1 Sistema Externo autorizado o marca "Todos los Sistemas".',
+        'warning',
+        'Alcance de Sistemas Requerido'
+      );
+      return;
+    }
+
+    savingUser = true;
+    try {
+      if (editingUser) {
+        await updateUser(editingUser.id, {
+          full_name: uFullName.trim(),
+          username: cleanUsername,
+          email: uEmail.trim() || '',
+          phone: uPhone.trim() || '',
+          role_id: uRoleId,
+          job_title: uJobTitle.trim() || uFullName.trim(),
+          department: uDepartment.trim() || undefined,
+          new_password: uPassword.length > 0 ? uPassword : undefined,
+          ...(currentUser.can_assign_bases
+            ? {
+                all_bases: uAllBases,
+                base_ids: uAllBases ? [] : uSelectedBaseIds,
+                all_systems: uAllSystems,
+                system_ids: uAllSystems ? [] : uSelectedSystemIds,
+              }
+            : {}),
+          is_active: uIsActive,
+          must_change_password: uMustChangePassword,
+        });
+        notify(`Usuario "${uFullName.trim()}" actualizado.`, 'success', 'Cuenta Actualizada');
+      } else {
+        await createUser({
+          full_name: uFullName.trim(),
+          username: cleanUsername,
+          email: uEmail.trim() || null,
+          phone: uPhone.trim() || null,
+          role_id: uRoleId,
+          job_title: uJobTitle.trim() || null,
+          department: uDepartment.trim() || null,
+          password: uPassword,
+          all_bases: uAllBases,
+          base_ids: uAllBases ? [] : uSelectedBaseIds,
+          all_systems: uAllSystems,
+          system_ids: uAllSystems ? [] : uSelectedSystemIds,
+          is_active: uIsActive,
+          must_change_password: uMustChangePassword,
+        });
+        notify(`Usuario "@${cleanUsername}" creado correctamente.`, 'success', 'Usuario Creado');
+      }
+      isUserModalOpen = false;
+      await loadAllData();
+      if (editingUser?.id === currentUser.id && onProfileRefresh) {
+        await onProfileRefresh();
+      }
+    } catch (err: any) {
+      notify(err?.message || 'No se pudo guardar el usuario', 'error', 'Error');
+    } finally {
+      savingUser = false;
+    }
+  }
+
+  async function handleToggleUserActive(u: UserAccountView) {
+    if (u.id === currentUser.id) return;
+    const nextState = !u.is_active;
+
+    if (!nextState) {
+      onRequestConfirm(
+        `¿Desactivar cuenta de ${u.full_name}?`,
+        `El usuario @${u.username} perderá el acceso de inmediato y se cerrarán todas sus sesiones activas.`,
+        async () => {
+          await updateUser(u.id, { is_active: false });
+          notify(`Cuenta "${u.full_name}" desactivada y sesiones revocadas.`, 'success', 'Cuenta Desactivada');
+          await loadAllData();
+        },
+        {
+          countdownLabel: 'Desactivar',
+          actionLabel: 'Confirmar desactivación',
+          busyLabel: 'Desactivando...',
+        }
+      );
+      return;
+    }
+
+    try {
+      await updateUser(u.id, { is_active: true });
+      notify(`Cuenta "${u.full_name}" reactivada.`, 'success', 'Estado Actualizado');
+      await loadAllData();
+    } catch (err: any) {
+      notify(err?.message || 'Error activando usuario', 'error', 'Error');
+    }
+  }
+
+  function handleDeleteUser(u: UserAccountView) {
+    if (u.id === currentUser.id) return;
+    onRequestConfirm(
+      `¿Eliminar usuario "${u.full_name}"?`,
+      `Se eliminará permanentemente la cuenta @${u.username} junto con sus permisos y sesiones. Si tiene bitácoras registradas, el sistema protegerá la auditoría.`,
+      async () => {
+        await deleteUser(u.id);
+        notify(`Usuario "${u.full_name}" eliminado.`, 'success', 'Usuario Eliminado');
+        await loadAllData();
+      }
+    );
+  }
+
+</script>
+
+<div class="w-full space-y-3">
+  <!-- BARRA SUPERIOR COMPACTA: PESTAÑAS + MÉTRICAS EN LÍNEA + ACCIONES -->
+  <div
+    class={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 ${
+      isDarkMode ? 'bg-[#0c1324] border-slate-800/80' : 'bg-white border-slate-200 shadow-xs'
+    }`}
+  >
+    <div class="flex items-center gap-1.5 flex-wrap">
+      <button
+        type="button"
+        onclick={() => (activeSubtab = 'users')}
+        class={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+          activeSubtab === 'users'
+            ? 'bg-[#0080FF] text-white shadow-sm shadow-blue-500/25'
+            : isDarkMode
+              ? 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+        }`}
+      >
+        <span>Usuarios y Alcance de Bases</span>
+        <span
+          class={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+            activeSubtab === 'users' ? 'bg-white/20 text-white' : 'bg-slate-500/20 text-slate-400'
+          }`}
+        >
+          {users.length}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onclick={() => (activeSubtab = 'levels')}
+        class={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+          activeSubtab === 'levels'
+            ? 'bg-[#0080FF] text-white shadow-sm shadow-blue-500/25'
+            : isDarkMode
+              ? 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+        }`}
+      >
+        <span>Niveles de Acceso (Modular)</span>
+        <span
+          class={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+            activeSubtab === 'levels' ? 'bg-white/20 text-white' : 'bg-slate-500/20 text-slate-400'
+          }`}
+        >
+          {levels.length}
+        </span>
+      </button>
+    </div>
+
+    <div class="flex items-center gap-2 flex-wrap">
+      <!-- Píldoras KPI compactas -->
+      <div class="hidden xl:flex items-center gap-1.5 text-[11px] font-medium">
+        <span
+          class={`px-2 py-1 rounded-md border flex items-center gap-1.5 ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+          }`}
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span>Activos: <strong class="font-mono">{activeUsersCount}/{users.length}</strong></span>
+        </span>
+        <span
+          class={`px-2 py-1 rounded-md border ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-700'
+          }`}
+          title="Cuentas limitadas a bases específicas"
+        >
+          Restringidas: <strong class="font-mono">{restrictedBaseUsersCount}</strong>
+        </span>
+        <span
+          class={`px-2 py-1 rounded-md border ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-700'
+          }`}
+        >
+          Sesiones: <strong class="font-mono">{totalActiveSessions}</strong>
+        </span>
+      </div>
+
+      <button
+        type="button"
+        onclick={loadAllData}
+        disabled={loading}
+        class={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+          isDarkMode
+            ? 'bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-800'
+            : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+        }`}
+      >
+        {loading ? 'Actualizando...' : 'Actualizar'}
+      </button>
+
+      {#if activeSubtab === 'levels' && currentUser.can_manage_roles}
+        <button
+          type="button"
+          onclick={openCreateLevelModal}
+          class="px-3 py-1.5 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold shadow-sm shadow-blue-500/25 cursor-pointer flex items-center gap-1"
+        >
+          <span>+ Nuevo Nivel</span>
+        </button>
+      {:else if activeSubtab === 'users' && currentUser.can_manage_users}
+        <button
+          type="button"
+          onclick={openCreateUserModal}
+          class="px-3 py-1.5 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold shadow-sm shadow-blue-500/25 cursor-pointer flex items-center gap-1"
+        >
+          <span>+ Nuevo Usuario</span>
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if activeSubtab === 'users'}
+    <!-- BARRA DE FILTROS DE USUARIOS -->
+    <div
+      class={`rounded-xl border p-3 grid grid-cols-1 md:grid-cols-4 gap-2.5 ${
+        isDarkMode ? 'bg-[#0c1324] border-slate-800/80' : 'bg-white border-slate-200'
+      }`}
+    >
+      <input
+        type="text"
+        bind:value={userSearch}
+        placeholder="Buscar por nombre, @usuario, puesto o área..."
+        class={`px-3 py-1.5 rounded-lg border text-xs outline-none ${
+          isDarkMode
+            ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500 focus:border-[#0080FF]'
+            : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#0080FF]'
+        }`}
+      />
+
+      <SmartFilterDropdown
+        label="Niveles"
+        items={roleFilterOptions}
+        bind:selected={filterRoleIds}
+        bind:mode={roleFilterMode}
+        {isDarkMode}
+        isFullWidth={true}
+        placeholder="Buscar nivel de acceso..."
+        title="Filtrar usuarios por nivel de acceso (Incluir / Excluir)"
+      />
+
+      <SmartFilterDropdown
+        label="Alcance Base"
+        items={baseScopeFilterOptions}
+        bind:selected={filterBaseScopes}
+        bind:mode={baseScopeFilterMode}
+        {isDarkMode}
+        isFullWidth={true}
+        placeholder="Buscar alcance o base..."
+        title="Filtrar usuarios por alcance territorial o base asignada (Incluir / Excluir)"
+      />
+
+      <SmartFilterDropdown
+        label="Estado"
+        items={STATUS_FILTER_OPTIONS}
+        bind:selected={filterStatuses}
+        bind:mode={statusFilterMode}
+        {isDarkMode}
+        isFullWidth={true}
+        placeholder="Buscar estado..."
+        title="Filtrar cuentas por estado activo o desactivado (Incluir / Excluir)"
+      />
+    </div>
+
+    <!-- TABLA DE USUARIOS -->
+    <div
+      class={`rounded-xl border overflow-hidden ${
+        isDarkMode ? 'bg-[#0c1324] border-slate-800/80' : 'bg-white border-slate-200 shadow-xs'
+      }`}
+    >
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr
+              class={`border-b text-[11px] uppercase tracking-wider ${
+                isDarkMode
+                  ? 'bg-[#060a14] border-slate-800 text-slate-400'
+                  : 'bg-slate-50 border-slate-200 text-slate-600'
+              }`}
+            >
+              <th class="py-2.5 px-4 font-semibold">Usuario / Cargo</th>
+              <th class="py-2.5 px-4 font-semibold">Nivel de Acceso</th>
+              <th class="py-2.5 px-4 font-semibold">Alcance Bases y Sistemas (Anti-fuga)</th>
+              <th class="py-2.5 px-4 font-semibold">Estado & Sesiones</th>
+              <th class="py-2.5 px-4 font-semibold text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class={`divide-y ${isDarkMode ? 'divide-slate-800/70' : 'divide-slate-100'}`}>
+            {#if filteredUsers.length === 0}
+              <tr>
+                <td colspan="5" class="py-8 text-center text-slate-400">
+                  No se encontraron cuentas con los filtros actuales.
+                </td>
+              </tr>
+            {:else}
+              {#each filteredUsers as u (u.id)}
+                {@const safeRoleHex = sanitizeHexColor(u.role_color_hex, '#0080FF')}
+                <tr
+                  class={`${
+                    isDarkMode ? 'hover:bg-slate-800/30' : 'hover:bg-slate-50'
+                  } ${!u.is_active ? 'opacity-65' : ''}`}
+                >
+                  <td class="py-3 px-4">
+                    <div class="flex items-center gap-2.5">
+                      <div
+                        class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-[11px] text-white flex-shrink-0"
+                        style={`background-color: ${safeRoleHex};`}
+                      >
+                        {u.full_name
+                          .split(' ')
+                          .slice(0, 2)
+                          .map(p => p[0] || '')
+                          .join('')
+                          .toUpperCase()}
+                      </div>
+                      <div class="min-w-0">
+                        <div class={`font-bold flex items-center gap-1.5 ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                          <span>{u.full_name}</span>
+                          {#if u.id === currentUser.id}
+                            <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#0080FF]/20 text-sky-400">
+                              TÚ
+                            </span>
+                          {/if}
+                        </div>
+                        <div class="text-[11px] text-slate-400 font-mono">
+                          @{u.username}{u.email ? ` · ${u.email}` : ''}
+                        </div>
+                        <div class="text-[10px] text-slate-500">
+                          {u.job_title || u.role_name} · {u.department}
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+
+                  <td class="py-3 px-4">
+                    <div class="flex flex-col items-start gap-1">
+                      <span
+                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap"
+                        style={`background-color: ${safeRoleHex}20; border-color: ${safeRoleHex}55; color: ${safeRoleHex};`}
+                      >
+                        <span
+                          class="w-1.5 h-1.5 rounded-full flex-shrink-0"
+                          style={`background-color: ${safeRoleHex};`}
+                        ></span>
+                        {u.role_name}
+                      </span>
+                      <span
+                        class="text-[10px] font-mono text-slate-400 cursor-help"
+                        title="Orden de mando (1-100): quien tiene menor autoridad nunca puede editar ni desactivar cuentas de nivel igual o superior."
+                      >
+                        Autoridad: {u.hierarchy_rank}/100
+                      </span>
+                    </div>
+                  </td>
+
+                  <td class="py-3 px-4">
+                    <div class="space-y-1.5">
+                      {#if u.all_bases}
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
+                          Todas las Bases
+                        </span>
+                      {:else if u.assigned_bases.length > 0}
+                        <div class="flex flex-wrap gap-1">
+                          {#each u.assigned_bases as b (b.id)}
+                            <span
+                              class={`px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${
+                                isDarkMode
+                                  ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                                  : 'bg-sky-50 border-sky-200 text-sky-700'
+                              }`}
+                            >
+                              {b.code} · {b.name}
+                            </span>
+                          {/each}
+                        </div>
+                      {:else}
+                        <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 whitespace-nowrap">
+                          Sin bases (Bloqueado)
+                        </span>
+                      {/if}
+
+                      {#if u.all_systems}
+                        <div class="flex flex-wrap gap-1">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-violet-500/15 text-violet-300 border border-violet-500/30 whitespace-nowrap">
+                            Todos los Sistemas
+                          </span>
+                        </div>
+                      {:else if (u.assigned_systems || []).length > 0}
+                        <div class="flex flex-wrap gap-1">
+                          {#each u.assigned_systems as sys (sys.id)}
+                            <span
+                              class={`px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${
+                                isDarkMode
+                                  ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                  : 'bg-amber-50 border-amber-200 text-amber-700'
+                              }`}
+                            >
+                              Sys: {sys.code}
+                            </span>
+                          {/each}
+                        </div>
+                      {:else}
+                        <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 whitespace-nowrap">
+                          Sin sistemas (Bloqueado)
+                        </span>
+                      {/if}
+                    </div>
+                  </td>
+
+                  <td class="py-3 px-4">
+                    <div class="space-y-1">
+                      <div class="flex items-center gap-1.5">
+                        <span
+                          class={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            u.is_active
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-rose-500/15 text-rose-400'
+                          }`}
+                        >
+                          {u.is_active ? 'Activo' : 'Desactivado'}
+                        </span>
+                        {#if u.active_sessions_count > 0}
+                          <span class="text-[10px] font-mono text-sky-400">
+                            · {u.active_sessions_count} sesión(es)
+                          </span>
+                        {/if}
+                      </div>
+                      <div class="text-[10px] text-slate-400 font-mono">
+                        Últ. acceso: {formatLastLogin(u.last_login_at)}
+                      </div>
+                    </div>
+                  </td>
+
+                  <td class="py-3 px-4 text-right">
+                    {#if canEditUserRow(u)}
+                      <div class="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onclick={() => openEditUserModal(u)}
+                          class={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer whitespace-nowrap ${
+                            isDarkMode
+                              ? 'bg-slate-800 border-slate-700 text-sky-300 hover:bg-slate-700'
+                              : 'bg-white border-slate-300 text-blue-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          Editar / Bases
+                        </button>
+
+                        {#if u.id !== currentUser.id}
+                          <button
+                            type="button"
+                            onclick={() => handleToggleUserActive(u)}
+                            class={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                              u.is_active
+                                ? isDarkMode
+                                  ? 'bg-amber-950/40 border-amber-500/30 text-amber-300 hover:bg-amber-900/50'
+                                  : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+                                : isDarkMode
+                                  ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300 hover:bg-emerald-900/50'
+                                  : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {u.is_active ? 'Desactivar' : 'Activar'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onclick={() => handleDeleteUser(u)}
+                            class={`px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                              isDarkMode
+                                ? 'bg-rose-950/40 border-rose-500/30 text-rose-300 hover:bg-rose-900/50'
+                                : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                            }`}
+                            title="Eliminar cuenta (solo si no tiene bitácoras ni importaciones)"
+                          >
+                            Eliminar
+                          </button>
+                        {/if}
+                      </div>
+                    {:else}
+                      <span class="text-[10px] text-slate-500 italic">
+                        Jerarquía protegida
+                      </span>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            {/if}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {:else}
+    <!-- SUBTAB 2: NIVELES DE ACCESO MODULARES -->
+    <div class="flex items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
+      <span>
+        Niveles adaptables por empresa/área. El número de <strong class={isDarkMode ? 'text-slate-200' : 'text-slate-700'}>Autoridad (1–100)</strong> define quién manda sobre quién.
+      </span>
+      <span class="hidden sm:inline text-slate-500">Permisos de ver/editar por módulo → Paso 2</span>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      {#each levels as lvl (lvl.id)}
+        {@const safeLvlHex = sanitizeHexColor(lvl.color_hex, '#0080FF')}
+        <div
+          class={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 relative overflow-hidden ${
+            isDarkMode ? 'bg-[#0c1324] border-slate-800/80' : 'bg-white border-slate-200 shadow-xs'
+          } ${!lvl.is_active ? 'opacity-65' : ''}`}
+        >
+          <div
+            class="absolute left-0 top-0 bottom-0 w-1.5"
+            style={`background-color: ${safeLvlHex};`}
+          ></div>
+
+          <div class="pl-2 space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h3 class={`text-sm font-bold ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                    {lvl.name}
+                  </h3>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono cursor-help"
+                    style={`background-color: ${safeLvlHex}22; color: ${safeLvlHex};`}
+                    title="Orden de mando (1-100): un nivel inferior no puede editar ni eliminar niveles iguales o superiores."
+                  >
+                    Autoridad {lvl.hierarchy_rank}
+                  </span>
+                  {#if lvl.is_system}
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/15 text-violet-400 border border-violet-500/30">
+                      Nivel Maestro
+                    </span>
+                  {/if}
+                  {#if !lvl.is_active}
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-400">
+                      Inactivo
+                    </span>
+                  {/if}
+                </div>
+                <div class="text-[11px] text-slate-400 font-mono mt-0.5">
+                  {lvl.code} · {lvl.department} · {lvl.company_scope}
+                </div>
+              </div>
+
+              <span
+                class={`px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
+                  isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {lvl.users_count} usuario(s)
+              </span>
+            </div>
+
+            {#if lvl.description}
+              <p class={`text-xs leading-relaxed ${isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                {lvl.description}
+              </p>
+            {/if}
+
+            <!-- Capacidades Modulares Paso 1 -->
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              <span
+                class={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                  lvl.can_view_security_module
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                    : isDarkMode
+                      ? 'bg-slate-800/60 border-slate-700 text-slate-500'
+                      : 'bg-slate-100 border-slate-200 text-slate-400'
+                }`}
+              >
+                {lvl.can_view_security_module ? '✓ Ve módulo Niveles/Usuarios' : '✕ Módulo Niveles oculto'}
+              </span>
+
+              <span
+                class={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                  lvl.can_manage_roles
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                    : isDarkMode
+                      ? 'bg-slate-800/60 border-slate-700 text-slate-500'
+                      : 'bg-slate-100 border-slate-200 text-slate-400'
+                }`}
+              >
+                {lvl.can_manage_roles ? '✓ Crea/Edita Niveles' : '✕ No edita Niveles'}
+              </span>
+
+              <span
+                class={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                  lvl.can_manage_users
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                    : isDarkMode
+                      ? 'bg-slate-800/60 border-slate-700 text-slate-500'
+                      : 'bg-slate-100 border-slate-200 text-slate-400'
+                }`}
+              >
+                {lvl.can_manage_users ? '✓ Gestiona Usuarios' : '✕ No crea Usuarios'}
+              </span>
+
+              <span
+                class={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                  lvl.can_assign_bases
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                    : isDarkMode
+                      ? 'bg-slate-800/60 border-slate-700 text-slate-500'
+                      : 'bg-slate-100 border-slate-200 text-slate-400'
+                }`}
+              >
+                {lvl.can_assign_bases ? '✓ Define Alcance de Bases' : '✕ No asigna Bases'}
+              </span>
+            </div>
+          </div>
+
+          <div
+            class={`pl-2 pt-2.5 mt-1 border-t space-y-2 ${
+              isDarkMode ? 'border-slate-800/80' : 'border-slate-100'
+            }`}
+          >
+            <div class="flex flex-wrap gap-1">
+              {#each MODULAR_PERMISSION_DEFS as def (def.key)}
+                {@const extracted = extractLevelPerms(lvl)}
+                {@const enabled = extracted[def.key]}
+                {@const subCountText =
+                  def.key === 'can_view_dashboard' && enabled
+                    ? (() => {
+                        const c = countEnabledPerms(extracted, DASHBOARD_TAB_KEYS);
+                        return c < DASHBOARD_TAB_KEYS.length ? ` (${c}/${DASHBOARD_TAB_KEYS.length})` : '';
+                      })()
+                    : def.key === 'can_view_catalogs_masters' && enabled
+                      ? (() => {
+                          const c = countEnabledPerms(extracted, CATALOG_SUB_KEYS);
+                          return c < CATALOG_SUB_KEYS.length ? ` (${c}/${CATALOG_SUB_KEYS.length})` : '';
+                        })()
+                      : ''}
+                <span
+                  title={def.desc}
+                  class={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                    enabled
+                      ? def.group === 'admin'
+                        ? isDarkMode
+                          ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                          : 'bg-sky-50 border-sky-300 text-sky-800'
+                        : isDarkMode
+                          ? 'bg-teal-500/15 border-teal-500/30 text-teal-300'
+                          : 'bg-teal-50 border-teal-300 text-teal-800'
+                      : isDarkMode
+                        ? 'bg-slate-900/50 border-slate-800 text-slate-600 line-through'
+                        : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                  }`}
+                >
+                  {def.short}{subCountText}
+                </span>
+              {/each}
+            </div>
+
+            {#if canEditLevelRow(lvl)}
+              <div class="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onclick={() => openEditLevelModal(lvl)}
+                  class={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                    isDarkMode
+                      ? 'bg-slate-800 border-slate-700 text-sky-300 hover:bg-slate-700'
+                      : 'bg-white border-slate-300 text-blue-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Editar Nivel
+                </button>
+
+                {#if !lvl.is_system}
+                  <button
+                    type="button"
+                    disabled={lvl.users_count > 0}
+                    onclick={() => handleDeleteLevel(lvl)}
+                    title={lvl.users_count > 0
+                      ? 'Reasigna los usuarios de este nivel antes de eliminarlo'
+                      : 'Eliminar nivel'}
+                    class={`px-2 py-1 rounded text-[11px] font-semibold border ${
+                      lvl.users_count > 0
+                        ? 'opacity-40 cursor-not-allowed border-slate-700 text-slate-500'
+                        : isDarkMode
+                          ? 'bg-rose-950/40 border-rose-500/30 text-rose-300 hover:bg-rose-900/50 cursor-pointer'
+                          : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100 cursor-pointer'
+                    }`}
+                  >
+                    Eliminar
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<!-- MODAL: CREAR / EDITAR NIVEL DE ACCESO MODULAR -->
+{#if isLevelModalOpen}
+  <ModalShell
+    zIndexClass="z-50"
+    backdropClass="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+    panelClass={`w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden ${
+      isDarkMode ? 'bg-[#0c1324] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+    }`}
+  >
+      <div class={`px-5 py-3.5 border-b flex items-center justify-between ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+        <h3 class="text-sm font-bold">
+          {editingLevel ? `Editar Nivel Modular: ${editingLevel.name}` : 'Crear Nuevo Nivel de Acceso Modular'}
+        </h3>
+        <button
+          type="button"
+          onclick={() => (isLevelModalOpen = false)}
+          class="text-slate-400 hover:text-white text-sm font-bold cursor-pointer"
+        >
+          ✕
+        </button>
+      </div>
+
+      <form onsubmit={handleSaveLevel} class="p-5 space-y-3.5 max-h-[82vh] overflow-y-auto text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="lvl-name">Nombre del Puesto / Nivel *</label>
+            <input
+              id="lvl-name"
+              type="text"
+              bind:value={levelName}
+              placeholder="Ej. Auditor de Operaciones"
+              required
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="lvl-code">Código Interno (auto si se deja vacío)</label>
+            <input
+              id="lvl-code"
+              type="text"
+              bind:value={levelCode}
+              disabled={Boolean(editingLevel?.is_system)}
+              placeholder="Ej. AUDITOR_OPS"
+              class={`w-full px-3 py-2 rounded-lg border font-mono uppercase outline-none disabled:opacity-60 ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="lvl-dept">Departamento / Área *</label>
+            <input
+              id="lvl-dept"
+              type="text"
+              bind:value={levelDepartment}
+              placeholder="ENSE / MCT / Auditoría / Otra..."
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="lvl-company">Empresa / Unidad Organizativa</label>
+            <input
+              id="lvl-company"
+              type="text"
+              bind:value={levelCompanyScope}
+              placeholder="Cablenet / ENSE"
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="lvl-rank">
+              Orden de Mando (Autoridad): <span class="text-[#0080FF] font-mono">{levelRank}/100</span>
+            </label>
+            <input
+              id="lvl-rank"
+              type="range"
+              min="1"
+              max={currentUser.hierarchy_rank >= 100 ? 100 : Math.max(1, currentUser.hierarchy_rank - 1)}
+              bind:value={levelRank}
+              oninput={() => {
+                if (Number(levelRank) < 100 && (levelPerms.can_manage_governance || levelPerms.can_delete_orders)) {
+                  levelPerms = {
+                    ...levelPerms,
+                    can_manage_governance: false,
+                    can_delete_orders: false,
+                  };
+                }
+              }}
+              disabled={Boolean(editingLevel?.is_system)}
+              class="w-full accent-[#0080FF]"
+            />
+            <div class="text-[10px] text-slate-400 leading-snug">
+              Oficial (30) &lt; Supervisor (50) &lt; Jefatura (80) &lt; Gerencia (100). Evita que alguien modifique puestos superiores al suyo.
+            </div>
+          </div>
+
+          <div>
+            <span class="block text-[11px] font-semibold mb-1">Color Identificador</span>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              {#each COLOR_PRESETS as c}
+                <button
+                  type="button"
+                  onclick={() => (levelColor = c)}
+                  aria-label={`Color ${c}`}
+                  class={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                    levelColor.toUpperCase() === c ? 'border-white scale-110' : 'border-transparent opacity-80'
+                  }`}
+                  style={`background-color: ${c};`}
+                ></button>
+              {/each}
+              <input type="color" bind:value={levelColor} class="w-7 h-6 rounded cursor-pointer bg-transparent" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-semibold mb-1" for="lvl-desc">Descripción / Alcance del Puesto</label>
+          <textarea
+            id="lvl-desc"
+            rows="2"
+            bind:value={levelDesc}
+            placeholder="Responsabilidades principales de este nivel..."
+            class={`w-full px-3 py-2 rounded-lg border outline-none ${
+              isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+            }`}
+          ></textarea>
+        </div>
+
+        <!-- Capacidades de Gobierno / Seguridad -->
+        <div
+          class={`p-3 rounded-xl border space-y-2 ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Autoridad de Gobierno y Usuarios (Modular)
+          </div>
+
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              bind:checked={levelCanViewSecurity}
+              disabled={!currentUser.can_view_security_module || Boolean(editingLevel?.is_system)}
+              class="accent-[#0080FF]"
+            />
+            <span>Ver módulo <strong>Niveles y Usuarios</strong> en la barra lateral</span>
+          </label>
+
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              bind:checked={levelCanManageRoles}
+              disabled={!currentUser.can_manage_roles || Boolean(editingLevel?.is_system)}
+              class="accent-[#0080FF]"
+            />
+            <span>Crear y editar <strong>Niveles de Acceso</strong> modulares</span>
+          </label>
+
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              bind:checked={levelCanManageUsers}
+              disabled={!currentUser.can_manage_users || Boolean(editingLevel?.is_system)}
+              class="accent-[#0080FF]"
+            />
+            <span>Crear, editar y desactivar <strong>Usuarios</strong> (con menor nivel de autoridad)</span>
+          </label>
+
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              bind:checked={levelCanAssignBases}
+              disabled={!currentUser.can_assign_bases || Boolean(editingLevel?.is_system)}
+              class="accent-[#0080FF]"
+            />
+            <span>Definir qué <strong>Bases y Sistemas</strong> puede ver cada usuario</span>
+          </label>
+        </div>
+
+        <!-- Matriz Modular de Permisos por Módulo y Acción -->
+        <div
+          class={`p-3 rounded-xl border space-y-3 ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+              Permisos de Operación y Módulos (Modular)
+            </span>
+            <span class="text-[10px] text-slate-400">Aplica en Backend API y UI</span>
+          </div>
+
+          <!-- 1. Módulos Operativos -->
+          <div class="space-y-1.5">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              1. Módulos Operativos
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {#each OPERATIVE_ONLY_DEFS as def (def.key)}
+                {@const ownerBlocked = Boolean(def.ownerOnly) && Number(levelRank) < 100}
+                {@const callerAllowed = Boolean(currentUser.permissions?.[def.key]) && !ownerBlocked}
+                <label
+                  class={`p-2 rounded-lg border flex items-start gap-2 transition-colors ${
+                    levelPerms[def.key] && !ownerBlocked
+                      ? isDarkMode
+                        ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
+                        : 'bg-white border-sky-300 text-slate-900'
+                      : isDarkMode
+                        ? 'bg-[#080d1a] border-slate-800 text-slate-400'
+                        : 'bg-slate-100 border-slate-200 text-slate-500'
+                  } ${!callerAllowed || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(levelPerms[def.key]) && !ownerBlocked}
+                    disabled={!callerAllowed || Boolean(editingLevel?.is_system)}
+                    onchange={(ev) => {
+                      const checked = (ev.currentTarget as HTMLInputElement).checked;
+                      levelPerms = {
+                        ...levelPerms,
+                        [def.key]: checked,
+                        ...(def.key === 'can_edit_coverage_map' && checked ? { can_view_coverage_map: true } : {}),
+                        ...(def.key === 'can_view_coverage_map' && !checked ? { can_edit_coverage_map: false } : {}),
+                      };
+                    }}
+                    class="mt-0.5 accent-[#0080FF]"
+                  />
+                  <div class="min-w-0 leading-tight">
+                    <div class="font-semibold text-[11px] flex items-center gap-1.5 flex-wrap">
+                      <span>{def.label}</span>
+                      {#if def.ownerOnly}
+                        <span class="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-400">
+                          Solo Gerencia
+                        </span>
+                      {/if}
+                    </div>
+                    <div class="text-[10px] text-slate-400">{def.desc}</div>
+                  </div>
+                </label>
+              {/each}
+            </div>
+          </div>
+
+          <!-- 2. Dashboard Estadístico (Pestañas Visibles por Nivel) -->
+          <div class={`p-2.5 rounded-lg border space-y-2 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_dashboard) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(levelPerms.can_view_dashboard)}
+                  disabled={!Boolean(currentUser.permissions?.can_view_dashboard) || Boolean(editingLevel?.is_system)}
+                  onchange={(ev) => togglePermSubgroup('can_view_dashboard', DASHBOARD_TAB_KEYS, 'MASTER', (ev.currentTarget as HTMLInputElement).checked)}
+                  class="accent-[#0080FF]"
+                />
+                <span class="font-semibold text-[11px]">2. Dashboard Estadístico — Pestañas habilitadas</span>
+              </label>
+              <span class="text-[10px] font-mono text-sky-400 font-semibold">
+                {levelPerms.can_view_dashboard ? `${countEnabledPerms(levelPerms, DASHBOARD_TAB_KEYS)}/${DASHBOARD_TAB_KEYS.length} pestañas` : 'Oculto'}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 pl-4">
+              {#each DASHBOARD_TAB_PERM_DEFS as tabDef (tabDef.key)}
+                {@const tabCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.[tabDef.key] ?? true)}
+                <label
+                  title={tabDef.desc}
+                  class={`px-2 py-1.5 rounded border flex items-start gap-1.5 transition-colors ${
+                    levelPerms[tabDef.key] && levelPerms.can_view_dashboard
+                      ? isDarkMode
+                        ? 'bg-[#0c1324] border-sky-500/35 text-slate-100'
+                        : 'bg-sky-50/70 border-sky-300 text-slate-900'
+                      : isDarkMode
+                        ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                  } ${!tabCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(levelPerms[tabDef.key]) && Boolean(levelPerms.can_view_dashboard)}
+                    disabled={!tabCaller || Boolean(editingLevel?.is_system)}
+                    onchange={(ev) => togglePermSubgroup('can_view_dashboard', DASHBOARD_TAB_KEYS, tabDef.key, (ev.currentTarget as HTMLInputElement).checked)}
+                    class="mt-0.5 accent-[#0080FF]"
+                  />
+                  <div class="min-w-0 leading-tight">
+                    <div class="font-semibold text-[11px]">{tabDef.label}</div>
+                    <div class="text-[9px] text-slate-400">{tabDef.desc}</div>
+                  </div>
+                </label>
+              {/each}
+            </div>
+          </div>
+
+          <!-- 3. Catálogos Maestros (Acceso y Creación por Sub-Catálogo) -->
+          <div class={`p-2.5 rounded-lg border space-y-2 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_catalogs_masters) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(levelPerms.can_view_catalogs_masters)}
+                  disabled={!Boolean(currentUser.permissions?.can_view_catalogs_masters) || Boolean(editingLevel?.is_system)}
+                  onchange={(ev) => togglePermSubgroup('can_view_catalogs_masters', CATALOG_SUB_KEYS, 'MASTER', (ev.currentTarget as HTMLInputElement).checked)}
+                  class="accent-[#0080FF]"
+                />
+                <span class="font-semibold text-[11px]">3. Catálogos Maestros — Acceso y creación por catálogo</span>
+              </label>
+              <span class="text-[10px] font-mono text-sky-400 font-semibold">
+                {levelPerms.can_view_catalogs_masters ? `${countEnabledPerms(levelPerms, CATALOG_SUB_KEYS)}/${CATALOG_SUB_KEYS.length} catálogos` : 'Oculto'}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-4">
+              {#each CATALOG_SUB_PERM_DEFS as catDef (catDef.key)}
+                {@const catCaller = Boolean(currentUser.permissions?.can_view_catalogs_masters) && Boolean(currentUser.permissions?.[catDef.key] ?? true)}
+                <label
+                  title={catDef.desc}
+                  class={`px-2 py-1.5 rounded border flex items-start gap-1.5 transition-colors ${
+                    levelPerms[catDef.key] && levelPerms.can_view_catalogs_masters
+                      ? isDarkMode
+                        ? 'bg-[#0c1324] border-sky-500/35 text-slate-100'
+                        : 'bg-sky-50/70 border-sky-300 text-slate-900'
+                      : isDarkMode
+                        ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                  } ${!catCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(levelPerms[catDef.key]) && Boolean(levelPerms.can_view_catalogs_masters)}
+                    disabled={!catCaller || Boolean(editingLevel?.is_system)}
+                    onchange={(ev) => togglePermSubgroup('can_view_catalogs_masters', CATALOG_SUB_KEYS, catDef.key, (ev.currentTarget as HTMLInputElement).checked)}
+                    class="mt-0.5 accent-[#0080FF]"
+                  />
+                  <div class="min-w-0 leading-tight">
+                    <div class="font-semibold text-[11px]">{catDef.label}</div>
+                    <div class="text-[9px] text-slate-400">{catDef.desc}</div>
+                  </div>
+                </label>
+              {/each}
+            </div>
+          </div>
+
+          <!-- 4. Administración Avanzada y Auditoría -->
+          <div class="space-y-1.5">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              4. Administración Exclusiva y Logs
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {#each ADMIN_EXTRA_DEFS as def (def.key)}
+                {@const ownerBlocked = Boolean(def.ownerOnly) && Number(levelRank) < 100}
+                {@const callerAllowed = Boolean(currentUser.permissions?.[def.key]) && !ownerBlocked}
+                <label
+                  class={`p-2 rounded-lg border flex items-start gap-2 transition-colors ${
+                    levelPerms[def.key] && !ownerBlocked
+                      ? isDarkMode
+                        ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
+                        : 'bg-white border-sky-300 text-slate-900'
+                      : isDarkMode
+                        ? 'bg-[#080d1a] border-slate-800 text-slate-400'
+                        : 'bg-slate-100 border-slate-200 text-slate-500'
+                  } ${!callerAllowed || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(levelPerms[def.key]) && !ownerBlocked}
+                    disabled={!callerAllowed || Boolean(editingLevel?.is_system)}
+                    onchange={(ev) => {
+                      const checked = (ev.currentTarget as HTMLInputElement).checked;
+                      levelPerms = {
+                        ...levelPerms,
+                        [def.key]: checked,
+                        ...(def.key === 'can_manage_governance' && checked ? { can_view_governance: true } : {}),
+                        ...(def.key === 'can_view_governance' && !checked ? { can_manage_governance: false } : {}),
+                      };
+                    }}
+                    class="mt-0.5 accent-[#0080FF]"
+                  />
+                  <div class="min-w-0 leading-tight">
+                    <div class="font-semibold text-[11px] flex items-center gap-1.5 flex-wrap">
+                      <span>{def.label}</span>
+                      {#if def.ownerOnly}
+                        <span class="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-400">
+                          Solo Gerencia
+                        </span>
+                      {/if}
+                    </div>
+                    <div class="text-[10px] text-slate-400">{def.desc}</div>
+                  </div>
+                </label>
+              {/each}
+            </div>
+          </div>
+        </div>
+
+        {#if !editingLevel?.is_system}
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" bind:checked={levelIsActive} class="accent-[#0080FF]" />
+            <span>Nivel activo (si se desactiva, cierra sesiones de sus usuarios)</span>
+          </label>
+        {/if}
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onclick={() => (isLevelModalOpen = false)}
+            class={`px-4 py-2 rounded-lg font-semibold border cursor-pointer ${
+              isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={savingLevel}
+            class="px-4 py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-60 text-white font-bold cursor-pointer"
+          >
+            {savingLevel ? 'Guardando...' : editingLevel ? 'Guardar Cambios' : 'Crear Nivel'}
+          </button>
+        </div>
+      </form>
+  </ModalShell>
+{/if}
+
+<!-- MODAL: CREAR / EDITAR USUARIO Y ALCANCE DE BASES -->
+{#if isUserModalOpen}
+  <ModalShell
+    zIndexClass="z-50"
+    backdropClass="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+    panelClass={`w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden ${
+      isDarkMode ? 'bg-[#0c1324] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+    }`}
+  >
+      <div class={`px-5 py-3.5 border-b flex items-center justify-between ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+        <h3 class="text-sm font-bold">
+          {editingUser ? `Editar Cuenta: ${editingUser.full_name} (@${editingUser.username})` : 'Crear Nueva Cuenta de Usuario'}
+        </h3>
+        <button
+          type="button"
+          onclick={() => (isUserModalOpen = false)}
+          class="text-slate-400 hover:text-white text-sm font-bold cursor-pointer"
+        >
+          ✕
+        </button>
+      </div>
+
+      <form onsubmit={handleSaveUser} class="p-5 space-y-4 max-h-[84vh] overflow-y-auto text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-fullname">Nombre Completo *</label>
+            <input
+              id="u-fullname"
+              type="text"
+              bind:value={uFullName}
+              placeholder="Ej. María López"
+              required
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-username">Usuario de Acceso *</label>
+            <input
+              id="u-username"
+              type="text"
+              value={uUsername}
+              oninput={(e) => {
+                const input = e.currentTarget as HTMLInputElement;
+                const clean = sanitizeUsernameInput(input.value);
+                uUsername = clean;
+                if (input.value !== clean) input.value = clean;
+              }}
+              placeholder="Ej. MLOPEZ"
+              maxlength={60}
+              autocapitalize="characters"
+              spellcheck={false}
+              autocomplete="off"
+              required
+              class={`w-full px-3 py-2 rounded-lg border font-mono uppercase tracking-wide outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+            <p class={`mt-1 text-[10px] ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              Solo letras mayúsculas (A–Z), mínimo 3 caracteres, sin números ni signos.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-email">Correo Electrónico (opcional)</label>
+            <input
+              id="u-email"
+              type="email"
+              bind:value={uEmail}
+              placeholder="usuario@cablenet.hn"
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-phone">Teléfono (opcional)</label>
+            <input
+              id="u-phone"
+              type="text"
+              bind:value={uPhone}
+              placeholder="+504 ..."
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-role">Nivel de Acceso *</label>
+            <select
+              id="u-role"
+              value={uRoleId}
+              onchange={e => handleRoleSelectChange((e.target as HTMLSelectElement).value)}
+              disabled={editingUser?.id === currentUser.id}
+              class={`w-full px-3 py-2 rounded-lg border outline-none disabled:opacity-60 ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            >
+              {#each assignableLevels as lvl (lvl.id)}
+                <option value={lvl.id}>{lvl.name} (Autoridad {lvl.hierarchy_rank})</option>
+              {/each}
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-jobtitle">Puesto Visible</label>
+            <input
+              id="u-jobtitle"
+              type="text"
+              bind:value={uJobTitle}
+              placeholder="Ej. Oficial MCT SPS"
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-dept">Departamento</label>
+            <input
+              id="u-dept"
+              type="text"
+              bind:value={uDepartment}
+              placeholder="ENSE / MCT"
+              class={`w-full px-3 py-2 rounded-lg border outline-none ${
+                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+              }`}
+            />
+          </div>
+        </div>
+
+        <!-- ALCANCE DE BASES TERRITORIALES (ANTI-FUGA DE INFORMACIÓN) -->
+        <div
+          class={`p-3.5 rounded-xl border space-y-3 ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                Alcance Territorial de Bases (Control Anti-Fuga)
+              </div>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                Define qué bases puede ver y operar esta cuenta en Centro de Control, Técnicos, Mapa y Dashboard.
+              </p>
+            </div>
+          </div>
+
+          {#if !currentUser.can_assign_bases}
+            <div class="text-[11px] text-amber-400 font-medium">
+              Tu nivel no tiene permiso para modificar asignación de bases. Solo Gerencia define este alcance.
+            </div>
+          {:else}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onclick={() => (uAllBases = true)}
+                disabled={!currentUser.all_bases}
+                class={`p-2.5 rounded-lg border text-left transition-all cursor-pointer disabled:opacity-50 ${
+                  uAllBases
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300 font-semibold'
+                    : isDarkMode
+                      ? 'bg-[#0c1324] border-slate-700 text-slate-300'
+                      : 'bg-white border-slate-300 text-slate-700'
+                }`}
+              >
+                <div class="text-xs font-bold">Todas las Bases (Global)</div>
+                <div class="text-[10px] opacity-80">Acceso completo a toda la operación e importaciones sin asignar.</div>
+              </button>
+
+              <button
+                type="button"
+                onclick={() => (uAllBases = false)}
+                class={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                  !uAllBases
+                    ? 'bg-sky-500/15 border-sky-500 text-sky-300 font-semibold'
+                    : isDarkMode
+                      ? 'bg-[#0c1324] border-slate-700 text-slate-300'
+                      : 'bg-white border-slate-300 text-slate-700'
+                }`}
+              >
+                <div class="text-xs font-bold">Solo Bases Seleccionadas</div>
+                <div class="text-[10px] opacity-80">Aislamiento estricto: cero visibilidad de otras plazas o bases.</div>
+              </button>
+            </div>
+
+            {#if !uAllBases}
+              <div class="space-y-2 pt-1">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-semibold text-slate-300">
+                    Bases permitidas ({uSelectedBaseIds.length} seleccionadas):
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onclick={() => (uSelectedBaseIds = effectiveBases.map(b => b.id))}
+                      class="text-sky-400 hover:underline cursor-pointer"
+                    >
+                      Marcar todas
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => (uSelectedBaseIds = [])}
+                      class="text-slate-400 hover:underline cursor-pointer"
+                    >
+                      Limpiar
+                    </button>
+                  </div>
+                </div>
+
+                {#if effectiveBases.length === 0}
+                  <div class="text-[11px] text-amber-400">
+                    No hay bases registradas en Catálogos Maestros aún.
+                  </div>
+                {:else}
+                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {#each effectiveBases as baseItem (baseItem.id)}
+                      {@const selected = uSelectedBaseIds.includes(baseItem.id)}
+                      <button
+                        type="button"
+                        onclick={() => toggleBaseSelection(baseItem.id)}
+                        class={`px-2.5 py-2 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-[#0080FF]/20 border-[#0080FF] text-white font-semibold'
+                            : isDarkMode
+                              ? 'bg-[#0c1324] border-slate-700 text-slate-300 hover:border-slate-500'
+                              : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
+                        }`}
+                      >
+                        <span class="truncate">{baseItem.code} · {baseItem.name}</span>
+                        <span class="text-[10px]">{selected ? '✓' : ''}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          {/if}
+        </div>
+
+        <!-- ALCANCE DE SISTEMAS EXTERNOS (ANTI-FUGA POR SISTEMA) -->
+        <div
+          class={`p-3.5 rounded-xl border space-y-3 ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <div>
+            <div class="text-[11px] font-bold uppercase tracking-wider text-violet-400">
+              Alcance de Sistemas Externos (Multisistema)
+            </div>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              Define de qué sistemas integrados (p. ej. JIREH, Multicables, etc.) puede consultar o importar órdenes este usuario.
+            </p>
+          </div>
+
+          {#if !currentUser.can_assign_bases}
+            <div class="text-[11px] text-amber-400 font-medium">
+              Tu nivel no tiene permiso para modificar asignación de sistemas externos.
+            </div>
+          {:else}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onclick={() => (uAllSystems = true)}
+                disabled={!currentUser.all_systems}
+                class={`p-2.5 rounded-lg border text-left transition-all cursor-pointer disabled:opacity-50 ${
+                  uAllSystems
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300 font-semibold'
+                    : isDarkMode
+                      ? 'bg-[#0c1324] border-slate-700 text-slate-300'
+                      : 'bg-white border-slate-300 text-slate-700'
+                }`}
+              >
+                <div class="text-xs font-bold">Todos los Sistemas (Global)</div>
+                <div class="text-[10px] opacity-80">Acceso a órdenes e importaciones de cualquier sistema activo.</div>
+              </button>
+
+              <button
+                type="button"
+                onclick={() => (uAllSystems = false)}
+                class={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                  !uAllSystems
+                    ? 'bg-violet-500/15 border-violet-500 text-violet-300 font-semibold'
+                    : isDarkMode
+                      ? 'bg-[#0c1324] border-slate-700 text-slate-300'
+                      : 'bg-white border-slate-300 text-slate-700'
+                }`}
+              >
+                <div class="text-xs font-bold">Solo Sistemas Seleccionados</div>
+                <div class="text-[10px] opacity-80">Aísla las órdenes y métricas únicamente a los sistemas elegidos.</div>
+              </button>
+            </div>
+
+            {#if !uAllSystems}
+              <div class="space-y-2 pt-1">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-semibold text-slate-300">
+                    Sistemas permitidos ({uSelectedSystemIds.length} seleccionados):
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onclick={() => (uSelectedSystemIds = localSystems.map(s => s.id))}
+                      class="text-sky-400 hover:underline cursor-pointer"
+                    >
+                      Marcar todos
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => (uSelectedSystemIds = [])}
+                      class="text-slate-400 hover:underline cursor-pointer"
+                    >
+                      Limpiar
+                    </button>
+                  </div>
+                </div>
+
+                {#if localSystems.length === 0}
+                  <div class="text-[11px] text-amber-400">
+                    No hay sistemas externos activos disponibles para asignar.
+                  </div>
+                {:else}
+                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {#each localSystems as sysItem (sysItem.id)}
+                      {@const selected = uSelectedSystemIds.includes(sysItem.id)}
+                      <button
+                        type="button"
+                        onclick={() => toggleSystemSelection(sysItem.id)}
+                        class={`px-2.5 py-2 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-violet-600/25 border-violet-500 text-white font-semibold'
+                            : isDarkMode
+                              ? 'bg-[#0c1324] border-slate-700 text-slate-300 hover:border-slate-500'
+                              : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
+                        }`}
+                      >
+                        <span class="truncate">{sysItem.code} · {sysItem.name}</span>
+                        <span class="text-[10px]">{selected ? '✓' : ''}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          {/if}
+        </div>
+
+        <!-- CONTRASEÑA Y ESTADO -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="u-password">
+              {editingUser ? 'Nueva Contraseña (opcional, dejar vacío para mantener)' : 'Contraseña Inicial (mín. 8) *'}
+            </label>
+            <div class="relative">
+              <input
+                id="u-password"
+                type={uShowPassword ? 'text' : 'password'}
+                bind:value={uPassword}
+                placeholder={editingUser ? '•••••••• (sin cambios)' : 'Mínimo 8 caracteres'}
+                required={!editingUser}
+                class={`w-full px-3 py-2 pr-14 rounded-lg border outline-none ${
+                  isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
+                }`}
+              />
+              <button
+                type="button"
+                onclick={() => (uShowPassword = !uShowPassword)}
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                tabindex="-1"
+              >
+                {uShowPassword ? 'Ocultar' : 'Ver'}
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5 pb-1">
+            {#if editingUser?.id !== currentUser.id}
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" bind:checked={uIsActive} class="accent-[#0080FF]" />
+                <span>Cuenta Activa (si se desactiva, cierra sesiones al instante)</span>
+              </label>
+            {/if}
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" bind:checked={uMustChangePassword} class="accent-[#0080FF]" />
+              <span>Marcar solicitud de cambio de contraseña</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onclick={() => (isUserModalOpen = false)}
+            class={`px-4 py-2 rounded-lg font-semibold border cursor-pointer ${
+              isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={savingUser}
+            class="px-4 py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-60 text-white font-bold cursor-pointer"
+          >
+            {savingUser ? 'Guardando...' : editingUser ? 'Guardar Cambios' : 'Crear Usuario'}
+          </button>
+        </div>
+      </form>
+  </ModalShell>
+{/if}

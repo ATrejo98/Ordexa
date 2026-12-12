@@ -1,0 +1,184 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+
+  export interface SingleFilterOption {
+    id: string;
+    label: string;
+    optionLabel?: string;
+    sublabel?: string;
+    description?: string;
+  }
+
+  let {
+    label,
+    items = [],
+    value = $bindable(''),
+    defaultId = '',
+    activeVariant = 'brand',
+    hasAttention = false,
+    isDarkMode = true,
+    align = 'left',
+    title = '',
+    dropdownWidthClass = 'w-60',
+    onchange,
+  }: {
+    label: string;
+    items: SingleFilterOption[];
+    value: string;
+    defaultId?: string;
+    activeVariant?: 'brand' | 'amber';
+    hasAttention?: boolean;
+    isDarkMode?: boolean;
+    align?: 'left' | 'right';
+    title?: string;
+    dropdownWidthClass?: string;
+    onchange?: () => void;
+  } = $props();
+
+  let isOpen = $state(false);
+  let dropdownRef = $state<HTMLDivElement | null>(null);
+  const instanceId = Math.random().toString(36).slice(2);
+
+  let selectedItem = $derived(items.find((item) => item.id === value) ?? items[0] ?? null);
+  let isActive = $derived(value !== defaultId && value !== '');
+
+  function handleDropdownOpened(e: Event) {
+    const custom = e as CustomEvent<string>;
+    if (custom.detail !== instanceId && isOpen) {
+      isOpen = false;
+    }
+  }
+
+  function toggleDropdown(e: MouseEvent) {
+    e.stopPropagation();
+    if (!isOpen) {
+      isOpen = true;
+      window.dispatchEvent(new CustomEvent('smart-filter-opened', { detail: instanceId }));
+    } else {
+      isOpen = false;
+    }
+  }
+
+  function selectOption(id: string) {
+    const changed = value !== id;
+    value = id;
+    isOpen = false;
+    if (changed) {
+      onchange?.();
+    }
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && isOpen) {
+      isOpen = false;
+    }
+  }
+
+  function handleClickOutside(e: MouseEvent) {
+    if (isOpen && dropdownRef && !dropdownRef.contains(e.target as Node)) {
+      isOpen = false;
+    }
+  }
+
+  onMount(() => {
+    document.addEventListener('click', handleClickOutside);
+    document.addEventListener('keydown', handleKeydown);
+    window.addEventListener('smart-filter-opened', handleDropdownOpened);
+    return () => {
+      document.removeEventListener('click', handleClickOutside);
+      document.removeEventListener('keydown', handleKeydown);
+      window.removeEventListener('smart-filter-opened', handleDropdownOpened);
+    };
+  });
+</script>
+
+<div class="relative inline-block text-left" bind:this={dropdownRef}>
+  <button
+    type="button"
+    onclick={toggleDropdown}
+    aria-expanded={isOpen}
+    aria-haspopup="listbox"
+    {title}
+    class={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors flex items-center gap-1.5 select-none cursor-pointer ${
+      isActive
+        ? activeVariant === 'amber'
+          ? isDarkMode
+            ? 'border-amber-500/50 bg-amber-500/15 text-amber-300 font-semibold'
+            : 'border-amber-400 bg-amber-50 text-amber-800 font-semibold'
+          : 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+        : hasAttention
+          ? isDarkMode
+            ? 'border-amber-500/35 bg-amber-500/8 text-amber-300 hover:border-amber-400'
+            : 'border-amber-300 bg-amber-50/70 text-amber-800 hover:border-amber-400'
+          : isOpen
+            ? isDarkMode
+              ? 'border-white/20 bg-white/10 text-white'
+              : 'border-slate-300 bg-slate-100 text-slate-900'
+            : isDarkMode
+              ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18] hover:text-white'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+    }`}
+  >
+    <div class="flex items-center gap-1.5 min-w-0 truncate">
+      <span class={`font-normal ${hasAttention && !isActive ? 'opacity-80' : 'text-slate-400'}`}>{label}:</span>
+      <span class="truncate">{selectedItem ? selectedItem.label : value}</span>
+    </div>
+    <svg
+      class={`w-3 h-3 ml-0.5 text-slate-400 transition-transform duration-150 flex-shrink-0 ${
+        isOpen ? (isDarkMode ? 'rotate-180 text-white' : 'rotate-180 text-slate-700') : ''
+      }`}
+      fill="none"
+      stroke="currentColor"
+      viewBox="0 0 24 24"
+    >
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+    </svg>
+  </button>
+
+  {#if isOpen}
+    <div
+      role="listbox"
+      class={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 ${dropdownWidthClass} max-w-[90vw] max-h-64 overflow-y-auto rounded-lg shadow-lg border z-50 text-xs py-1 ${
+        isDarkMode
+          ? 'bg-[#0d1424] border-slate-700 text-slate-200 shadow-black/50'
+          : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'
+      }`}
+    >
+      {#each items as item (item.id)}
+        {@const isSelected = item.id === value}
+        <button
+          type="button"
+          onclick={() => selectOption(item.id)}
+          class={`w-full text-left px-3 py-1.5 text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+            isSelected
+              ? activeVariant === 'amber' && item.id !== defaultId
+                ? isDarkMode
+                  ? 'bg-amber-500/15 text-amber-300 font-semibold'
+                  : 'bg-amber-50 text-amber-800 font-semibold'
+                : 'bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+              : isDarkMode
+                ? 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <div class="flex flex-col min-w-0">
+            <span class="truncate">{item.optionLabel ?? item.label}</span>
+            {#if item.description}
+              <span class="text-[10px] text-slate-400 truncate">{item.description}</span>
+            {/if}
+          </div>
+          <div class="flex items-center gap-1.5 flex-shrink-0">
+            {#if item.sublabel}
+              <span class="text-[10px] font-mono tabular-nums text-slate-400">{item.sublabel}</span>
+            {/if}
+            {#if isSelected}
+              <svg class={`w-3.5 h-3.5 flex-shrink-0 ${activeVariant === 'amber' && item.id !== defaultId ? 'text-amber-400' : 'text-[#0080FF]'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path>
+              </svg>
+            {/if}
+          </div>
+        </button>
+      {/each}
+    </div>
+  {/if}
+</div>

@@ -1,0 +1,39 @@
+# Dependencias y compilados de Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Compilados de Rust / Backend
+target/
+**/*.rs.bk
+
+# Variables de entorno y secretos
+.env
+.env.*
+!.env.example
+
+# Archivos temporales, scratch, pruebas Office y logs
+scratch/
+logs/
+*.log
+*.xlsx
+*.xls
+*.xlsm
+*.docx
+*.sqlite
+*.sqlite3
+*.db
+data/
+*.dump
+
+# Archivos de sistema y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

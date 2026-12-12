@@ -1,0 +1,459 @@
+import { formatSweepDate } from './dateFormat';
+import type { FilterOption } from './SmartFilterDropdown.svelte';
+import { sanitizeHexColor } from './filterUtils';
+import type { TransferProgressState } from './ThemedTransferProgress.svelte';
+import type {
+  LastSweepInfo,
+  OperationSubcategory,
+  OrderTypeConfig,
+  PriorityConfig,
+  SystemSweepSummary,
+  WorkOrderLog,
+} from './types';
+
+export const PRESET_STATUS_COLORS = [
+  '#3B82F6',
+  '#10B981',
+  '#06B6D4',
+  '#F59E0B',
+  '#F97316',
+  '#EF4444',
+  '#8B5CF6',
+  '#EC4899',
+  '#84CC16',
+  '#6366F1',
+  '#14B8A6',
+  '#64748B',
+];
+
+export const ORDER_TYPE_ENSE_OPTIONS: FilterOption[] = [
+  { id: 'SOLO_ENSE', label: 'Activos en ENSE', color: '#10B981' },
+  { id: 'FUERA_ENSE', label: 'Descartados (No ENSE)', color: '#EF4444' },
+];
+
+export const RESCHEDULE_REASON_CHIPS: string[] = [
+  'Cliente ausente en vivienda',
+  'Sin acceso / portón cerrado',
+  'Cliente solicitó otro horario',
+  'Saturación de ruta del día',
+  'Falta material / NAP saturada',
+  'Confirmado con cliente para ruta',
+];
+
+export function appendQuickReasonChip(currentText: string, chip: string): string {
+  const trimmed = currentText.trim();
+  if (!trimmed) return chip;
+  if (trimmed.toLowerCase().includes(chip.toLowerCase())) return currentText;
+  return `${trimmed} • ${chip}`;
+}
+
+export function formatCleanPhones(primary?: string | null, secondary?: string | null): string {
+  const tokens = [primary, secondary]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .flatMap((v) => v.split(/[,;/|]+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    const key = token.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(token);
+    }
+  }
+  return unique.join(' · ');
+}
+
+export function formatExactLogDateTime(iso?: string | null): string {
+  if (!iso) return 'Sin fecha';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return iso.replace('T', ' ').substring(0, 19);
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+export function classifyOrderLogCategory(log: WorkOrderLog): 'TECH' | 'IMPORT' | 'NOTES' | 'OUTSIDE' {
+  const title = (log.title || '').toUpperCase();
+  if (
+    title.includes('FUERA DE ENSE') ||
+    title.includes('REINCORPORAD') ||
+    title.includes('SOLICITUD FUERA')
+  ) {
+    return 'OUTSIDE';
+  }
+  if (
+    title.includes('IMPORT') ||
+    title.includes('JIREH') ||
+    title.includes('TERMINAD') ||
+    title.includes('EJECUTAD') ||
+    title.includes('ANULAD') ||
+    title.includes('INGRESO')
+  ) {
+    return 'IMPORT';
+  }
+  if (
+    title.includes('TÉCNICO') ||
+    title.includes('TECNICO') ||
+    title.includes('PROGRAM') ||
+    title.includes('DESASIGNA') ||
+    title.includes('REPROGRAM') ||
+    title.includes('ASIGN')
+  ) {
+    return 'TECH';
+  }
+  return 'NOTES';
+}
+
+export function parseMinutesHHMM(hhmm: string | undefined | null): number {
+  const parts = String(hhmm || '14:30').trim().split(':');
+  const h = parseInt(parts[0] || '14', 10);
+  const m = parseInt(parts[1] || '30', 10);
+  if (isNaN(h) || isNaN(m)) return 14 * 60 + 30;
+  return Math.min(23, Math.max(0, h)) * 60 + Math.min(59, Math.max(0, m));
+}
+
+export function getLocalTodayYYYYMMDD(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function playAlertChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const freqs = [880, 1174.66];
+    freqs.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.14;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.09, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
+    setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 900);
+  } catch {
+    // Silencio seguro si el navegador aun no permite audio automatico
+  }
+}
+
+export function getMappingStatusFilterOptions(
+  unlinkedCount: number,
+  linkedCount: number
+): FilterOption[] {
+  return [
+    { id: 'UNLINKED', label: 'Solo Pendientes', sublabel: String(unlinkedCount), color: '#F59E0B' },
+    { id: 'LINKED', label: 'Solo Vinculados', sublabel: String(linkedCount), color: '#10B981' },
+  ];
+}
+
+export function getCategoryLabelBySubcategories(
+  cat: string | null | undefined,
+  subcategories: readonly OperationSubcategory[]
+): string {
+  if (!cat || cat === 'SIN_CATEGORIA') return 'Sin Subclasificar';
+  const found = subcategories.find((s) => s.code.toUpperCase() === cat.toUpperCase());
+  if (found) return found.name;
+  switch (cat.toUpperCase()) {
+    case 'INSTALACION':
+      return 'Instalación';
+    case 'REPARACION':
+      return 'Reparación';
+    case 'ADICION':
+      return 'Adición';
+    case 'TRASLADO':
+      return 'Traslado';
+    case 'RETIRO':
+      return 'Retiro';
+    case 'OTRO':
+      return 'Otro';
+    default:
+      return cat;
+  }
+}
+
+export function getCategoryColorBySubcategories(
+  cat: string | null | undefined,
+  subcategories: readonly OperationSubcategory[]
+): string {
+  if (!cat || cat === 'SIN_CATEGORIA') return '#64748b';
+  const found = subcategories.find((s) => s.code.toUpperCase() === cat.toUpperCase());
+  if (found && found.color) return found.color;
+  switch (cat.toUpperCase()) {
+    case 'INSTALACION':
+      return '#0ea5e9';
+    case 'REPARACION':
+      return '#f59e0b';
+    case 'ADICION':
+      return '#a855f7';
+    case 'TRASLADO':
+      return '#10b981';
+    case 'RETIRO':
+      return '#f43f5e';
+    case 'OTRO':
+      return '#6366f1';
+    default:
+      return '#64748b';
+  }
+}
+
+export function getCategoryBadgeClass(cat: string | null | undefined, isDarkMode: boolean): string {
+  switch (cat) {
+    case 'INSTALACION':
+      return 'bg-sky-500/15 text-sky-400';
+    case 'REPARACION':
+      return 'bg-amber-500/15 text-amber-400';
+    case 'ADICION':
+      return 'bg-blue-500/15 text-[#0080FF]';
+    case 'TRASLADO':
+      return 'bg-emerald-500/15 text-emerald-400';
+    case 'RETIRO':
+    case 'DESCONEXION_POR_RETIRO':
+      return 'bg-rose-500/15 text-rose-400';
+    default:
+      return isDarkMode ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700';
+  }
+}
+
+export function getDynamicBadgeStyle(
+  hex: string | null | undefined,
+  isDarkMode: boolean,
+  borderStrong = false
+): string {
+  const safeHex = sanitizeHexColor(hex, '#0080FF');
+  if (isDarkMode) {
+    return `background-color: ${safeHex}1f; color: ${safeHex};${borderStrong ? ` border-color: ${safeHex}88;` : ' border-color: transparent;'}`;
+  }
+  return `background-color: color-mix(in srgb, ${safeHex} 12%, #ffffff); color: color-mix(in srgb, ${safeHex} 72%, #0f172a);${borderStrong ? ` border-color: color-mix(in srgb, ${safeHex} 55%, #cbd5e1);` : ' border-color: transparent;'}`;
+}
+
+export function getOrderTypeBadgeStyle(
+  orderTypeName: string | null | undefined,
+  orderTypes: readonly OrderTypeConfig[],
+  subcategories: readonly OperationSubcategory[],
+  isDarkMode: boolean
+): string {
+  const raw = (orderTypeName || '').trim().toUpperCase();
+  const matchedOt = orderTypes.find((ot) => ot.name.trim().toUpperCase() === raw);
+  const catColor = matchedOt?.operation_category
+    ? getCategoryColorBySubcategories(matchedOt.operation_category, subcategories)
+    : raw.includes('REPARACION')
+      ? getCategoryColorBySubcategories('REPARACION', subcategories)
+      : raw.includes('RETIRO') || raw.includes('DESCONEXION')
+        ? getCategoryColorBySubcategories('DESCONEXION_POR_RETIRO', subcategories)
+        : raw.includes('TRASLADO')
+          ? getCategoryColorBySubcategories('TRASLADO', subcategories)
+          : getCategoryColorBySubcategories('INSTALACION', subcategories);
+  return getDynamicBadgeStyle(catColor, isDarkMode);
+}
+
+export function getSystemBadgeClass(sys: string | null | undefined, isDarkMode: boolean): string {
+  const code = (sys || '').trim().toUpperCase();
+  if (code.includes('ISP') || code.includes('TOMATINO')) {
+    return isDarkMode ? 'bg-emerald-500/14 text-emerald-300' : 'bg-emerald-50 text-emerald-700';
+  }
+  if (code.includes('JIREH')) {
+    return isDarkMode ? 'bg-sky-500/14 text-sky-300' : 'bg-sky-50 text-sky-700';
+  }
+  return isDarkMode ? 'bg-white/[0.08] text-slate-300' : 'bg-slate-100 text-slate-700';
+}
+
+export function resolvePriorityMeta(
+  level: number | undefined | null,
+  priorityConfigs: readonly PriorityConfig[] = []
+): PriorityConfig {
+  const target = level && level >= 1 && level <= 4 ? level : 3;
+  return (
+    priorityConfigs?.find((p) => p.level === target) || {
+      level: target,
+      code: target === 1 ? 'URGENTE' : target === 2 ? 'ALTA' : target === 4 ? 'BAJA' : 'NORMAL',
+      name: target === 1 ? 'Urgente' : target === 2 ? 'Alta' : target === 4 ? 'Baja' : 'Normal',
+      color_hex:
+        target === 1 ? '#EF4444' : target === 2 ? '#F59E0B' : target === 4 ? '#0EA5E9' : '#64748B',
+      sort_order: target * 10,
+      created_at: '',
+      updated_at: '',
+    }
+  );
+}
+
+export function formatShortName(fullName?: string | null): string {
+  if (!fullName) return '';
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length <= 2) return fullName.trim();
+  return `${parts[0]} ${parts[1]}`;
+}
+
+export async function runChunkedOrderTransfer<T>(
+  items: T[],
+  actionLabel: string,
+  setProgress: (val: TransferProgressState | null) => void,
+  processChunk: (slice: T[]) => Promise<void>
+): Promise<void> {
+  const CHUNK_SIZE = 50;
+  const total = items.length;
+  const totalBatches = Math.max(1, Math.ceil(total / CHUNK_SIZE));
+  const startedAt = performance.now();
+  let processed = 0;
+
+  setProgress({
+    active: true,
+    processed: 0,
+    total,
+    percent: 4,
+    currentBatch: 1,
+    totalBatches,
+    elapsedSeconds: 0,
+    estimatedRemainingSeconds: null,
+    ratePerSecond: 0,
+    actionLabel,
+  });
+
+  const timer = setInterval(() => {
+    const elapsedSec = Math.max(0.2, (performance.now() - startedAt) / 1000);
+    const rate = processed > 0 ? Math.round(processed / elapsedSec) : 0;
+    const remaining = Math.max(0, total - processed);
+    setProgress({
+      active: true,
+      processed,
+      total,
+      percent: processed === 0 ? 4 : Math.min(99, Math.round((processed / Math.max(1, total)) * 100)),
+      currentBatch: Math.min(totalBatches, Math.floor(processed / CHUNK_SIZE) + 1),
+      totalBatches,
+      elapsedSeconds: Math.floor(elapsedSec),
+      estimatedRemainingSeconds: processed > 0 ? Math.ceil(remaining / Math.max(1, rate)) : null,
+      ratePerSecond: rate,
+      actionLabel,
+    });
+  }, 300);
+
+  try {
+    for (let bIdx = 0; bIdx < totalBatches; bIdx++) {
+      const slice = items.slice(bIdx * CHUNK_SIZE, (bIdx + 1) * CHUNK_SIZE);
+      await processChunk(slice);
+      processed += slice.length;
+
+      const elapsedSec = Math.max(0.15, (performance.now() - startedAt) / 1000);
+      const rate = Math.round(processed / elapsedSec);
+      const remaining = Math.max(0, total - processed);
+      const etaSec = remaining === 0 ? 0 : Math.ceil(remaining / Math.max(1, rate));
+
+      setProgress({
+        active: true,
+        processed,
+        total,
+        percent: Math.min(100, Math.round((processed / Math.max(1, total)) * 100)),
+        currentBatch: Math.min(totalBatches, bIdx + 1),
+        totalBatches,
+        elapsedSeconds: Math.floor(elapsedSec),
+        estimatedRemainingSeconds: etaSec,
+        ratePerSecond: rate,
+        actionLabel,
+      });
+    }
+    await new Promise((r) => setTimeout(r, 420));
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+export interface ActiveSweepSummary {
+  systemLabel: string;
+  systemName: string;
+  sweepAt: string | null;
+  fileName: string | null;
+  totalRecords: number | null;
+  breakdown: SystemSweepSummary[];
+}
+
+export function computeActiveSweepSummary(
+  systemSweeps: readonly SystemSweepSummary[],
+  lastSweep: LastSweepInfo | null,
+  scopedSystemsFilter?: (systemCode: string) => boolean
+): ActiveSweepSummary | null {
+  const withSweep = systemSweeps.filter((s) => Boolean(s.last_sweep_at));
+  if (scopedSystemsFilter) {
+    const scopedSweeps = systemSweeps.filter((s) => scopedSystemsFilter(s.system_code));
+    if (scopedSweeps.length === 1) {
+      const target = scopedSweeps[0];
+      return {
+        systemLabel: target.system_code,
+        systemName: target.system_name,
+        sweepAt: target.last_sweep_at || null,
+        fileName: target.file_name || null,
+        totalRecords: target.total_records ?? null,
+        breakdown: withSweep,
+      };
+    }
+    const matchWithTime = scopedSweeps.find((s) => Boolean(s.last_sweep_at));
+    if (matchWithTime) {
+      return {
+        systemLabel: matchWithTime.system_code,
+        systemName: matchWithTime.system_name,
+        sweepAt: matchWithTime.last_sweep_at || null,
+        fileName: matchWithTime.file_name || null,
+        totalRecords: matchWithTime.total_records ?? null,
+        breakdown: withSweep,
+      };
+    }
+  }
+  if (lastSweep) {
+    return {
+      systemLabel: lastSweep.source_system,
+      systemName: lastSweep.source_system,
+      sweepAt: lastSweep.created_at,
+      fileName: lastSweep.file_name,
+      totalRecords: lastSweep.total_records,
+      breakdown: withSweep,
+    };
+  }
+  if (withSweep.length > 0) {
+    const sorted = [...withSweep].sort((a, b) =>
+      String(b.last_sweep_at || '').localeCompare(String(a.last_sweep_at || ''))
+    );
+    const top = sorted[0];
+    return {
+      systemLabel: top.system_code,
+      systemName: top.system_name,
+      sweepAt: top.last_sweep_at || null,
+      fileName: top.file_name || null,
+      totalRecords: top.total_records ?? null,
+      breakdown: withSweep,
+    };
+  }
+  return null;
+}
+
+export function buildActiveSweepTooltip(summary: ActiveSweepSummary | null): string {
+  const header =
+    'Datos generados a partir del último archivo importado (Excel/CSV de sistemas de origen), sin sincronización automática en tiempo real.';
+  if (!summary) return header;
+  const lines = [header];
+  if (summary.sweepAt) {
+    lines.push(
+      `Último corte ${summary.systemLabel}: ${formatSweepDate(summary.sweepAt, true)}${
+        summary.fileName ? ` • Archivo: ${summary.fileName}` : ''
+      }`
+    );
+  } else {
+    lines.push(`Sin importaciones registradas para ${summary.systemLabel}.`);
+  }
+  for (const s of summary.breakdown) {
+    lines.push(`• ${s.system_code}: ${formatSweepDate(s.last_sweep_at, false)} (${s.orders_count} OTs)`);
+  }
+  return lines.join('\n');
+}

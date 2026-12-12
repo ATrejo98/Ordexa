@@ -1,0 +1,318 @@
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct Technician {
+    pub id: Uuid,
+    pub code: Option<String>,
+    pub full_name: String,
+    pub base_id: Uuid,
+    pub base_name: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: Option<String>,
+    pub phone: Option<String>,
+    pub is_active: bool,
+    #[sqlx(default)]
+    pub default_category_code: Option<String>,
+    #[sqlx(default)]
+    pub active_orders_count: i64,
+    #[sqlx(default)]
+    pub completed_orders_count: i64,
+    #[sqlx(default)]
+    pub total_orders_count: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTechnicianRequest {
+    pub code: Option<String>,
+    pub full_name: String,
+    pub base_id: Uuid,
+    pub contractor_id: Option<Uuid>,
+    pub phone: Option<String>,
+    pub default_category_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTechnicianRequest {
+    pub code: Option<String>,
+    pub full_name: String,
+    pub contractor_id: Option<Uuid>,
+    pub base_id: Option<Uuid>,
+    pub phone: Option<String>,
+    pub default_category_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ContractorCategoryLimit {
+    pub id: Uuid,
+    pub contractor_id: Uuid,
+    pub category_code: String,
+    #[sqlx(default)]
+    pub category_name: Option<String>,
+    pub daily_max_orders: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContractorCategoryLimitInput {
+    pub category_code: String,
+    pub daily_max_orders: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ContractorQuotaGroup {
+    pub id: Uuid,
+    pub contractor_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub daily_max_orders: i32,
+    pub category_codes: Vec<String>,
+    pub is_catch_all: bool,
+    pub sort_order: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContractorQuotaGroupInput {
+    pub code: Option<String>,
+    pub name: String,
+    pub daily_max_orders: i32,
+    pub category_codes: Vec<String>,
+    pub is_catch_all: bool,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TechnicianDailyAvailabilityQuery {
+    pub date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TechnicianCategoryCount {
+    pub category_code: String,
+    pub category_name: String,
+    pub count: i64,
+    pub daily_max_orders: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PriorOpenOrderHint {
+    pub id: Uuid,
+    pub customer_code: String,
+    pub sequential: Option<String>,
+    pub customer_name: Option<String>,
+    pub order_type: String,
+    pub scheduled_date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TechnicianDailyAvailability {
+    pub technician_id: Uuid,
+    pub full_name: String,
+    pub code: Option<String>,
+    pub base_id: Uuid,
+    pub base_name: String,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: Option<String>,
+    pub allow_mixed_categories: bool,
+    pub allow_mct_exceptions: bool,
+    pub default_category_code: Option<String>,
+    pub warranty_category_codes: Vec<String>,
+    pub quota_groups: Vec<ContractorQuotaGroup>,
+    pub work_date: NaiveDate,
+    pub assigned_category_code: Option<String>,
+    pub assigned_category_name: Option<String>,
+    pub role_source: String,
+    pub contract_daily_limit: Option<i32>,
+    pub current_assigned_count: i64,
+    pub exempt_assigned_count: i64,
+    pub current_executed_count: i64,
+    pub can_change_role_manually: bool,
+    pub category_limits: Vec<ContractorCategoryLimit>,
+    pub category_counts: Vec<TechnicianCategoryCount>,
+    pub prior_open_orders_count: i64,
+    pub oldest_prior_open_date: Option<NaiveDate>,
+    pub prior_open_sample: Vec<PriorOpenOrderHint>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetTechnicianDailyRoleRequest {
+    pub work_date: NaiveDate,
+    pub category_code: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TechnicianOpsKpis {
+    pub total_orders: i64,
+    pub open_orders: i64,
+    pub completed_orders: i64,
+    pub canceled_orders: i64,
+    pub completion_rate: f64,
+    pub active_technicians_count: i64,
+    pub total_technicians_count: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ContractorOpsSummary {
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: String,
+    pub technicians_count: i64,
+    pub active_technicians_count: i64,
+    pub total_orders: i64,
+    pub open_orders: i64,
+    pub completed_orders: i64,
+    pub canceled_orders: i64,
+    pub completion_rate: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct TechnicianOpsCardRow {
+    pub id: Uuid,
+    pub code: Option<String>,
+    pub full_name: String,
+    pub phone: Option<String>,
+    pub is_active: bool,
+    pub base_id: Uuid,
+    pub base_name: String,
+    pub base_code: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: Option<String>,
+    pub mapped_system_names: Option<String>,
+    pub total_orders: i64,
+    pub open_orders: i64,
+    pub completed_orders: i64,
+    pub canceled_orders: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TechnicianOpsCard {
+    pub id: Uuid,
+    pub code: Option<String>,
+    pub full_name: String,
+    pub phone: Option<String>,
+    pub is_active: bool,
+    pub base_id: Uuid,
+    pub base_name: String,
+    pub base_code: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: Option<String>,
+    pub mapped_system_names: Vec<String>,
+    pub total_orders: i64,
+    pub open_orders: i64,
+    pub completed_orders: i64,
+    pub canceled_orders: i64,
+    pub completion_rate: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TechnicianOpsRealtimeResponse {
+    pub kpis: TechnicianOpsKpis,
+    pub contractors: Vec<ContractorOpsSummary>,
+    pub technicians: Vec<TechnicianOpsCard>,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct TechnicianOpsFilterParams {
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub month: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractors: Option<String>,
+    pub contractor_mode: Option<String>,
+    pub base_id: Option<Uuid>,
+    pub bases: Option<String>,
+    pub base_mode: Option<String>,
+    pub filter_bases: Option<String>,
+    pub filter_base_mode: Option<String>,
+    pub technician_id: Option<Uuid>,
+    pub technicians: Option<String>,
+    pub technician_mode: Option<String>,
+    pub search: Option<String>,
+    pub only_with_orders: Option<bool>,
+    pub only_mapped: Option<bool>,
+    pub date_field: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct TechnicianOrdersQueryParams {
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub month: Option<String>,
+    pub bases: Option<String>,
+    pub base_mode: Option<String>,
+    pub status_filter: Option<String>,
+    pub search: Option<String>,
+    pub date_field: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Company {
+    pub id: Uuid,
+    pub name: String,
+    pub is_active: bool,
+    pub technicians_count: i64,
+    pub allow_mixed_categories: bool,
+    pub allow_mct_exceptions: bool,
+    pub default_daily_limit: Option<i32>,
+    #[serde(default)]
+    pub warranty_category_codes: Vec<String>,
+    #[serde(default)]
+    pub category_limits: Vec<ContractorCategoryLimit>,
+    #[serde(default)]
+    pub quota_groups: Vec<ContractorQuotaGroup>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCompanyRequest {
+    pub name: String,
+    pub allow_mixed_categories: Option<bool>,
+    pub allow_mct_exceptions: Option<bool>,
+    pub default_daily_limit: Option<i32>,
+    pub warranty_category_codes: Option<Vec<String>>,
+    pub category_limits: Option<Vec<ContractorCategoryLimitInput>>,
+    pub quota_groups: Option<Vec<ContractorQuotaGroupInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateCompanyRulesRequest {
+    pub name: Option<String>,
+    pub allow_mixed_categories: bool,
+    pub allow_mct_exceptions: bool,
+    pub default_daily_limit: Option<i32>,
+    pub warranty_category_codes: Option<Vec<String>>,
+    pub category_limits: Vec<ContractorCategoryLimitInput>,
+    pub quota_groups: Option<Vec<ContractorQuotaGroupInput>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct JirehTechnicianMapping {
+    pub id: Uuid,
+    pub jireh_tech_name: String,
+    pub technician_id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct JirehTechnicianMappingView {
+    pub jireh_tech_name: String,
+    pub orders_count: i64,
+    pub mapping_id: Option<Uuid>,
+    pub technician_id: Option<Uuid>,
+    pub technician_name: Option<String>,
+    pub contractor_name: Option<String>,
+    #[sqlx(default)]
+    pub source_systems: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveJirehTechnicianMappingRequest {
+    pub jireh_tech_name: String,
+    pub technician_id: Uuid,
+}
+

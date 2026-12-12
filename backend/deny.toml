@@ -1,0 +1,37 @@
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+version = 2
+ignore = [
+    # Aviso informativo unmaintained (sin CVE explotable): requerido por sqlx 0.8 (`features = ["chrono"]`) y 66 usos en backend/src.
+    # Riesgo residual aceptado temporalmente en Fase 5.6; planificar migración a `time`/`jiff` fuera de 5.6.
+    { id = "RUSTSEC-2026-0543", reason = "Informativa unmaintained requerida por sqlx 0.8; riesgo residual aceptado temporalmente" },
+]
+
+[licenses]
+version = 2
+private = { ignore = true }
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
