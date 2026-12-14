@@ -61,7 +61,7 @@
     short: string;
     desc: string;
   }> = [
-    { key: 'can_view_dashboard_general', label: 'General', short: 'General', desc: 'KPIs globales y resumen por estado ENSE' },
+    { key: 'can_view_dashboard_general', label: 'General', short: 'General', desc: 'KPIs globales y resumen operativo general' },
     { key: 'can_view_dashboard_order_types', label: 'Tipos de Orden', short: 'Tipos', desc: 'Desglose por categorías y labores JANTRAR' },
     { key: 'can_view_dashboard_zones', label: 'Zonas y Bases', short: 'Zonas', desc: 'Incidencia por colonias, sectores y bases' },
     { key: 'can_view_dashboard_technicians', label: 'Productividad Técnicos', short: 'Técnicos', desc: 'Metas diarias, cumplimiento y rutas' },
@@ -97,7 +97,7 @@
     { key: 'can_view_technicians_monitor', label: 'Monitoreo de Técnicos', short: 'Monitoreo', desc: 'Disponibilidad y carga en vivo', group: 'ops' },
     { key: 'can_view_coverage_map', label: 'Ver Mapa de Cobertura', short: 'Ver Mapa', desc: 'Consultar sectores y colonias', group: 'ops' },
     { key: 'can_edit_coverage_map', label: 'Modificar Mapa de Cobertura', short: 'Editar Mapa', desc: 'Dibujar polígonos, pines KML/colonias', group: 'ops' },
-    { key: 'can_move_out_of_ense', label: 'Mover Fuera de ENSE', short: 'Fuera ENSE', desc: 'Trasladar o reincorporar órdenes de ENSE', group: 'ops' },
+    { key: 'can_move_out_of_ense', label: 'Mover Fuera de Área', short: 'Fuera de Área', desc: 'Trasladar o reincorporar órdenes del área operativa', group: 'ops' },
     { key: 'can_delete_orders', label: 'Eliminar Órdenes de Trabajo', short: 'Eliminar OT', desc: 'Borrado definitivo de órdenes de trabajo (solo Gerencia)', group: 'ops', ownerOnly: true },
     { key: 'can_view_catalogs_masters', label: 'Catálogos Maestros', short: 'Catálogos', desc: 'Sub-catálogos operativos configurables (acceso y creación)', group: 'admin' },
     { key: 'can_view_governance', label: 'Consultar Gobernanza (Solo Lectura)', short: 'Ver Gobernanza', desc: 'Visualizar sistemas, homologaciones, SLA y reglas sin modificar configuraciones globales', group: 'admin' },
@@ -1403,7 +1403,7 @@
               id="lvl-dept"
               type="text"
               bind:value={levelDepartment}
-              placeholder="ENSE / MCT / Auditoría / Otra..."
+              placeholder="Operaciones / MCT / Auditoría / Otra..."
               class={`w-full px-3 py-2 rounded-lg border outline-none ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
               }`}
@@ -1416,7 +1416,7 @@
               id="lvl-company"
               type="text"
               bind:value={levelCompanyScope}
-              placeholder="Cablenet / ENSE"
+              placeholder="Empresa / Área Operativa"
               class={`w-full px-3 py-2 rounded-lg border outline-none ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
               }`}
@@ -1909,7 +1909,7 @@
               id="u-dept"
               type="text"
               bind:value={uDepartment}
-              placeholder="ENSE / MCT"
+              placeholder="Operaciones / MCT"
               class={`w-full px-3 py-2 rounded-lg border outline-none ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
               }`}

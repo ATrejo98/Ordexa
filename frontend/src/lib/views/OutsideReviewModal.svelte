@@ -29,7 +29,7 @@
         </div>
         <div class="min-w-0">
           <h3 class="text-base font-bold">
-            {store.reviewOutsideMode === 'APPROVE' ? 'Aprobar Solicitud Fuera de ENSE' : 'Rechazar Solicitud Fuera de ENSE'}
+            {store.reviewOutsideMode === 'APPROVE' ? 'Aprobar Solicitud Fuera de Área' : 'Rechazar Solicitud Fuera de Área'}
           </h3>
           <p class={`text-xs truncate ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
             {store.reviewOutsideTargetLabel}
@@ -43,7 +43,7 @@
           : (appSession.isDarkMode ? 'bg-rose-950/25 border-rose-500/30 text-rose-200' : 'bg-rose-50 border-rose-200 text-rose-900')
       }`}>
         {#if store.reviewOutsideMode === 'APPROVE'}
-          Al aprobar, la(s) orden(es) saldrán del cuadro operativo y conteos de ENSE y pasarán inmediatamente a la pestaña <strong>"Fuera de Área ENSE"</strong>. El Oficial será notificado.
+          Al aprobar, la(s) orden(es) saldrán del cuadro operativo y conteos principales y pasarán inmediatamente a la pestaña <strong>"Fuera de Área"</strong>. El Oficial será notificado.
         {:else}
           Al rechazar, la(s) orden(es) <strong>permanecerán visibles y contabilizadas en el cuadro del Oficial</strong>. El Oficial recibirá una notificación con el motivo del rechazo.
         {/if}
@@ -59,7 +59,7 @@
           rows="3"
           placeholder={store.reviewOutsideMode === 'APPROVE'
             ? 'Ej: Validado con Planta Externa, procede traslado...'
-            : 'Ej: La orden sí corresponde a ENSE y debe programarse...'}
+            : 'Ej: La orden sí corresponde al área operativa y debe programarse...'}
           class={`w-full border rounded-xl p-3 text-xs focus:outline-none focus:border-[#0080FF] transition-colors ${
             appSession.isDarkMode
               ? 'bg-[#060a14] border-slate-700 text-slate-200 placeholder-slate-500'
@@ -70,7 +70,7 @@
         {#if store.reviewOutsideMode === 'REJECT'}
           <div class="flex flex-wrap gap-1.5 pt-1">
             <span class="text-[10px] text-slate-400 self-center mr-1">Rápidos:</span>
-            {#each ['Sí pertenece a ENSE / Cobertura activa', 'Cliente residencial (atender en MCT)', 'Falta verificación técnica / campo', 'Solicitud enviada por error'] as sug}
+            {#each ['Sí pertenece al área operativa / Cobertura activa', 'Cliente residencial (atender en MCT)', 'Falta verificación técnica / campo', 'Solicitud enviada por error'] as sug}
               <button
                 type="button"
                 onclick={() => { store.reviewOutsideNote = sug; }}

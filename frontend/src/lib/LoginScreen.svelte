@@ -201,7 +201,7 @@
                 data-brand-muted="true"
                 class="text-[10px] font-bold uppercase tracking-[0.18em] mt-1 text-slate-200/80"
               >
-                by JANTRAR · ENSE
+                by JANTRAR
               </div>
             </div>
           </div>
@@ -298,7 +298,7 @@
                 <span class="text-[#0080FF]">EXA</span>
               </div>
               <p class={`text-[10px] font-bold uppercase tracking-wider mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                by JANTRAR · ENSE · MCT
+                by JANTRAR · Mesa de Control
               </p>
             </div>
           </div>
@@ -412,7 +412,7 @@
                 id="setup-email"
                 type="email"
                 bind:value={setupEmail}
-                placeholder="gerencia.ense@jantrar.com"
+                placeholder="gerencia@jantrar.com"
                 class={`w-full px-3.5 py-2.5 rounded-xl border text-xs outline-none transition-all ${
                   isDarkMode
                     ? 'bg-[#060a14] border-slate-700 text-white focus:border-[#0080FF] focus:ring-4 focus:ring-[#0080FF]/15'

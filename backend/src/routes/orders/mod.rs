@@ -20,7 +20,10 @@ pub use imports::{
     import_orders, preview_import_orders,
 };
 pub use logs::{add_order_log, list_order_logs};
-pub use queries::{get_mct_alerts, get_order_by_id, get_order_categories_summary, list_orders};
+pub use queries::{
+    get_mct_alerts, get_order_by_id, get_order_categories_summary, list_orders,
+    lookup_order_versions,
+};
 
 #[cfg(test)]
 mod tests {

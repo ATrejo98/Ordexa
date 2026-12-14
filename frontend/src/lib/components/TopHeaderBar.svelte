@@ -170,7 +170,7 @@
         <h1 class={`text-[13px] leading-tight font-semibold truncate ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
           {#if appSession.activeView === 'orders'} Centro de Control de Trabajo
           {:else if appSession.activeView === 'technicians'} Centro de Control · Monitoreo de Técnicos
-          {:else if appSession.activeView === 'dashboard'} Dashboard Estadístico ENSE
+          {:else if appSession.activeView === 'dashboard'} Dashboard Estadístico
           {:else if appSession.activeView === 'map'} Centro de Control · Mapa de Cobertura
           {:else if appSession.activeView === 'import'} Ingestión y Solicitudes
           {:else if appSession.activeView === 'catalogs'} {appSession.adminScope === 'masters' ? 'Configuraciones Admin · Catálogos Maestros' : 'Configuraciones Admin · Gobernanza e Integraciones'}
@@ -471,7 +471,7 @@
                   ? 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
             }`}
-            title="Alertas preventivas de reprogramaciones MCT y solicitudes Fuera de ENSE"
+            title="Alertas preventivas de reprogramaciones MCT y solicitudes Fuera de Área"
             aria-label="Alertas preventivas MCT"
           >
             <svg class={`w-3.5 h-3.5 ${alertsStore.totalBellAlertsCount > 0 ? 'text-purple-400' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -562,7 +562,7 @@
               <div class={`max-h-96 overflow-y-auto divide-y ${appSession.isDarkMode ? 'divide-slate-800/70' : 'divide-slate-200'}`}>
                 {#if appSession.canMoveOutOfEnse && alertsStore.pendingOutsideEnseItems.length > 0}
                   <div class="px-4 py-2 bg-amber-500/12 text-[11px] font-semibold text-amber-400 flex items-center justify-between gap-2">
-                    <span>Solicitudes Fuera ENSE por aprobar ({alertsStore.pendingOutsideEnseCount})</span>
+                    <span>Solicitudes Fuera de Área por aprobar ({alertsStore.pendingOutsideEnseCount})</span>
                     <button
                       type="button"
                       onclick={() => importStore.openOutsideEnseRequestsModule('PENDING')}
@@ -634,7 +634,7 @@
                           <span class="truncate">{dec.customer_name || 'Sin nombre'}</span>
                         </div>
                         <div class="text-[11px] text-slate-400 truncate mt-0.5">
-                          Revisó: {dec.reviewed_by_name || 'Supervisión'} · {dec.status === 'REJECTED' ? 'Permanece en tu cuadro' : 'Movida a Fuera de ENSE'}
+                          Revisó: {dec.reviewed_by_name || 'Supervisión'} · {dec.status === 'REJECTED' ? 'Permanece en tu cuadro' : 'Movida a Fuera de Área'}
                         </div>
                         {#if dec.review_note}
                           <div class={`text-[11px] truncate mt-0.5 ${dec.status === 'REJECTED' ? 'text-rose-400' : 'text-emerald-400'}`}>
@@ -674,7 +674,7 @@
                       </button>
                     {:else}
                       <div class="text-[11px] text-slate-500">
-                        No hay órdenes reprogramadas ni solicitudes Fuera de ENSE pendientes.
+                        No hay órdenes reprogramadas ni solicitudes Fuera de Área pendientes.
                       </div>
                     {/if}
                   </div>

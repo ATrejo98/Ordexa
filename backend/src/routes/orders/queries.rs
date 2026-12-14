@@ -5,7 +5,7 @@ use axum::{
 };
 use chrono::{NaiveDate, Utc};
 use sqlx::PgPool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -13,7 +13,8 @@ use crate::auth::AuthenticatedUser;
 
 use crate::models::{
     MctAlertsQueryParams, MctAlertsResponse, MctReprogrammedAlertItem,
-    OrderCategoriesQueryParams, OrderCategorySummary, OrderQueryParams, PaginatedOrders, WorkOrder,
+    OrderCategoriesQueryParams, OrderCategorySummary, OrderQueryParams,
+    OrderVersionsLookupRequest, OrderVersionsLookupResponse, PaginatedOrders, WorkOrder,
 };
 use super::exclusions::fetch_outside_ense_alert_feed;
 use super::scope::*;
@@ -1317,6 +1318,51 @@ pub async fn get_order_by_id(
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Orden no encontrada".to_string()))?;
 
     Ok(Json(ord))
+}
+
+pub async fn lookup_order_versions(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Json(payload): Json<OrderVersionsLookupRequest>,
+) -> Result<Json<OrderVersionsLookupResponse>, (StatusCode, String)> {
+    let pool = crate::db::require_pool(&pool)?;
+
+    if payload.order_ids.is_empty() {
+        return Ok(Json(OrderVersionsLookupResponse {
+            versions: HashMap::new(),
+        }));
+    }
+    if payload.order_ids.len() > 1000 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "No puedes consultar más de 1000 versiones de órdenes por solicitud.".to_string(),
+        ));
+    }
+
+    let mut unique_ids = Vec::with_capacity(payload.order_ids.len());
+    let mut seen = HashSet::with_capacity(payload.order_ids.len());
+    for id in payload.order_ids {
+        if seen.insert(id) {
+            unique_ids.push(id);
+        }
+    }
+
+    ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &unique_ids).await?;
+
+    let query_str = format!(
+        "SELECT id, version FROM work_orders WHERE id = ANY($1) {} {}",
+        auth_user.sql_base_scope_clause("base_id"),
+        auth_user.sql_system_scope_clause("source_system")
+    );
+    let rows = sqlx::query_as::<_, (Uuid, i32)>(&query_str)
+        .bind(&unique_ids)
+        .fetch_all(pool.as_ref())
+        .await
+        .map_err(|e| crate::errors::db_err("lookup_order_versions", e))?;
+
+    Ok(Json(OrderVersionsLookupResponse {
+        versions: rows.into_iter().collect(),
+    }))
 }
 
 pub async fn get_mct_alerts(

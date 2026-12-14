@@ -95,7 +95,7 @@
                 onclick={() => store.detailedOrder && store.handleRestoreToEnse([store.detailedOrder.id])}
                 disabled={store.isRestoringToEnse}
                 class="h-8 px-3 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer active:scale-95"
-                title="Reincorporar esta orden a la Mesa de Control de ENSE"
+                title="Reincorporar esta orden a la Mesa de Control"
               >
                 <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
                 <span>Reincorporar</span>
@@ -122,10 +122,10 @@
                   ? 'bg-rose-500/12 hover:bg-rose-500/22 text-rose-300 border-rose-500/35'
                   : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
               }`}
-              title="Trasladar orden fuera de ENSE (se excluye del dashboard y no suma a métricas)"
+              title="Trasladar orden a Fuera de Área (se excluye del dashboard y no suma a métricas)"
             >
               <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>
-              <span>Fuera de ENSE</span>
+              <span>Fuera de Área</span>
             </button>
           {:else if store.detailedOrder.pending_outside_ense_request_id}
             <button
@@ -136,7 +136,7 @@
                   ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/35'
                   : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
               }`}
-              title="Esta orden ya tiene una solicitud Fuera de ENSE esperando aprobación"
+              title="Esta orden ya tiene una solicitud Fuera de Área esperando aprobación"
             >
               <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
               <span>Solicitud pendiente</span>
@@ -150,10 +150,10 @@
                   ? 'bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 border-amber-500/35'
                   : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
               }`}
-              title="Solicitar a Supervisión mover esta orden Fuera de ENSE"
+              title="Solicitar a Supervisión mover esta orden a Fuera de Área"
             >
               <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
-              <span>Solicitar Fuera ENSE</span>
+              <span>Solicitar Fuera de Área</span>
             </button>
           {/if}
 
@@ -257,7 +257,7 @@
                 { key: 'TECH', label: 'Técnicos / Prog.' },
                 { key: 'IMPORT', label: 'Importación / Estado' },
                 { key: 'NOTES', label: 'Notas / Comentarios' },
-                { key: 'OUTSIDE', label: 'Fuera ENSE' }
+                { key: 'OUTSIDE', label: 'Fuera de Área' }
               ] as f}
                 <button
                   type="button"
@@ -327,7 +327,7 @@
                                 ? appSession.isDarkMode ? 'bg-amber-500/20 text-amber-300' : 'bg-amber-100 text-amber-800'
                                 : appSession.isDarkMode ? 'bg-sky-500/20 text-sky-300' : 'bg-sky-100 text-sky-700'
                         }`}>
-                          {cat === 'OUTSIDE' ? 'Fuera ENSE' : cat === 'IMPORT' ? 'Import / Estado' : cat === 'TECH' ? 'Programación' : 'Gestión'}
+                          {cat === 'OUTSIDE' ? 'Fuera de Área' : cat === 'IMPORT' ? 'Import / Estado' : cat === 'TECH' ? 'Programación' : 'Gestión'}
                         </span>
                         <span class={`font-semibold truncate ${appSession.isDarkMode ? 'text-sky-400' : 'text-sky-700'}`}>
                           {log.title}
@@ -375,13 +375,13 @@
             <svg class="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
             <div class="flex-1 min-w-0 text-xs">
               <div class="font-semibold flex items-center gap-2">
-                <span>Orden fuera del área ENSE</span>
+                <span>Orden en Fuera de Área</span>
                 <span class={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
                   appSession.isDarkMode ? 'bg-rose-500/25 text-rose-200' : 'bg-rose-200/80 text-rose-900'
                 }`}>Aislada</span>
               </div>
               <p class={`text-[11px] mt-0.5 leading-relaxed ${appSession.isDarkMode ? 'text-rose-300/90' : 'text-rose-800'}`}>
-                Excluida de la Mesa de Control y métricas operativas de ENSE.
+                Excluida de la Mesa de Control y métricas operativas.
                 {#if store.detailedOrder.exclusion_reason}
                   <strong class="ml-1">Motivo:</strong> {store.detailedOrder.exclusion_reason}
                 {/if}
@@ -396,7 +396,7 @@
               <svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
               <div class="min-w-0 text-xs">
                 <div class="font-semibold flex items-center gap-2 flex-wrap">
-                  <span>Solicitud Fuera de ENSE en revisión</span>
+                  <span>Solicitud Fuera de Área en revisión</span>
                   <span class={`text-[11px] font-normal ${appSession.isDarkMode ? 'text-amber-300/90' : 'text-amber-800'}`}>
                     por {store.detailedOrder.pending_outside_ense_by_name || 'Oficial MCT'}
                   </span>

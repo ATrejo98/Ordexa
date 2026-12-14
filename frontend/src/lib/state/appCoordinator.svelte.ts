@@ -93,6 +93,18 @@ export class AppCoordinator {
           : scope === 'batch_schedule' || scope === 'batch_unassign' || scope === 'delete'
             ? Array.from(ordersStore.selectedOrderIds)
             : [];
+      const prevBatchVersions: Record<string, number> = {};
+      if (scope === 'exclude') {
+        Object.assign(prevBatchVersions, ordersStore.excludeExpectedVersions);
+      } else if (scope === 'batch_schedule' || scope === 'batch_unassign') {
+        Object.assign(prevBatchVersions, ordersStore.batchExpectedVersions);
+      }
+      for (const id of batchWatchIds) {
+        if (prevBatchVersions[id] === undefined) {
+          const v = ordersStore.getKnownOrderVersion(id);
+          if (v !== undefined) prevBatchVersions[id] = v;
+        }
+      }
       const prevBatchSnaps = new Map<string, OrderSnapshotSummary>();
       for (const id of batchWatchIds.slice(0, 20)) {
         const known = ordersStore.findKnownOrderById(id);
@@ -130,6 +142,7 @@ export class AppCoordinator {
 
       let refreshedWatchedOrder: WorkOrder | null = null;
       let watchedOrderMissing = false;
+      let refreshedBatchVersions: Record<string, number> = {};
 
       const tasks: Promise<any>[] = [
         ordersStore.loadOrders(),
@@ -137,6 +150,16 @@ export class AppCoordinator {
         catalogsStore.loadStatuses(),
         alertsStore.loadMctAlerts(),
       ];
+      if (batchWatchIds.length > 0) {
+        tasks.push(
+          ordersStore
+            .refreshSelectedOrderVersions(batchWatchIds)
+            .then((map) => {
+              refreshedBatchVersions = map;
+            })
+            .catch(() => {})
+        );
+      }
       if (appSession.activeView === 'dashboard') {
         tasks.push(dashboardStore.loadAllDashboardData());
       }
@@ -309,24 +332,44 @@ export class AppCoordinator {
         } else if (scope === 'delete' && appSession.deleteModalTitle.includes('Vaciar')) {
           if (prevExcludedCount !== ordersStore.excludedScopeCount) {
             changes.push(
-              `Total en Fuera de ENSE: ${prevExcludedCount} → ${ordersStore.excludedScopeCount} órdenes`
+              `Total en Fuera de Área: ${prevExcludedCount} → ${ordersStore.excludedScopeCount} órdenes`
             );
           } else if (prevExcludedHash && prevExcludedHash !== ordersStore.excludedSnapshotHash) {
             changes.push(
-              `El conjunto o versión de órdenes en Fuera de ENSE cambió (${ordersStore.excludedScopeCount} OTs actuales).`
+              `El conjunto o versión de órdenes en Fuera de Área cambió (${ordersStore.excludedScopeCount} OTs actuales).`
             );
           }
           if (ordersStore.excludedScopeCount === 0) {
             deletedRemotely = true;
-            changes.push('Otro usuario ya vació todas las órdenes de Fuera de ENSE (0 restantes).');
+            changes.push('Otro usuario ya vació todas las órdenes de Fuera de Área (0 restantes).');
           } else {
-            appSession.deleteModalMessage = `Estado actualizado: existen ${ordersStore.excludedScopeCount} órdenes actualmente en Fuera de Área ENSE en tu alcance autorizado${ordersStore.countFueraEnse !== ordersStore.excludedScopeCount ? ` (${ordersStore.countFueraEnse} visibles con el filtro actual)` : ''}. Revisa y confirma antes de eliminarlas permanentemente.`;
+            appSession.deleteModalMessage = `Estado actualizado: existen ${ordersStore.excludedScopeCount} órdenes actualmente en Fuera de Área en tu alcance autorizado${ordersStore.countFueraEnse !== ordersStore.excludedScopeCount ? ` (${ordersStore.countFueraEnse} visibles con el filtro actual)` : ''}. Revisa y confirma antes de eliminarlas permanentemente.`;
           }
         } else if (batchWatchIds.length > 0) {
+          let crossPageChangedCount = 0;
+          let crossPageMissingCount = 0;
+          const survivingBatchIds: string[] = [];
+          for (const id of batchWatchIds) {
+            const latestVer = refreshedBatchVersions[id] ?? ordersStore.getKnownOrderVersion(id);
+            if (latestVer === undefined) {
+              crossPageMissingCount += 1;
+            } else {
+              survivingBatchIds.push(id);
+              const prevVer = prevBatchVersions[id];
+              if (prevVer !== undefined && prevVer !== latestVer) {
+                crossPageChangedCount += 1;
+              }
+            }
+          }
+
           for (const [id, prevSnap] of prevBatchSnaps.entries()) {
             const fresh = ordersStore.orders.find((o) => o.id === id);
-            if (!fresh) {
-              changes.push(`OT #${prevSnap.code}: cambió de pestaña o fue modificada/eliminada.`);
+            if (!fresh && refreshedBatchVersions[id] === undefined) {
+              changes.push(`OT #${prevSnap.code}: ya no existe en la base de datos.`);
+            } else if (!fresh) {
+              changes.push(
+                `OT #${prevSnap.code}: cambió de pestaña o está en otra página (v${refreshedBatchVersions[id]}).`
+              );
             } else {
               const d = diffOrderSnapshots(
                 prevSnap,
@@ -335,7 +378,30 @@ export class AppCoordinator {
               if (d.length > 0) changes.push(`OT #${prevSnap.code}: ${d.join(' · ')}`);
             }
           }
+          if (
+            crossPageChangedCount > prevBatchSnaps.size ||
+            (changes.length === 0 && crossPageChangedCount > 0)
+          ) {
+            changes.push(
+              `${crossPageChangedCount} orden(es) del lote seleccionado fueron actualizadas por otro usuario; las versiones vigentes ya se recargaron.`
+            );
+          }
+          if (crossPageMissingCount > 0) {
+            changes.push(
+              `${crossPageMissingCount} orden(es) del lote ya no existen y se retiraron de esta operación.`
+            );
+          }
+          if (survivingBatchIds.length === 0) {
+            deletedRemotely = true;
+          }
+
           if (scope === 'exclude') {
+            if (
+              survivingBatchIds.length > 0 &&
+              survivingBatchIds.length < ordersStore.excludeOrderIds.length
+            ) {
+              ordersStore.excludeOrderIds = survivingBatchIds;
+            }
             ordersStore.excludeExpectedVersions =
               appSession.buildExpectedVersionsMap(ordersStore.excludeOrderIds) ?? {};
           } else if (scope === 'batch_schedule' || scope === 'batch_unassign') {

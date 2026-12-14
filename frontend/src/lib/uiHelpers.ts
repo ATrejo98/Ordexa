@@ -27,8 +27,8 @@ export const PRESET_STATUS_COLORS = [
 ];
 
 export const ORDER_TYPE_ENSE_OPTIONS: FilterOption[] = [
-  { id: 'SOLO_ENSE', label: 'Activos en ENSE', color: '#10B981' },
-  { id: 'FUERA_ENSE', label: 'Descartados (No ENSE)', color: '#EF4444' },
+  { id: 'SOLO_ENSE', label: 'Activos Operación', color: '#10B981' },
+  { id: 'FUERA_ENSE', label: 'Descartados (Fuera de Área)', color: '#EF4444' },
 ];
 
 export const RESCHEDULE_REASON_CHIPS: string[] = [
@@ -79,8 +79,11 @@ export function classifyOrderLogCategory(log: WorkOrderLog): 'TECH' | 'IMPORT' |
   const title = (log.title || '').toUpperCase();
   if (
     title.includes('FUERA DE ENSE') ||
-    title.includes('REINCORPORAD') ||
-    title.includes('SOLICITUD FUERA')
+    title.includes('FUERA DE ÁREA') ||
+    title.includes('FUERA DE AREA') ||
+    title.includes('REINCORPORA') ||
+    title.includes('SOLICITUD FUERA') ||
+    title.includes('SOLICITUD DE TRASLADO FUERA')
   ) {
     return 'OUTSIDE';
   }
@@ -456,4 +459,49 @@ export function buildActiveSweepTooltip(summary: ActiveSweepSummary | null): str
     lines.push(`• ${s.system_code}: ${formatSweepDate(s.last_sweep_at, false)} (${s.orders_count} OTs)`);
   }
   return lines.join('\n');
+}
+
+/**
+ * Conserva en caché las versiones (`version`) de órdenes seleccionadas en páginas previas
+ * y actualiza las versiones de las órdenes visibles actualmente en la tabla.
+ */
+export function mergeSelectedOrderVersions(
+  currentVersions: Readonly<Record<string, number>>,
+  visibleOrders: readonly { id: string; version?: number | null }[],
+  selectedIds: ReadonlySet<string>
+): Record<string, number> {
+  if (selectedIds.size === 0) return {};
+  const visibleMap = new Map<string, number>();
+  for (const order of visibleOrders) {
+    if (typeof order.version === 'number' && Number.isFinite(order.version) && order.version > 0) {
+      visibleMap.set(order.id, order.version);
+    }
+  }
+  const next: Record<string, number> = {};
+  for (const id of selectedIds) {
+    const live = visibleMap.get(id);
+    if (live !== undefined) {
+      next[id] = live;
+    } else {
+      const cached = currentVersions[id];
+      if (typeof cached === 'number' && Number.isFinite(cached) && cached > 0) {
+        next[id] = cached;
+      }
+    }
+  }
+  return next;
+}
+
+export const OPERATIONAL_RESET_HOLD_SECONDS = 15;
+
+/**
+ * Exige que hayan transcurrido los 15 segundos de espera de seguridad y que
+ * exista una contraseña ingresada antes de habilitar la confirmación del reinicio operativo.
+ */
+export function canConfirmOperationalReset(
+  countdownSeconds: number,
+  confirmPassword: string,
+  isSubmitting: boolean
+): boolean {
+  return !isSubmitting && countdownSeconds <= 0 && confirmPassword.length > 0;
 }

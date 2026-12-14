@@ -254,7 +254,7 @@
           <button 
             type="button"
             onclick={() => { appSession.activeView = 'dashboard'; dashboardStore.loadAllDashboardData(); }}
-            title="Dashboard Estadístico ENSE"
+            title="Dashboard Estadístico"
             class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-3.5'} gap-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
               appSession.activeView === 'dashboard' 
                 ? 'bg-[#0080FF] text-white font-semibold' 
@@ -459,7 +459,7 @@
               }
               void importStore.loadOutsideEnseRequests();
             }}
-            title="Ingestión de Órdenes y Solicitudes Fuera de ENSE"
+            title="Ingestión de Órdenes y Solicitudes Fuera de Área"
             class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2 relative' : 'justify-between px-3.5'} gap-2.5 py-2.5 rounded-lg transition-colors cursor-pointer ${
               appSession.activeView === 'import' 
                 ? 'bg-[#0080FF] text-white font-semibold' 
@@ -486,7 +486,7 @@
                       ? 'bg-amber-500 text-slate-950 animate-pulse'
                       : 'bg-rose-500 text-white animate-pulse'
                 }`}
-                title={appSession.canMoveOutOfEnse ? 'Solicitudes Fuera de ENSE pendientes por revisar' : 'Resoluciones de solicitudes sin leer'}
+                title={appSession.canMoveOutOfEnse ? 'Solicitudes Fuera de Área pendientes por revisar' : 'Resoluciones de solicitudes sin leer'}
               >
                 {alertsStore.importNavBadgeCount}
               </span>

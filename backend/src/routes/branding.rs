@@ -883,6 +883,9 @@ mod tests {
         let Some(pool) = crate::db::try_connect_test_pool().await else {
             return;
         };
+        crate::db::run_migrations(pool.as_ref())
+            .await
+            .expect("migrations must succeed");
 
         let existing_role: Option<Uuid> = sqlx::query_scalar("SELECT id FROM roles ORDER BY hierarchy_rank DESC LIMIT 1")
             .fetch_optional(pool.as_ref())

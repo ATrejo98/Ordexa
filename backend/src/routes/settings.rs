@@ -8,10 +8,10 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use crate::auth::{require_any_perm, require_governance_admin, AuthenticatedUser};
 use crate::models::{
-    DashboardSettings, PriorityConfig, SaveWarrantySchemeRuleRequest, SlaThresholdSettings,
-    UpdateDashboardSettingsRequest, UpdatePriorityConfigRequest, UpdateSlaSettingsRequest,
-    UpdateWarrantyPolicyRequest, WarrantyPolicySettings, WarrantyRulesConfigResponse,
-    WarrantySchemeRule,
+    DashboardSettings, OperationalResetRequest, OperationalResetResponse, PriorityConfig,
+    SaveWarrantySchemeRuleRequest, SlaThresholdSettings, UpdateDashboardSettingsRequest,
+    UpdatePriorityConfigRequest, UpdateSlaSettingsRequest, UpdateWarrantyPolicyRequest,
+    WarrantyPolicySettings, WarrantyRulesConfigResponse, WarrantySchemeRule,
 };
 
 fn normalize_hhmm(raw: Option<&str>, default: &str) -> Result<String, (StatusCode, String)> {
@@ -929,6 +929,183 @@ pub async fn delete_warranty_scheme_rule(
     Ok(Json(load_warranty_rules_config(pool.as_ref()).await?))
 }
 
+/// Reinicia a cero únicamente los datos operativos del sistema (órdenes, lotes de importación,
+/// solicitudes Fuera de Área, referencias externas, asignaciones diarias e historial de rutas),
+/// conservando íntegramente usuarios, roles, bases, contratistas, técnicos, sectores, catálogos,
+/// mapeos, reglas, logos y las bitácoras globales de auditoría.
+pub async fn execute_operational_reset(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Json(payload): Json<OperationalResetRequest>,
+) -> Result<Json<OperationalResetResponse>, (StatusCode, String)> {
+    require_governance_admin(
+        &auth_user,
+        "Solo la Gerencia con control global de Gobernanza puede ejecutar el reinicio operativo del sistema.",
+    )?;
+
+    if payload.confirm_password.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Debes ingresar tu contraseña actual para confirmar el reinicio operativo.".to_string(),
+        ));
+    }
+
+    let pool = crate::db::require_pool(&pool)?;
+
+    let user_row = sqlx::query_as::<_, (String, bool)>(
+        "SELECT password_hash, is_active FROM users WHERE id = $1",
+    )
+    .bind(auth_user.user_id)
+    .fetch_optional(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("operational_reset user lookup", e))?;
+
+    let Some((password_hash, is_active)) = user_row else {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "La cuenta actual no está disponible para autorizar el reinicio.".to_string(),
+        ));
+    };
+
+    if !is_active {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Tu cuenta está desactivada y no puede ejecutar el reinicio operativo.".to_string(),
+        ));
+    }
+
+    let pw_ok = crate::auth::verify_password_blocking(
+        payload.confirm_password.clone(),
+        password_hash,
+    )
+    .await?;
+
+    if !pw_ok {
+        crate::audit::log_user_event(
+            pool.as_ref(),
+            Some(auth_user.user_id),
+            Some(auth_user.username.as_str()),
+            Some(auth_user.full_name.as_str()),
+            Some(auth_user.role_name.as_str()),
+            crate::audit::ActivityEvent {
+                module: "GOBERNANZA",
+                action_type: "REINICIO_OPERATIVO_RECHAZADO",
+                title: "Contraseña inválida al intentar Reinicio Operativo",
+                details: Some(
+                    "El usuario intentó dejar los datos operativos en cero, pero la contraseña ingresada no coincidió.",
+                ),
+                outcome: Some("FAILURE"),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        return Err((
+            StatusCode::FORBIDDEN,
+            "La contraseña ingresada es incorrecta. El reinicio operativo fue cancelado.".to_string(),
+        ));
+    }
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset begin tx", e))?;
+
+    sqlx::query("SELECT pg_advisory_xact_lock(940202601)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset lock", e))?;
+
+    let deleted_outside_requests = sqlx::query("DELETE FROM outside_ense_requests")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset delete outside_ense_requests", e))?
+        .rows_affected();
+
+    let deleted_route_history = sqlx::query("DELETE FROM technician_route_history")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset delete technician_route_history", e))?
+        .rows_affected();
+
+    let deleted_external_refs = sqlx::query("DELETE FROM external_order_references")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset delete external_order_references", e))?
+        .rows_affected();
+
+    let deleted_work_orders = sqlx::query("DELETE FROM work_orders")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset delete work_orders", e))?
+        .rows_affected();
+
+    let deleted_import_batches = sqlx::query("DELETE FROM import_batches")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset delete import_batches", e))?
+        .rows_affected();
+
+    let deleted_daily_assignments = sqlx::query("DELETE FROM technician_daily_assignments")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset delete technician_daily_assignments", e))?
+        .rows_affected();
+
+    let title = format!(
+        "Reinicio Operativo del Sistema ({} OTs, {} lotes)",
+        deleted_work_orders, deleted_import_batches
+    );
+    let summary_details = format!(
+        "Ejecutado por Gerencia. Eliminados: {} órdenes, {} lotes de importación, {} solicitudes Fuera de Área, {} asignaciones diarias, {} registros de ruta y {} referencias externas. Catálogos, usuarios, roles, logos y auditoría conservados.",
+        deleted_work_orders,
+        deleted_import_batches,
+        deleted_outside_requests,
+        deleted_daily_assignments,
+        deleted_route_history,
+        deleted_external_refs
+    );
+
+    crate::audit::log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        crate::audit::ActivityEvent {
+            module: "GOBERNANZA",
+            action_type: "REINICIO_OPERATIVO_SISTEMA",
+            title: &title,
+            details: Some(&summary_details),
+            after_data: Some(serde_json::json!({
+                "deleted_outside_requests": deleted_outside_requests,
+                "deleted_route_history": deleted_route_history,
+                "deleted_external_refs": deleted_external_refs,
+                "deleted_work_orders": deleted_work_orders,
+                "deleted_import_batches": deleted_import_batches,
+                "deleted_daily_assignments": deleted_daily_assignments,
+            })),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("operational_reset commit", e))?;
+
+    Ok(Json(OperationalResetResponse {
+        success: true,
+        deleted_outside_requests,
+        deleted_route_history,
+        deleted_external_refs,
+        deleted_work_orders,
+        deleted_import_batches,
+        deleted_daily_assignments,
+        message: format!(
+            "Sistema reiniciado a cero correctamente ({} OTs y {} lotes eliminados; configuración y catálogos intactos).",
+            deleted_work_orders, deleted_import_batches
+        ),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1067,6 +1244,87 @@ mod tests {
             matches!(partial_denied, Err((StatusCode::FORBIDDEN, _))),
             "Sin all_bases=true && all_systems=true debe recibir 403 aunque tenga can_manage_governance, obtuvo: {:?}",
             partial_denied
+        );
+    }
+
+    #[tokio::test]
+    async fn operational_reset_enforces_governance_admin_and_nonempty_password() {
+        let non_gov_user = AuthenticatedUser {
+            session_id: Uuid::new_v4(),
+            user_id: Uuid::new_v4(),
+            username: "SUPRESET".to_string(),
+            full_name: "Supervisor Reset".to_string(),
+            role_id: Uuid::new_v4(),
+            role_code: "SUPERVISOR_MCT".to_string(),
+            role_name: "Supervisor".to_string(),
+            department: "ENSE".to_string(),
+            hierarchy_rank: 50,
+            can_view_security_module: false,
+            can_manage_roles: false,
+            can_manage_users: false,
+            can_assign_bases: false,
+            all_bases: true,
+            allowed_base_ids: Vec::new(),
+            all_systems: true,
+            allowed_system_ids: Vec::new(),
+            allowed_system_codes: Vec::new(),
+            must_change_password: false,
+            permissions: normalized_permissions(50, &serde_json::json!({})),
+        };
+        let denied = execute_operational_reset(
+            State(None),
+            Extension(non_gov_user),
+            Json(OperationalResetRequest {
+                confirm_password: "cualquiera".to_string(),
+            }),
+        )
+        .await;
+        assert!(
+            matches!(denied, Err((StatusCode::FORBIDDEN, _))),
+            "Supervisor no gerencial debe recibir 403 en reinicio operativo: {:?}",
+            denied
+        );
+
+        let ger_admin = AuthenticatedUser {
+            session_id: Uuid::new_v4(),
+            user_id: Uuid::new_v4(),
+            username: "GERRESET".to_string(),
+            full_name: "Gerente Reset".to_string(),
+            role_id: Uuid::new_v4(),
+            role_code: "GERENCIA_ENSE".to_string(),
+            role_name: "Gerente".to_string(),
+            department: "OPERACIONES".to_string(),
+            hierarchy_rank: 100,
+            can_view_security_module: true,
+            can_manage_roles: true,
+            can_manage_users: true,
+            can_assign_bases: true,
+            all_bases: true,
+            allowed_base_ids: Vec::new(),
+            all_systems: true,
+            allowed_system_ids: Vec::new(),
+            allowed_system_codes: Vec::new(),
+            must_change_password: false,
+            permissions: normalized_permissions(
+                100,
+                &serde_json::json!({
+                    "can_view_governance": true,
+                    "can_manage_governance": true
+                }),
+            ),
+        };
+        let empty_pw = execute_operational_reset(
+            State(None),
+            Extension(ger_admin),
+            Json(OperationalResetRequest {
+                confirm_password: String::new(),
+            }),
+        )
+        .await;
+        assert!(
+            matches!(empty_pw, Err((StatusCode::BAD_REQUEST, _))),
+            "Gerente sin contraseña ingresada debe recibir 400: {:?}",
+            empty_pw
         );
     }
 }

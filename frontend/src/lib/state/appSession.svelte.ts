@@ -67,7 +67,8 @@ export type AdminCatalogSubtab =
   | 'tech_mappings'
   | 'colonia_mappings'
   | 'status_mappings'
-  | 'branding';
+  | 'branding'
+  | 'maintenance';
 
 export type AdminMasterSubtab = 'technicians' | 'companies' | 'order_types' | 'mct_statuses';
 export type AdminGovSubtab =
@@ -78,7 +79,8 @@ export type AdminGovSubtab =
   | 'status_mappings'
   | 'sla'
   | 'warranty_rules'
-  | 'branding';
+  | 'branding'
+  | 'maintenance';
 
 export interface AppNotification {
   id: string;
@@ -151,6 +153,7 @@ function getInitialCatalogSubtab(): AdminCatalogSubtab {
       'colonia_mappings',
       'status_mappings',
       'branding',
+      'maintenance',
     ];
     if (saved && valid.includes(saved)) {
       return saved as AdminCatalogSubtab;

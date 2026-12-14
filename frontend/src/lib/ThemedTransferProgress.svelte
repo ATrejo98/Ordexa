@@ -154,7 +154,7 @@
         };
       default:
         return {
-          badge: 'TRASLADO FUERA DE ENSE',
+          badge: 'TRASLADO FUERA DE ÁREA',
           containerStyle: useDark
             ? 'background: #0b1326; border: 1px solid rgba(56, 189, 248, 0.35); color: #f8fafc;'
             : 'background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a;',

@@ -1943,4 +1943,19 @@ export interface BrandLogosGalleryResponse {
   logos: BrandLogoSummary[];
 }
 
+export interface OrderVersionsLookupResponse {
+  versions: Record<string, number>;
+}
+
+export interface OperationalResetResponse {
+  success: boolean;
+  deleted_outside_requests: number;
+  deleted_route_history: number;
+  deleted_external_refs: number;
+  deleted_work_orders: number;
+  deleted_import_batches: number;
+  deleted_daily_assignments: number;
+  message: string;
+}
+
 

@@ -7094,3 +7094,452 @@ async fn oleada5_sub5c_auth_pool_and_health_resilience() {
         panic!("{}", e);
     }
 }
+
+#[tokio::test]
+async fn db_order_versions_lookup_and_scope_isolation() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cust_prefix = format!("VERLKP_{}_", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: cust_prefix.clone(),
+        ..Default::default()
+    };
+
+    let b1_id = Uuid::new_v4();
+    let b2_id = Uuid::new_v4();
+    let s1_id = Uuid::new_v4();
+    let s2_id = Uuid::new_v4();
+    let u_glob_id = Uuid::new_v4();
+    let u_sc_id = Uuid::new_v4();
+    let r_glob_id = Uuid::new_v4();
+    let r_op_id = Uuid::new_v4();
+
+    let s1_code = format!("SYSV1_{}", tag);
+    let s2_code = format!("SYSV2_{}", tag);
+    let u_glob_name = format!("VERGLOB{}", &tag[..5]);
+    let u_sc_name = format!("VERSCOP{}", &tag[..5]);
+
+    tracker.base_ids.extend([b1_id, b2_id]);
+    tracker.system_ids.extend([s1_id, s2_id]);
+    tracker.system_codes.extend([s1_code.clone(), s2_code.clone()]);
+    tracker.user_ids.extend([u_glob_id, u_sc_id]);
+    tracker.usernames.extend([u_glob_name.clone(), u_sc_name.clone()]);
+    tracker.role_ids.extend([r_glob_id, r_op_id]);
+
+    let res: Result<(), String> = async {
+        sqlx::query("INSERT INTO bases (id, code, name) VALUES ($1, $2, $3), ($4, $5, $6)")
+            .bind(b1_id)
+            .bind(format!("VB1{}", &tag[..4]))
+            .bind(format!("Ver Base 1 {}", tag))
+            .bind(b2_id)
+            .bind(format!("VB2{}", &tag[..4]))
+            .bind(format!("Ver Base 2 {}", tag))
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        sqlx::query("INSERT INTO external_systems (id, code, name) VALUES ($1, $2, $3), ($4, $5, $6)")
+            .bind(s1_id)
+            .bind(&s1_code)
+            .bind(&s1_code)
+            .bind(s2_id)
+            .bind(&s2_code)
+            .bind(&s2_code)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO roles (id, code, name, department, hierarchy_rank, permissions, is_active) VALUES ($1, $2, $3, 'OPERACIONES', 100, $4, TRUE), ($5, $6, $7, 'OPERACIONES', 50, $8, TRUE)",
+        )
+        .bind(r_glob_id)
+        .bind(format!("RGV{}", &tag[..5]))
+        .bind("Gerente Ver")
+        .bind(json!({ "can_view_governance": true, "can_manage_governance": true, "can_move_out_of_ense": true }))
+        .bind(r_op_id)
+        .bind(format!("ROV{}", &tag[..5]))
+        .bind("Supervisor Ver")
+        .bind(json!({ "can_move_out_of_ense": true }))
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let pw_hash = hash_password("VerTestPass#2026").map_err(|e| e.to_string())?;
+        sqlx::query(
+            "INSERT INTO users (id, username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, $2, 'Global Ver', $3, $4, TRUE, TRUE, TRUE, FALSE), ($5, $6, 'Scoped Ver', $3, $7, FALSE, FALSE, TRUE, FALSE)",
+        )
+        .bind(u_glob_id)
+        .bind(&u_glob_name)
+        .bind(&pw_hash)
+        .bind(r_glob_id)
+        .bind(u_sc_id)
+        .bind(&u_sc_name)
+        .bind(r_op_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query("INSERT INTO user_bases (user_id, base_id) VALUES ($1, $2)")
+            .bind(u_sc_id)
+            .bind(b1_id)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO user_systems (user_id, system_id) VALUES ($1, $2)")
+            .bind(u_sc_id)
+            .bind(s1_id)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let wo1 = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO work_orders (customer_code, sequential, customer_name, base_id, order_type, source_system, resolved_tab, priority_level, version) VALUES ($1, '000000001', 'Cli V1', $2, 'REPARACION', $3, 'EJECUTADA', 3, 7) RETURNING id",
+        )
+        .bind(format!("{}1", cust_prefix))
+        .bind(b1_id)
+        .bind(&s1_code)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let wo2 = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO work_orders (customer_code, sequential, customer_name, base_id, order_type, source_system, resolved_tab, priority_level, version) VALUES ($1, '000000002', 'Cli V2', $2, 'INSTALACION', $3, 'ANULADA', 2, 4) RETURNING id",
+        )
+        .bind(format!("{}2", cust_prefix))
+        .bind(b2_id)
+        .bind(&s2_code)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        tracker.wo_ids.extend([wo1, wo2]);
+
+        let addr = spawn_test_server(pool.clone(), Config::from_env()).await;
+        let (tok_glob, _) = create_user_session(&pool, u_glob_id, None).await.map_err(|e| e.to_string())?;
+        let (tok_sc, _) = create_user_session(&pool, u_sc_id, None).await.map_err(|e| e.to_string())?;
+
+        let (st_glob, _, body_glob) = http_req(
+            addr,
+            "POST",
+            "/api/orders/versions",
+            Some(&tok_glob),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "order_ids": [wo1, wo2, wo1] }).to_string().as_bytes()),
+        )
+        .await;
+        if st_glob != StatusCode::OK {
+            return Err(format!("POST /api/orders/versions global falló: {} {}", st_glob, body_glob));
+        }
+        let v_glob: Value = serde_json::from_str(&body_glob).map_err(|e| e.to_string())?;
+        if v_glob["versions"][wo1.to_string()].as_i64() != Some(7)
+            || v_glob["versions"][wo2.to_string()].as_i64() != Some(4)
+        {
+            return Err(format!("Versiones devueltas inesperadas para global: {}", body_glob));
+        }
+
+        let (st_sc_ok, _, body_sc_ok) = http_req(
+            addr,
+            "POST",
+            "/api/orders/versions",
+            Some(&tok_sc),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "order_ids": [wo1] }).to_string().as_bytes()),
+        )
+        .await;
+        if st_sc_ok != StatusCode::OK {
+            return Err(format!("POST /api/orders/versions dentro de alcance falló: {} {}", st_sc_ok, body_sc_ok));
+        }
+
+        let (st_sc_denied, _, _) = http_req(
+            addr,
+            "POST",
+            "/api/orders/versions",
+            Some(&tok_sc),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "order_ids": [wo1, wo2] }).to_string().as_bytes()),
+        )
+        .await;
+        if st_sc_denied != StatusCode::FORBIDDEN {
+            return Err(format!("Consultar orden fuera de base/sistema debió dar 403, dio {}", st_sc_denied));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    tracker.cleanup(&pool).await;
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn db_operational_reset_under_jantrar_app_preserves_catalogs_and_audits() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+
+    let is_super: bool = sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = CURRENT_USER")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or(false);
+    if !is_super {
+        panic!("db_operational_reset_under_jantrar_app requiere instancia aislada con superusuario");
+    }
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL o DATABASE_URL requerido");
+    let reset_db = format!("jantrar_opreset_{}", tag.to_lowercase());
+    let mut admin_url_parsed = url::Url::parse(&base_url).expect("URL Postgres válida");
+    admin_url_parsed.set_path(&format!("/{}", reset_db));
+    let reset_admin_url = admin_url_parsed.to_string();
+
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", reset_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD aislada reinicio operativo");
+
+    let res: Result<(), String> = async {
+        let admin_pool = create_pool(&reset_admin_url).await.map_err(|e| e.to_string())?;
+        run_migrations(&admin_pool).await.map_err(|e| e.to_string())?;
+
+        let script_sql = include_str!("../scripts/harden_pg_roles_and_audit.sql");
+        sqlx::raw_sql(script_sql)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| format!("harden_pg_roles_and_audit.sql falló: {}", e))?;
+
+        let app_pw = format!("AppReset!{}", tag);
+        sqlx::raw_sql(&format!("ALTER ROLE jantrar_app WITH PASSWORD '{}';", app_pw))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let base_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO bases (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(format!("OR{}", &tag[..4]))
+        .bind("Base Reinicio")
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let tech_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO technicians (full_name, base_id, is_active) VALUES ('TECNICO REINICIO', $1, TRUE) RETURNING id",
+        )
+        .bind(base_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO brand_logos (name, mime_type, width_px, height_px, file_size_bytes, sha256_hex, image_data, is_active) VALUES ('Logo Preservado', 'image/png', 512, 512, 4, 'deadbeef', E'\\\\x89504e47', TRUE)",
+        )
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let ger_role_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let sup_role_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM roles WHERE code = 'SUPERVISOR_MCT' LIMIT 1",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let ger_pw = "GerenteClave#2026";
+        let sup_pw = "SupClave#2026";
+        let ger_hash = hash_password(ger_pw).map_err(|e| e.to_string())?;
+        let sup_hash = hash_password(sup_pw).map_err(|e| e.to_string())?;
+
+        let ger_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Gerente Reinicio', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(format!("GERRES{}", &tag[..4]))
+        .bind(&ger_hash)
+        .bind(ger_role_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let sup_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Sup Reinicio', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(format!("SUPRES{}", &tag[..4]))
+        .bind(&sup_hash)
+        .bind(sup_role_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let batch_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO import_batches (file_name, user_id, source_system, total_records, new_records, updated_records, error_count, status) VALUES ('reset_test.xlsx', $1, 'JIREH_SPS', 1, 1, 0, 0, 'COMPLETADO') RETURNING id",
+        )
+        .bind(ger_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let wo_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO work_orders (customer_code, sequential, customer_name, base_id, order_type, source_system, resolved_tab, priority_level, last_import_batch_id) VALUES ('RESET001', '000000001', 'Cli Reset', $1, 'INSTALACION', 'JIREH_SPS', 'ABIERTA', 3, $2) RETURNING id",
+        )
+        .bind(base_id)
+        .bind(batch_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query("INSERT INTO external_order_references (work_order_id, source_system, external_customer_code, external_sequential) VALUES ($1, 'JIREH_SPS', 'RESET001', '000000001')")
+            .bind(wo_id)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes) VALUES ($1, $2, 'GESTION', 'Bitácora inicial', 'Detalle')")
+            .bind(wo_id)
+            .bind(ger_id)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO outside_ense_requests (batch_id, work_order_id, requested_by_user_id, request_reason, status) VALUES ($1, $2, $3, 'Prueba reset', 'PENDING')")
+            .bind(Uuid::new_v4())
+            .bind(wo_id)
+            .bind(sup_id)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO technician_route_history (work_order_id, technician_id, route_date, outcome) VALUES ($1, $2, CURRENT_DATE, 'ASSIGNED')")
+            .bind(wo_id)
+            .bind(tech_id)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO technician_daily_assignments (technician_id, work_date, assigned_category_code, role_source) VALUES ($1, CURRENT_DATE, 'INSTALACION', 'MANUAL_OVERRIDE')")
+            .bind(tech_id)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO system_activity_logs (user_id, module, action_type, title, work_order_id) VALUES ($1, 'ORDENES', 'PRUEBA', 'Log con referencia OT', $2)")
+            .bind(ger_id)
+            .bind(wo_id)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        admin_pool.close().await;
+
+        let mut app_url_parsed = url::Url::parse(&reset_admin_url).map_err(|e| e.to_string())?;
+        app_url_parsed.set_username("jantrar_app").map_err(|_| "bad user".to_string())?;
+        app_url_parsed.set_password(Some(&app_pw)).map_err(|_| "bad pass".to_string())?;
+
+        let mut cfg = Config::from_env();
+        cfg.database_url = Some(app_url_parsed.to_string());
+        cfg.migration_database_url = None;
+        cfg.run_migrations_on_startup = false;
+        cfg.cors_allowed_origins = vec!["http://localhost:5173".to_string()];
+
+        let app_pool_arc = crate::init_db_pool_from_config(&cfg)
+            .await
+            .map_err(|e| format!("init app pool reset falló: {}", e))?
+            .ok_or("app_pool None inesperado")?;
+        let app_pool = (*app_pool_arc).clone();
+        let addr = spawn_test_server(app_pool.clone(), cfg).await;
+
+        let (tok_sup, _) = create_user_session(&app_pool, sup_id, None).await.map_err(|e| e.to_string())?;
+        let (tok_ger, _) = create_user_session(&app_pool, ger_id, None).await.map_err(|e| e.to_string())?;
+
+        // 1) No Gerencia -> 403
+        let (st_sup, _, _) = http_req(
+            addr,
+            "POST",
+            "/api/settings/operational-reset",
+            Some(&tok_sup),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "confirm_password": sup_pw }).to_string().as_bytes()),
+        )
+        .await;
+        if st_sup != StatusCode::FORBIDDEN {
+            return Err(format!("Supervisor debió recibir 403 en operational-reset, dio {}", st_sup));
+        }
+
+        // 2) Gerencia con contraseña incorrecta -> 403 y sin borrar órdenes
+        let (st_bad_pw, _, b_bad_pw) = http_req(
+            addr,
+            "POST",
+            "/api/settings/operational-reset",
+            Some(&tok_ger),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "confirm_password": "ClaveEquivocada!99" }).to_string().as_bytes()),
+        )
+        .await;
+        if st_bad_pw != StatusCode::FORBIDDEN {
+            return Err(format!("Contraseña errónea debió devolver 403, dio {} {}", st_bad_pw, b_bad_pw));
+        }
+
+        // 3) Gerencia con contraseña válida bajo rol operativo jantrar_app -> 200 OK
+        let (st_ok, _, b_ok) = http_req(
+            addr,
+            "POST",
+            "/api/settings/operational-reset",
+            Some(&tok_ger),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "confirm_password": ger_pw }).to_string().as_bytes()),
+        )
+        .await;
+        if st_ok != StatusCode::OK {
+            return Err(format!("Operational reset válido bajo jantrar_app falló: {} {}", st_ok, b_ok));
+        }
+        let body_json: Value = serde_json::from_str(&b_ok).map_err(|e| e.to_string())?;
+        if body_json["deleted_work_orders"].as_u64() != Some(1)
+            || body_json["deleted_import_batches"].as_u64() != Some(1)
+            || body_json["deleted_outside_requests"].as_u64() != Some(1)
+            || body_json["deleted_route_history"].as_u64() != Some(1)
+            || body_json["deleted_external_refs"].as_u64() != Some(1)
+            || body_json["deleted_daily_assignments"].as_u64() != Some(1)
+        {
+            return Err(format!("Conteos eliminados inesperados: {}", b_ok));
+        }
+
+        // 4) Verificar cero datos operativos y preservación íntegra de configuración/auditoría
+        let op_left: (i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM work_orders), (SELECT COUNT(*) FROM work_order_logs), (SELECT COUNT(*) FROM import_batches), (SELECT COUNT(*) FROM outside_ense_requests), (SELECT COUNT(*) FROM technician_route_history), (SELECT COUNT(*) FROM external_order_references), (SELECT COUNT(*) FROM technician_daily_assignments)",
+        )
+        .fetch_one(&app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if op_left != (0, 0, 0, 0, 0, 0, 0) {
+            return Err(format!("Quedaron registros operativos tras reinicio: {:?}", op_left));
+        }
+
+        let preserved: (i64, i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM users WHERE id IN ($1, $2)), (SELECT COUNT(*) FROM bases WHERE id = $3), (SELECT COUNT(*) FROM technicians WHERE id = $4), (SELECT COUNT(*) FROM brand_logos WHERE name = 'Logo Preservado'), (SELECT COUNT(*) FROM system_activity_logs WHERE action_type = 'REINICIO_OPERATIVO_SISTEMA')",
+        )
+        .bind(ger_id)
+        .bind(sup_id)
+        .bind(base_id)
+        .bind(tech_id)
+        .fetch_one(&app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if preserved != (2, 1, 1, 1, 1) {
+            return Err(format!("No se preservaron catálogos/auditoría correctamente: {:?}", preserved));
+        }
+
+        app_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", reset_db))
+        .execute(&pool)
+        .await;
+
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}

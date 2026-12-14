@@ -238,6 +238,16 @@ pub struct BatchDeleteOrdersResponse {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct OrderVersionsLookupRequest {
+    pub order_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OrderVersionsLookupResponse {
+    pub versions: HashMap<Uuid, i32>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct BatchScheduleRequest {
     pub order_ids: Vec<Uuid>,
     pub scheduled_date: NaiveDate,

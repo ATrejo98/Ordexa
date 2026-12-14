@@ -107,6 +107,8 @@ import type {
   LoginResponse,
   ActiveBrandingResponse,
   BrandLogosGalleryResponse,
+  OrderVersionsLookupResponse,
+  OperationalResetResponse,
 } from './types';
 
 const BASE_URL = '/api';
@@ -1559,7 +1561,7 @@ export async function deleteAllExcludedOrders(
       expected_snapshot_hash: expectedSnapshotHash,
     }),
   },
-    'Error al eliminar órdenes fuera de ENSE'
+    'Error al eliminar órdenes en Fuera de Área'
   );
 
 
@@ -1771,7 +1773,7 @@ export async function excludePreviewOrders(
       expected_versions: expectedVersions,
     }),
   },
-    'Error al trasladar órdenes fuera de ENSE'
+    'Error al trasladar órdenes a Fuera de Área'
   );
 
 
@@ -1794,7 +1796,7 @@ export async function requestExcludePreviewOrders(
       expected_versions: expectedVersions,
     }),
   },
-    'Error al enviar solicitud Fuera de ENSE'
+    'Error al enviar solicitud Fuera de Área'
   );
 
 
@@ -1813,7 +1815,7 @@ export async function fetchOutsideEnseRequests(params: {
   if (params.mineOnly) query.set('mine_only', 'true');
   if (params.limit) query.set('limit', String(params.limit));
 
-  const res = await fetch(`${BASE_URL}/orders/outside-ense-requests?${query.toString()}`, undefined, 'Error al consultar solicitudes Fuera de ENSE');
+  const res = await fetch(`${BASE_URL}/orders/outside-ense-requests?${query.toString()}`, undefined, 'Error al consultar solicitudes Fuera de Área');
   return res.json();
 }
 
@@ -1831,7 +1833,7 @@ export async function createOutsideEnseRequests(
       expected_versions: expectedVersions,
     }),
   },
-    'Error al enviar solicitud Fuera de ENSE'
+    'Error al enviar solicitud Fuera de Área'
   );
   return res.json();
 }
@@ -1850,7 +1852,7 @@ async function reviewOutsideEnseRequest(
       expected_order_version: expectedOrderVersion,
     }),
   },
-    'Error al procesar solicitud Fuera de ENSE'
+    'Error al procesar solicitud Fuera de Área'
   );
   return res.json();
 }
@@ -2884,6 +2886,53 @@ export async function deleteBrandLogo(id: string): Promise<BrandLogosGalleryResp
     `${BASE_URL}/branding/logos/${id}`,
     { method: 'DELETE' },
     'Error eliminando logo seleccionado'
+  );
+  return res.json();
+}
+
+export async function fetchOrderVersions(orderIds: string[]): Promise<Record<string, number>> {
+  const uniqueIds = Array.from(new Set(orderIds.filter((id) => Boolean(id))));
+  if (uniqueIds.length === 0) return {};
+
+  const merged: Record<string, number> = {};
+  const BATCH_LIMIT = 500;
+  for (let i = 0; i < uniqueIds.length; i += BATCH_LIMIT) {
+    const slice = uniqueIds.slice(i, i + BATCH_LIMIT);
+    const res = await fetch(
+      `${BASE_URL}/orders/versions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order_ids: slice }),
+      },
+      'Error consultando versiones vigentes de las órdenes seleccionadas'
+    );
+    const payload = (await res.json()) as OrderVersionsLookupResponse;
+    if (payload?.versions) {
+      for (const [id, ver] of Object.entries(payload.versions)) {
+        if (typeof ver === 'number' && Number.isFinite(ver) && ver > 0) {
+          merged[id] = ver;
+        }
+      }
+    }
+  }
+  return merged;
+}
+
+export async function executeOperationalReset(
+  confirmPassword: string
+): Promise<OperationalResetResponse> {
+  const res = await executeResilientFetch(
+    `${BASE_URL}/settings/operational-reset`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm_password: confirmPassword }),
+    },
+    {
+      errorFallback: 'Error ejecutando el reinicio operativo del sistema',
+      skipUnauthorizedHandler: true,
+    }
   );
   return res.json();
 }

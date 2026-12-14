@@ -96,7 +96,7 @@ export class ImportStore {
 
   isExcludePreviewModalOpen = $state<boolean>(false);
   previewOrdersToExclude = $state<ParsedJirehOrderRaw[]>([]);
-  previewExcludeReason = $state<string>('No corresponde al área ENSE');
+  previewExcludeReason = $state<string>('No corresponde al área operativa');
   isExcludingPreview = $state<boolean>(false);
   previewExcludeProgress = $state<TransferProgressState | null>(null);
 
@@ -407,7 +407,7 @@ export class ImportStore {
       this.selectedOutsideRequestIds = nextSelected;
     } catch (e: any) {
       appSession.showNotification(
-        e?.message || 'Error al cargar solicitudes Fuera de ENSE',
+        e?.message || 'Error al cargar solicitudes Fuera de Área',
         'error',
         'Error'
       );
@@ -544,7 +544,7 @@ export class ImportStore {
 
       appSession.showNotification(
         this.reviewOutsideMode === 'APPROVE'
-          ? `Se aprobaron ${this.reviewOutsideTargetIds.length} solicitud(es). Las órdenes ya fueron movidas a 'Fuera de Área ENSE'.`
+          ? `Se aprobaron ${this.reviewOutsideTargetIds.length} solicitud(es). Las órdenes ya fueron movidas a 'Fuera de Área'.`
           : `Se rechazaron ${this.reviewOutsideTargetIds.length} solicitud(es). Se notificó al Oficial y las órdenes permanecen en su cuadro.`,
         this.reviewOutsideMode === 'APPROVE' ? 'success' : 'info',
         this.reviewOutsideMode === 'APPROVE' ? 'Solicitud(es) Aprobada(s)' : 'Solicitud(es) Rechazada(s)'
@@ -572,7 +572,7 @@ export class ImportStore {
     try {
       await cancelOutsideEnseRequest(req.id);
       appSession.showNotification(
-        `Solicitud de la OT #${req.customer_code} cancelada. La orden permanece en ENSE.`,
+        `Solicitud de la OT #${req.customer_code} cancelada. La orden permanece en Mesa de Control.`,
         'info',
         'Solicitud Cancelada'
       );
@@ -734,7 +734,7 @@ export class ImportStore {
 
   openExcludePreviewSingle = (orderRaw: ParsedJirehOrderRaw): void => {
     this.previewOrdersToExclude = [orderRaw];
-    this.previewExcludeReason = 'No corresponde al área ENSE';
+    this.previewExcludeReason = 'No corresponde al área operativa';
     this.isExcludePreviewModalOpen = true;
   };
 
@@ -757,7 +757,7 @@ export class ImportStore {
     }
     if (orders.length === 0) return;
     this.previewOrdersToExclude = orders;
-    this.previewExcludeReason = 'No corresponde al área ENSE';
+    this.previewExcludeReason = 'No corresponde al área operativa';
     this.isExcludePreviewModalOpen = true;
   };
 
@@ -772,7 +772,7 @@ export class ImportStore {
     const trimmedReason = this.previewExcludeReason.trim();
     if (!appSession.canMoveOutOfEnse && !trimmedReason) {
       appSession.showNotification(
-        'Debes indicar el motivo de la solicitud Fuera de ENSE.',
+        'Debes indicar el motivo de la solicitud Fuera de Área.',
         'warning',
         'Motivo Requerido'
       );
@@ -787,7 +787,7 @@ export class ImportStore {
       if (appSession.canMoveOutOfEnse) {
         await runChunkedOrderTransfer(
           this.previewOrdersToExclude,
-          'Trasladando fuera de ENSE',
+          'Trasladando a Fuera de Área',
           (v) => {
             this.previewExcludeProgress = v;
           },
@@ -796,7 +796,7 @@ export class ImportStore {
           }
         );
         appSession.showNotification(
-          `Se trasladaron ${this.previewOrdersToExclude.length} orden(es) a Fuera de Área ENSE.`,
+          `Se trasladaron ${this.previewOrdersToExclude.length} orden(es) a Fuera de Área.`,
           'success',
           'Traslado Exitoso'
         );
@@ -804,7 +804,7 @@ export class ImportStore {
         let totalCreated = 0;
         await runChunkedOrderTransfer(
           this.previewOrdersToExclude,
-          'Enviando solicitud Fuera de ENSE',
+          'Enviando solicitud Fuera de Área',
           (v) => {
             this.previewExcludeProgress = v;
           },
@@ -818,7 +818,7 @@ export class ImportStore {
           }
         );
         appSession.showNotification(
-          `Se enviaron ${totalCreated} solicitud(es) Fuera de ENSE desde importación. Permanecerán en tu cuadro hasta aprobación.`,
+          `Se enviaron ${totalCreated} solicitud(es) Fuera de Área desde importación. Permanecerán en tu cuadro hasta aprobación.`,
           'success',
           'Solicitud Enviada'
         );
@@ -910,7 +910,7 @@ export class ImportStore {
       }
 
       appSession.showNotification(
-        `Tipo de orden "${typeSummary.name}" habilitado para ENSE. Se incorporaron ${typeSummary.count} órdenes a Órdenes Nuevas.`,
+        `Tipo de orden "${typeSummary.name}" habilitado para operación. Se incorporaron ${typeSummary.count} órdenes a Órdenes Nuevas.`,
         'success',
         'Labor Habilitada'
       );

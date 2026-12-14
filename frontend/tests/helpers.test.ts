@@ -27,10 +27,14 @@ import {
   isValidAccentTheme,
 } from '../src/lib/themeConfig.ts';
 import {
+  OPERATIONAL_RESET_HOLD_SECONDS,
   buildActiveSweepTooltip,
+  canConfirmOperationalReset,
+  classifyOrderLogCategory,
   computeActiveSweepSummary,
   formatCleanPhones,
   formatShortName,
+  mergeSelectedOrderVersions,
   parseMinutesHHMM,
   resolvePriorityMeta,
 } from '../src/lib/uiHelpers.ts';
@@ -303,4 +307,63 @@ test('techMonitoringUtils computes segmented progress and prioritizes risk/activ
     () => 0
   ).map((t) => t.id);
   assert.deepEqual(alphaOrder, ['1', '3', '2', '4']);
+});
+
+test('mergeSelectedOrderVersions retains prior page versions for multi-page batch operations and refreshes visible rows', () => {
+  // Simula página 1 (200 órdenes) -> seleccionadas 'o1' y 'o2'; luego usuario navega a página 2 ('o3')
+  const page1Selected = new Set(['o1', 'o2']);
+  const cacheAfterPage1 = mergeSelectedOrderVersions(
+    {},
+    [
+      { id: 'o1', version: 3 },
+      { id: 'o2', version: 5 },
+    ],
+    page1Selected
+  );
+  assert.deepEqual(cacheAfterPage1, { o1: 3, o2: 5 });
+
+  // Al cargar página 2, 'o1' y 'o2' ya no vienen en visibleOrders, pero siguen seleccionados junto con 'o3'
+  const page2Selected = new Set(['o1', 'o2', 'o3']);
+  const cacheAfterPage2 = mergeSelectedOrderVersions(
+    cacheAfterPage1,
+    [{ id: 'o3', version: 2 }],
+    page2Selected
+  );
+  assert.deepEqual(cacheAfterPage2, { o1: 3, o2: 5, o3: 2 });
+
+  // Al deseleccionar 'o1' y actualizar 'o3' en recarga, conserva solo IDs activos con versión más reciente
+  const afterDeselect = mergeSelectedOrderVersions(
+    cacheAfterPage2,
+    [{ id: 'o3', version: 4 }],
+    new Set(['o2', 'o3'])
+  );
+  assert.deepEqual(afterDeselect, { o2: 5, o3: 4 });
+  assert.deepEqual(mergeSelectedOrderVersions(afterDeselect, [], new Set()), {});
+});
+
+test('classifyOrderLogCategory classifies both Fuera de Área and legacy Fuera de ENSE titles under OUTSIDE', () => {
+  const mkLog = (title: string) =>
+    ({
+      id: 'l1',
+      work_order_id: 'w1',
+      user_id: null,
+      action_type: 'X',
+      title,
+      notes: '',
+      created_at: '2026-12-14T00:00:00Z',
+    }) as any;
+
+  assert.equal(classifyOrderLogCategory(mkLog('Traslado a Fuera de Área')), 'OUTSIDE');
+  assert.equal(classifyOrderLogCategory(mkLog('Solicitud de Traslado Fuera de Área')), 'OUTSIDE');
+  assert.equal(classifyOrderLogCategory(mkLog('Traslado a Fuera de Área ENSE')), 'OUTSIDE');
+  assert.equal(classifyOrderLogCategory(mkLog('Reincorporación a Mesa de Control')), 'OUTSIDE');
+});
+
+test('canConfirmOperationalReset enforces 15-second security wait and non-empty password', () => {
+  assert.equal(OPERATIONAL_RESET_HOLD_SECONDS, 15);
+  assert.equal(canConfirmOperationalReset(15, 'ClaveSegura#1', false), false);
+  assert.equal(canConfirmOperationalReset(1, 'ClaveSegura#1', false), false);
+  assert.equal(canConfirmOperationalReset(0, '', false), false);
+  assert.equal(canConfirmOperationalReset(0, 'ClaveSegura#1', true), false);
+  assert.equal(canConfirmOperationalReset(0, 'ClaveSegura#1', false), true);
 });

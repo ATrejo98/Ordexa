@@ -63,7 +63,7 @@ export function diffOrderSnapshots(
   if (before.priority !== after.priority) diffs.push(`Prioridad: ${before.priority} → ${after.priority}`);
   if (before.warranty !== after.warranty) diffs.push(`Auditoría garantía: ${before.warranty} → ${after.warranty}`);
   if (before.excluded !== after.excluded) {
-    diffs.push(`Fuera de ENSE: ${before.excluded ? 'Sí' : 'No'} → ${after.excluded ? 'Sí' : 'No'}`);
+    diffs.push(`Fuera de Área: ${before.excluded ? 'Sí' : 'No'} → ${after.excluded ? 'Sí' : 'No'}`);
   }
   if (before.tab !== after.tab) diffs.push(`Estado operativo: ${before.tab} → ${after.tab}`);
   return diffs;

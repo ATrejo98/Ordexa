@@ -78,7 +78,7 @@
                   store.handleTabChange(tabKey);
                 }}
                 title={tabKey === 'fuera_ense'
-                  ? 'Órdenes que no corresponden a ENSE (aisladas) · Arrastra para acomodar esta pestaña'
+                  ? 'Órdenes apartadas fuera del área operativa (aisladas) · Arrastra para acomodar esta pestaña'
                   : 'Arrastra para acomodar esta pestaña a tu gusto (se guarda automáticamente en tu cuenta)'}
                 class={`flex items-center gap-1.5 px-2.5 py-2 text-xs border-b-2 transition-colors whitespace-nowrap select-none ${
                   isDraggingThis ? 'cursor-grabbing' : 'cursor-pointer'
@@ -167,7 +167,7 @@
                   <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
                   </svg>
-                  <span>Fuera de área ENSE</span>
+                  <span>Fuera de Área</span>
                   <span class={`text-[11px] px-2 py-0.5 rounded-full font-semibold tabular-nums leading-none ${
                     store.selectedTab === 'fuera_ense'
                       ? appSession.isDarkMode ? 'bg-slate-700 text-slate-100' : 'bg-slate-700 text-white'
@@ -538,14 +538,14 @@
               </div>
             {:else}
               {#if store.selectedTab === 'fuera_ense'}
-                <!-- BANNER INFORMATIVO Y ACCIONES GLOBALES DE FUERA DE ÁREA ENSE -->
+                <!-- BANNER INFORMATIVO Y ACCIONES GLOBALES DE FUERA DE ÁREA -->
                 <div class={`px-3.5 py-2 border-b flex flex-wrap items-center justify-between gap-3 text-xs ${
                   appSession.isDarkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
                 }`}>
                   <div class={`flex items-center gap-2 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
                     <svg class="w-4 h-4 text-slate-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                     <span>
-                      Órdenes trasladadas fuera del área operativa de ENSE (<strong class="tabular-nums">{store.countFueraEnse} OTs</strong>). No computan en el Dashboard analítico. {#if appSession.canMoveOutOfEnse}Puedes <strong>reincorporarlas</strong> a ENSE{#if appSession.canDeleteOrders} o <strong>eliminarlas</strong> permanentemente{/if}.{/if}
+                      Órdenes apartadas en Fuera de Área (<strong class="tabular-nums">{store.countFueraEnse} OTs</strong>). No computan en el Dashboard analítico. {#if appSession.canMoveOutOfEnse}Puedes <strong>reincorporarlas</strong> a Mesa de Control{#if appSession.canDeleteOrders} o <strong>eliminarlas</strong> permanentemente{/if}.{/if}
                     </span>
                   </div>
                   {#if store.countFueraEnse > 0 && appSession.canDeleteOrders}
@@ -570,21 +570,19 @@
                     appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-50 text-slate-600 border-slate-200'
                   }`}>
                     <!-- Checkbox de selección masiva (fijo a la izquierda al hacer scroll horizontal) -->
-                    {#if store.selectedTab !== 'finalizadas' && store.selectedTab !== 'anuladas'}
-                      <th class={`sticky left-0 z-30 py-2.5 px-3 w-9 text-center ${
-                        appSession.isDarkMode
-                          ? 'bg-[#060a14] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
-                          : 'bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
-                      }`}>
-                        <input 
-                          type="checkbox" 
-                          onchange={store.toggleSelectAllOnPage}
-                          checked={store.orders.length > 0 && store.orders.every(o => store.selectedOrderIds.has(o.id))}
-                          class="rounded accent-[#0080FF] cursor-pointer"
-                          title="Seleccionar todo en esta página"
-                        />
-                      </th>
-                    {/if}
+                    <th class={`sticky left-0 z-30 py-2.5 px-3 w-9 text-center ${
+                      appSession.isDarkMode
+                        ? 'bg-[#060a14] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
+                        : 'bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
+                    }`}>
+                      <input 
+                        type="checkbox" 
+                        onchange={store.toggleSelectAllOnPage}
+                        checked={store.orders.length > 0 && store.orders.every(o => store.selectedOrderIds.has(o.id))}
+                        class="rounded accent-[#0080FF] cursor-pointer"
+                        title="Seleccionar todo en esta página"
+                      />
+                    </th>
                     <th 
                       class={`py-2.5 px-3 cursor-pointer select-none transition-colors group ${appSession.isDarkMode ? 'hover:text-white' : 'hover:text-slate-900'}`}
                       onclick={() => store.toggleSortColumn('date')}
@@ -625,14 +623,14 @@
                 <tbody class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800/70 text-slate-300' : 'divide-slate-200/80 text-slate-700'}`}>
                   {#if store.ordersLoading}
                     <tr>
-                      <td colspan={store.selectedTab !== 'finalizadas' && store.selectedTab !== 'anuladas' ? 10 : 9} class="p-8 text-center text-slate-400">
+                      <td colspan={10} class="p-8 text-center text-slate-400">
                         <div class="inline-block animate-spin rounded-full h-5 w-5 border-2 border-[#0080FF] border-t-transparent mb-2"></div>
                         <div class="text-xs">Cargando órdenes de trabajo...</div>
                       </td>
                     </tr>
                   {:else if store.orders.length === 0}
                     <tr>
-                      <td colspan={store.selectedTab !== 'finalizadas' && store.selectedTab !== 'anuladas' ? 10 : 9} class="p-12 text-center">
+                      <td colspan={10} class="p-12 text-center">
                         <div class="flex flex-col items-center justify-center space-y-2">
                           <div class={`w-9 h-9 rounded-md border flex items-center justify-center mx-auto mb-1 font-mono font-semibold text-xs ${
                             appSession.isDarkMode ? 'bg-slate-800/80 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-600'
@@ -658,28 +656,26 @@
                             : appSession.isDarkMode ? 'hover:bg-slate-800/45' : 'hover:bg-slate-50/90'
                         }`}
                       >
-                        {#if store.selectedTab !== 'finalizadas' && store.selectedTab !== 'anuladas'}
-                          <!-- Checkbox individual fijo al hacer scroll horizontal (fondo opaco para evitar superposición) -->
-                          <td
-                            class={`sticky left-0 z-10 w-9 py-2.5 px-3 text-center transition-colors ${
-                              store.selectedOrderIds.has(order.id)
-                                ? appSession.isDarkMode
-                                  ? 'bg-[#0c2444] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
-                                  : 'bg-blue-50 shadow-[inset_-1px_0_0_rgba(203,213,225,0.9)]'
-                                : appSession.isDarkMode
-                                  ? 'bg-[#0d1424] group-hover/row:bg-slate-800 shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
-                                  : 'bg-white group-hover/row:bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
-                            }`}
-                            onclick={(e) => e.stopPropagation()}
-                          >
-                            <input 
-                              type="checkbox" 
-                              checked={store.selectedOrderIds.has(order.id)}
-                              onchange={(e) => store.toggleSelectOrder(order.id, e)}
-                              class="rounded accent-[#0080FF] cursor-pointer"
-                            />
-                          </td>
-                        {/if}
+                        <!-- Checkbox individual fijo al hacer scroll horizontal (fondo opaco para evitar superposición) -->
+                        <td
+                          class={`sticky left-0 z-10 w-9 py-2.5 px-3 text-center transition-colors ${
+                            store.selectedOrderIds.has(order.id)
+                              ? appSession.isDarkMode
+                                ? 'bg-[#0c2444] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
+                                : 'bg-blue-50 shadow-[inset_-1px_0_0_rgba(203,213,225,0.9)]'
+                              : appSession.isDarkMode
+                                ? 'bg-[#0d1424] group-hover/row:bg-slate-800 shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
+                                : 'bg-white group-hover/row:bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
+                          }`}
+                          onclick={(e) => e.stopPropagation()}
+                        >
+                          <input 
+                            type="checkbox" 
+                            checked={store.selectedOrderIds.has(order.id)}
+                            onchange={(e) => store.toggleSelectOrder(order.id, e)}
+                            class="rounded accent-[#0080FF] cursor-pointer"
+                          />
+                        </td>
 
                         <!-- 1. Fecha Orden (Registro en sistema origen) y Fecha Fin si aplica -->
                         <td class={`py-2.5 px-3 text-[11px] tabular-nums ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
@@ -831,7 +827,7 @@
                               <span class={`px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-block ${
                                 appSession.isDarkMode ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700'
                               }`}>
-                                Fuera de ENSE
+                                Fuera de Área
                               </span>
                               {#if order.exclusion_reason}
                                 <span class="text-[10px] text-slate-400 truncate max-w-[140px]" title={order.exclusion_reason}>
@@ -872,10 +868,10 @@
                                   class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
                                     appSession.isDarkMode ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
                                   }`}
-                                  title={`Solicitud Fuera de ENSE pendiente de aprobación (${order.pending_outside_ense_by_name || 'Oficial'}): ${order.pending_outside_ense_reason || ''}`}
+                                  title={`Solicitud Fuera de Área pendiente de aprobación (${order.pending_outside_ense_by_name || 'Oficial'}): ${order.pending_outside_ense_reason || ''}`}
                                 >
                                   <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0 animate-pulse"></span>
-                                  <span>Sol. Fuera ENSE</span>
+                                  <span>Sol. Fuera Área</span>
                                 </button>
                               {/if}
                             {/if}
@@ -1226,7 +1222,7 @@
                                           ? 'bg-emerald-500/14 hover:bg-emerald-600 text-emerald-300 hover:text-white'
                                           : 'bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white'
                                       }`}
-                                      title="Reincorporar esta orden a la Mesa de Control de ENSE"
+                                      title="Reincorporar esta orden a la Mesa de Control"
                                     >
                                       <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg>
                                       <span>Reincorporar</span>
@@ -1398,7 +1394,7 @@
           {/if}
 
           <!-- BARRA FLOTANTE DE ACCIONES MASIVAS EN LOTE (OPERATIVO SOBRIO) -->
-          {#if store.selectedOrderIds.size > 0 && store.selectedTab !== 'finalizadas' && store.selectedTab !== 'anuladas'}
+          {#if store.selectedOrderIds.size > 0}
             <div class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-3xl w-full px-4 animate-in fade-in slide-in-from-bottom-2 duration-150">
               <div class={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg shadow-lg border ${
                 appSession.isDarkMode 
@@ -1429,7 +1425,7 @@
                         onclick={() => store.handleRestoreToEnse(Array.from(store.selectedOrderIds))}
                         disabled={store.isRestoringToEnse}
                         class="h-8 px-3 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                        title="Reincorporar las órdenes seleccionadas a la Mesa de Control de ENSE"
+                        title="Reincorporar las órdenes seleccionadas a la Mesa de Control"
                       >
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
                         <span>Reincorporar ({store.selectedOrderIds.size})</span>
@@ -1438,7 +1434,7 @@
                       <span class={`px-2.5 py-1.5 rounded-md border text-xs ${
                         appSession.isDarkMode ? 'bg-slate-800/70 text-slate-300 border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-300'
                       }`}>
-                        Solo Supervisión/Jefatura administra órdenes en Fuera de ENSE
+                        Solo Supervisión/Jefatura administra órdenes en Fuera de Área
                       </span>
                     {/if}
 
@@ -1455,53 +1451,56 @@
                       </button>
                     {/if}
                   {:else}
-                    <button
-                      type="button"
-                      onclick={store.openBatchScheduleModal}
-                      class="h-8 px-3 rounded-md bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                      title="Asignar técnico y fecha a las órdenes seleccionadas"
-                    >
-                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
-                      <span>Programar lote</span>
-                    </button>
-
-                    <select
-                      aria-label="Cambiar prioridad del lote"
-                      disabled={store.isBatchUpdatingPriority}
-                      onchange={(e) => {
-                        const val = Number((e.currentTarget as HTMLSelectElement).value);
-                        if (val >= 1 && val <= 4) {
-                          void store.handleBatchPriorityChange(val);
-                          (e.currentTarget as HTMLSelectElement).value = '';
-                        }
-                      }}
-                      class={`h-8 px-2.5 rounded-md border text-xs font-medium cursor-pointer focus:outline-none ${
-                        appSession.isDarkMode
-                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                          : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-300'
-                      }`}
-                      title="Asignar nivel de prioridad en lote sin esperar programación"
-                    >
-                      <option value="">Prioridad lote...</option>
-                      {#each catalogsStore.priorityConfigs as p}
-                        <option value={String(p.level)}>{p.level}. {p.name}</option>
-                      {/each}
-                    </select>
-
-                    {#if store.selectedTab === 'programadas' || store.selectedTab === 'todas'}
+                    {@const isClosedArchiveTab = store.selectedTab === 'finalizadas' || store.selectedTab === 'anuladas'}
+                    {#if !isClosedArchiveTab}
                       <button
                         type="button"
-                        onclick={store.openBatchUnassignModal}
-                        class={`h-8 px-3 rounded-md border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                          appSession.isDarkMode
-                            ? 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
-                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
-                        }`}
-                        title="Retirar técnico y fecha de las órdenes seleccionadas"
+                        onclick={store.openBatchScheduleModal}
+                        class="h-8 px-3 rounded-md bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title="Asignar técnico y fecha a las órdenes seleccionadas"
                       >
-                        <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                        <span>Desasignar</span>
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                        <span>Programar lote</span>
                       </button>
+
+                      <select
+                        aria-label="Cambiar prioridad del lote"
+                        disabled={store.isBatchUpdatingPriority}
+                        onchange={(e) => {
+                          const val = Number((e.currentTarget as HTMLSelectElement).value);
+                          if (val >= 1 && val <= 4) {
+                            void store.handleBatchPriorityChange(val);
+                            (e.currentTarget as HTMLSelectElement).value = '';
+                          }
+                        }}
+                        class={`h-8 px-2.5 rounded-md border text-xs font-medium cursor-pointer focus:outline-none ${
+                          appSession.isDarkMode
+                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                            : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-300'
+                        }`}
+                        title="Asignar nivel de prioridad en lote sin esperar programación"
+                      >
+                        <option value="">Prioridad lote...</option>
+                        {#each catalogsStore.priorityConfigs as p}
+                          <option value={String(p.level)}>{p.level}. {p.name}</option>
+                        {/each}
+                      </select>
+
+                      {#if store.selectedTab === 'programadas' || store.selectedTab === 'todas'}
+                        <button
+                          type="button"
+                          onclick={store.openBatchUnassignModal}
+                          class={`h-8 px-3 rounded-md border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            appSession.isDarkMode
+                              ? 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
+                              : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                          }`}
+                          title="Retirar técnico y fecha de las órdenes seleccionadas"
+                        >
+                          <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                          <span>Desasignar</span>
+                        </button>
+                      {/if}
                     {/if}
 
                     {#if appSession.canMoveOutOfEnse}
@@ -1513,10 +1512,10 @@
                             ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300 border-rose-500/30'
                             : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
                         }`}
-                        title="Trasladar órdenes que no pertenecen a ENSE a pestaña 'Fuera de Área ENSE'"
+                        title="Trasladar órdenes que no corresponden a la operación a pestaña 'Fuera de Área'"
                       >
                         <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>
-                        <span>Fuera ENSE ({store.selectedOrderIds.size})</span>
+                        <span>Fuera de Área ({store.selectedOrderIds.size})</span>
                       </button>
                     {:else}
                       <button
@@ -1527,10 +1526,10 @@
                             ? 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
                             : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                         }`}
-                        title="Enviar solicitud de traslado Fuera de ENSE para aprobación de Supervisión"
+                        title="Enviar solicitud de traslado Fuera de Área para aprobación de Supervisión"
                       >
                         <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
-                        <span>Solicitar Fuera ENSE ({store.selectedOrderIds.size})</span>
+                        <span>Solicitar Fuera de Área ({store.selectedOrderIds.size})</span>
                       </button>
                     {/if}
                   {/if}

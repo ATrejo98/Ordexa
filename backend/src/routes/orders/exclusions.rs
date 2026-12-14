@@ -29,7 +29,7 @@ pub async fn batch_exclude_from_ense(
     require_perm(
         &auth_user,
         "can_move_out_of_ense",
-        "No tienes permiso para trasladar o reincorporar órdenes Fuera de ENSE.",
+        "No tienes permiso para trasladar o reincorporar órdenes Fuera de Área.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
@@ -54,7 +54,7 @@ pub async fn batch_exclude_from_ense(
 
     let reason_val = if payload.reason.trim().is_empty() {
         if payload.exclude {
-            "No corresponde al área de ENSE / Otra división".to_string()
+            "No corresponde al área operativa / Otra división".to_string()
         } else {
             String::new()
         }
@@ -86,15 +86,15 @@ pub async fn batch_exclude_from_ense(
     };
 
     let title_str = if payload.exclude {
-        "Traslado a Fuera de Área ENSE"
+        "Traslado a Fuera de Área"
     } else {
-        "Reincorporación a Mesa de Control ENSE"
+        "Reincorporación a Mesa de Control"
     };
 
     let note_str = if payload.exclude {
-        format!("Trasladada a 'Fuera de Área ENSE': {}", reason_val)
+        format!("Trasladada a 'Fuera de Área': {}", reason_val)
     } else {
-        "Orden reincorporada a la Mesa de Control de ENSE".to_string()
+        "Orden reincorporada a la Mesa de Control".to_string()
     };
 
     if !payload.order_ids.is_empty() {
@@ -293,7 +293,7 @@ pub async fn delete_all_excluded_orders(
         .ok_or_else(|| {
             (
                 StatusCode::PRECONDITION_REQUIRED,
-                "Se requiere expected_count para validar concurrencia antes de vaciar Fuera de ENSE. Actualiza la vista e inténtalo de nuevo.".to_string(),
+                "Se requiere expected_count para validar concurrencia antes de vaciar Fuera de Área. Actualiza la vista e inténtalo de nuevo.".to_string(),
             )
         })?;
     let expected_snapshot_hash = req_payload
@@ -304,7 +304,7 @@ pub async fn delete_all_excluded_orders(
         .ok_or_else(|| {
             (
                 StatusCode::PRECONDITION_REQUIRED,
-                "Se requiere expected_snapshot_hash para garantizar el conjunto exacto en Fuera de ENSE. Actualiza la vista e inténtalo de nuevo.".to_string(),
+                "Se requiere expected_snapshot_hash para garantizar el conjunto exacto en Fuera de Área. Actualiza la vista e inténtalo de nuevo.".to_string(),
             )
         })?
         .to_ascii_lowercase();
@@ -330,7 +330,7 @@ pub async fn delete_all_excluded_orders(
         return Err((
             StatusCode::CONFLICT,
             format!(
-                "Conflicto de concurrencia: el total de órdenes en Fuera de ENSE cambió ({} en tu vista vs {} en base de datos). Se actualizará la lista antes de vaciar.",
+                "Conflicto de concurrencia: el total de órdenes en Fuera de Área cambió ({} en tu vista vs {} en base de datos). Se actualizará la lista antes de vaciar.",
                 expected_count,
                 locked_pairs.len()
             ),
@@ -339,7 +339,7 @@ pub async fn delete_all_excluded_orders(
     if current_snapshot_hash != expected_snapshot_hash {
         return Err((
             StatusCode::CONFLICT,
-            "Conflicto de concurrencia: aunque el conteo coincide, el conjunto o versión de las órdenes en Fuera de ENSE fue modificado por otro usuario. Se actualizará la lista antes de vaciar.".to_string(),
+            "Conflicto de concurrencia: aunque el conteo coincide, el conjunto o versión de las órdenes en Fuera de Área fue modificado por otro usuario. Se actualizará la lista antes de vaciar.".to_string(),
         ));
     }
 
@@ -357,7 +357,7 @@ pub async fn delete_all_excluded_orders(
     };
 
     if del_count > 0 {
-        let title = format!("Vaciado de Pestaña Fuera de Área ENSE ({} OTs)", del_count);
+        let title = format!("Vaciado de Pestaña Fuera de Área ({} OTs)", del_count);
         crate::audit::log_actor_event_tx(
             &mut tx,
             &auth_user,
@@ -365,7 +365,7 @@ pub async fn delete_all_excluded_orders(
                 module: "FUERA_ENSE",
                 action_type: "VACIADO_FUERA_ENSE",
                 title: &title,
-                details: Some("Se eliminaron permanentemente todas las órdenes archivadas en Fuera de Área ENSE dentro del alcance del usuario."),
+                details: Some("Se eliminaron permanentemente todas las órdenes archivadas en Fuera de Área dentro del alcance del usuario."),
                 ..Default::default()
             },
         )
@@ -721,12 +721,12 @@ async fn insert_outside_ense_requests_for_orders(
         return Err(if skipped_existing_pending_count > 0 {
             (
                 StatusCode::CONFLICT,
-                "Las órdenes seleccionadas ya tienen una solicitud Fuera de ENSE pendiente de revisión.".to_string(),
+                "Las órdenes seleccionadas ya tienen una solicitud Fuera de Área pendiente de revisión.".to_string(),
             )
         } else if skipped_already_excluded_count > 0 {
             (
                 StatusCode::CONFLICT,
-                "Las órdenes seleccionadas ya se encuentran en Fuera de Área ENSE.".to_string(),
+                "Las órdenes seleccionadas ya se encuentran en Fuera de Área.".to_string(),
             )
         } else {
             (
@@ -738,7 +738,7 @@ async fn insert_outside_ense_requests_for_orders(
 
     let batch_id = Uuid::new_v4();
     let note_txt = format!(
-        "Solicitud de traslado Fuera de ENSE enviada por {} para aprobación de Supervisión. Motivo: {}. La orden continúa visible y contabilizada en ENSE mientras se revisa.",
+        "Solicitud de traslado Fuera de Área enviada por {} para aprobación de Supervisión. Motivo: {}. La orden continúa visible y contabilizada en Mesa de Control mientras se revisa.",
         auth_user.full_name, reason
     );
 
@@ -761,19 +761,19 @@ async fn insert_outside_ense_requests_for_orders(
         {
             return (
                 StatusCode::CONFLICT,
-                "Conflicto de concurrencia: otro usuario acaba de enviar una solicitud Fuera de ENSE pendiente para una de estas órdenes.".to_string(),
+                "Conflicto de concurrencia: otro usuario acaba de enviar una solicitud Fuera de Área pendiente para una de estas órdenes.".to_string(),
             );
         }
         (
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error creando solicitudes Fuera de ENSE: {}", e),
+            format!("Error creando solicitudes Fuera de Área: {}", e),
         )
     })?;
 
     let _ = sqlx::query(
         r#"
         INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes)
-        SELECT oid, $1, 'SOLICITUD_FUERA_ENSE', 'Solicitud de Traslado Fuera de ENSE', $2
+        SELECT oid, $1, 'SOLICITUD_FUERA_ENSE', 'Solicitud de Traslado Fuera de Área', $2
         FROM UNNEST($3::uuid[]) AS oid
         "#,
     )
@@ -810,7 +810,7 @@ pub async fn create_outside_ense_requests(
     if reason_val.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
-            "Debes indicar el motivo por el cual solicitas mover la orden Fuera de ENSE.".to_string(),
+            "Debes indicar el motivo por el cual solicitas mover la orden Fuera de Área.".to_string(),
         ));
     }
 
@@ -857,7 +857,7 @@ pub async fn request_exclude_preview_orders(
     if reason_val.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
-            "Debes indicar el motivo de la solicitud Fuera de ENSE.".to_string(),
+            "Debes indicar el motivo de la solicitud Fuera de Área.".to_string(),
         ));
     }
 
@@ -980,7 +980,7 @@ async fn execute_review_outside_ense_requests(
     require_perm(
         auth_user,
         "can_move_out_of_ense",
-        "No tienes permiso para aprobar o rechazar solicitudes Fuera de ENSE.",
+        "No tienes permiso para aprobar o rechazar solicitudes Fuera de Área.",
     )?;
 
     if request_ids.is_empty() {
@@ -1068,7 +1068,7 @@ async fn execute_review_outside_ense_requests(
         let exp_map = expected_order_versions.ok_or_else(|| {
             (
                 StatusCode::PRECONDITION_REQUIRED,
-                "Se requiere la versión actual de la orden (expected_order_version / expected_order_versions) para aprobar traslados Fuera de ENSE.".to_string(),
+                "Se requiere la versión actual de la orden (expected_order_version / expected_order_versions) para aprobar traslados Fuera de Área.".to_string(),
             )
         })?;
         let mut expected_pairs: Vec<(Uuid, i32)> = Vec::with_capacity(targets.len());
@@ -1168,7 +1168,7 @@ async fn execute_review_outside_ense_requests(
             let _ = sqlx::query(
                 r#"
                 INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes)
-                VALUES ($1, $2, 'TRASLADO_FUERA_ENSE', 'Solicitud Fuera de ENSE Aprobada', $3)
+                VALUES ($1, $2, 'TRASLADO_FUERA_ENSE', 'Solicitud Fuera de Área Aprobada', $3)
                 "#,
             )
             .bind(target.work_order_id)
@@ -1179,13 +1179,13 @@ async fn execute_review_outside_ense_requests(
         } else {
             let rej_reason = clean_note.as_deref().unwrap_or("Rechazada por Supervisión");
             let log_note = format!(
-                "Solicitud de {} rechazada por {}. Motivo de rechazo: {}. La orden continúa activa en ENSE.",
+                "Solicitud de {} rechazada por {}. Motivo de rechazo: {}. La orden continúa activa en Mesa de Control.",
                 target.requested_by_name, auth_user.full_name, rej_reason
             );
             let _ = sqlx::query(
                 r#"
                 INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes)
-                VALUES ($1, $2, 'RECHAZO_FUERA_ENSE', 'Solicitud Fuera de ENSE Rechazada', $3)
+                VALUES ($1, $2, 'RECHAZO_FUERA_ENSE', 'Solicitud Fuera de Área Rechazada', $3)
                 "#,
             )
             .bind(target.work_order_id)

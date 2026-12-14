@@ -1022,7 +1022,7 @@
         </div>
         <div>
           <h3 class="text-base font-bold text-white">
-            {appSession.canMoveOutOfEnse ? 'Trasladar a Fuera de Área ENSE' : 'Solicitar Traslado Fuera de Área ENSE'}
+            {appSession.canMoveOutOfEnse ? 'Trasladar a Fuera de Área' : 'Solicitar Traslado a Fuera de Área'}
           </h3>
           <p class="text-xs text-slate-400">
             {#if appSession.canMoveOutOfEnse}
@@ -1037,17 +1037,17 @@
       <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-700/80 text-xs text-slate-200 leading-relaxed space-y-2">
         {#if appSession.canMoveOutOfEnse}
           <p>
-            Las órdenes trasladadas <strong>no computarán en ninguna métrica de ENSE</strong> (Pendientes, Programadas, Finalizadas, Anuladas ni Total ENSE).
+            Las órdenes trasladadas <strong>no computarán en ninguna métrica operativa ni del Dashboard</strong> (Pendientes, Programadas, Ejecutadas, Anuladas ni Total Activo).
           </p>
           <p class="text-[11px] text-slate-400">
-            Quedarán archivadas en la pestaña <strong>"Fuera de Área ENSE"</strong> para auditoría histórica, y podrán ser reincorporadas en cualquier momento si fue un error.
+            Quedarán archivadas en la pestaña <strong>"Fuera de Área"</strong> para auditoría histórica, y podrán ser reincorporadas en cualquier momento si fue un error.
           </p>
         {:else}
           <p>
             Como <strong>Oficial de MCT</strong>, esta acción envía una solicitud a tu Supervisor / Jefatura en <strong>Ingestión y Solicitudes</strong> y en <strong>Alertas MCT</strong>.
           </p>
           <p class="text-[11px] text-amber-300">
-            Mientras la solicitud no sea aprobada (o si es rechazada), las órdenes <strong>permanecerán visibles en tu cuadro y sumando en los conteos de ENSE</strong>.
+            Mientras la solicitud no sea aprobada (o si es rechazada), las órdenes <strong>permanecerán visibles en tu cuadro y sumando en los conteos operativos</strong>.
           </p>
         {/if}
       </div>
@@ -1067,7 +1067,7 @@
         <!-- Sugerencias rápidas de motivos -->
         <div class="flex flex-wrap gap-1.5 pt-1">
           <span class="text-[10px] text-slate-400 self-center mr-1">Rápidos:</span>
-          {#each ['Corporativo', 'Planta Externa / Redes', 'Fuera de Cobertura ENSE', 'Asignación Incorrecta en Origen'] as suggestion}
+          {#each ['Corporativo', 'Planta Externa / Redes', 'Fuera de Cobertura / Área', 'Asignación Incorrecta en Origen'] as suggestion}
             <button
               type="button"
               onclick={() => {

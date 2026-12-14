@@ -51,7 +51,7 @@
                 }`}
               >
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                <span>Solicitudes Fuera de ENSE</span>
+                <span>Solicitudes Fuera de Área</span>
                 {#if (appSession.canMoveOutOfEnse ? pendingOutsideEnseCount : (store.outsideEnseRequestsData?.count_pending ?? 0) + unseenOutsideDecisionsCount) > 0}
                   <span class={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
                     store.activeImportSubtab === 'outside_requests' || !appSession.canViewImport
@@ -214,7 +214,7 @@
                   <span>Archivo Verificado: Sin actualizaciones u OTs nuevas relevantes</span>
                 </div>
                 <p class="text-slate-300 text-xs mb-2.5 leading-relaxed">
-                  El archivo <strong class="text-white font-mono">{store.importNoChanges.fileName}</strong> fue analizado contra la base de datos de JANTRAR. Todas las órdenes de ENSE ya están sincronizadas al 100%.
+                  El archivo <strong class="text-white font-mono">{store.importNoChanges.fileName}</strong> fue analizado contra la base de datos de JANTRAR. Todas las órdenes operativas ya están sincronizadas al 100%.
                 </p>
                 <div class="grid grid-cols-3 gap-2 py-2 border-y border-emerald-800/40 font-mono text-center">
                   <div>
@@ -222,11 +222,11 @@
                     <strong class="text-base text-white">{store.importNoChanges.totalRows}</strong>
                   </div>
                   <div>
-                    <span class="block text-[10px] text-emerald-400 uppercase">ENSE Idénticas</span>
+                    <span class="block text-[10px] text-emerald-400 uppercase">Activas Idénticas</span>
                     <strong class="text-base text-emerald-400">{store.importNoChanges.unchangedCount}</strong>
                   </div>
                   <div>
-                    <span class="block text-[10px] text-amber-400 uppercase">Omitidas (No ENSE)</span>
+                    <span class="block text-[10px] text-amber-400 uppercase">Omitidas (Fuera Área)</span>
                     <strong class="text-base text-amber-400">{store.importNoChanges.skippedNonEnse}</strong>
                   </div>
                 </div>
@@ -263,7 +263,7 @@
                     <strong class="text-base text-white">{store.importSummary.total_rows}</strong>
                   </div>
                   <div>
-                    <span class="block text-[10px] text-emerald-400 uppercase">Nuevas ENSE</span>
+                    <span class="block text-[10px] text-emerald-400 uppercase">Nuevas Operación</span>
                     <strong class="text-base text-emerald-400">{store.importSummary.imported_new}</strong>
                   </div>
                   <div>
@@ -271,7 +271,7 @@
                     <strong class="text-base text-sky-400">{store.importSummary.updated}</strong>
                   </div>
                   <div>
-                    <span class="block text-[10px] text-amber-400 uppercase">Omitidas (No ENSE)</span>
+                    <span class="block text-[10px] text-amber-400 uppercase">Omitidas (Fuera Área)</span>
                     <strong class="text-base text-amber-400">{store.importSummary.skipped_non_ense}</strong>
                   </div>
                 </div>
@@ -279,7 +279,7 @@
                 {#if store.importSummary.skipped_non_ense > 0}
                   <div class="mt-2.5 p-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] flex items-center gap-2">
                     <svg class="w-4 h-4 flex-shrink-0 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
-                    <span>Se omitieron <strong>{store.importSummary.skipped_non_ense}</strong> órdenes no ENSE para mantener la base enfocada.</span>
+                    <span>Se omitieron <strong>{store.importSummary.skipped_non_ense}</strong> órdenes configuradas Fuera de Área para mantener la base enfocada.</span>
                   </div>
                 {/if}
 
@@ -443,14 +443,14 @@
                   <h2 class={`text-sm font-bold flex items-center gap-2 ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                     <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                     <span>
-                      {appSession.canMoveOutOfEnse ? 'Bandeja de Solicitudes Fuera de ENSE (Aprobación)' : 'Mis Solicitudes de Traslado Fuera de ENSE'}
+                      {appSession.canMoveOutOfEnse ? 'Bandeja de Solicitudes Fuera de Área (Aprobación)' : 'Mis Solicitudes de Traslado Fuera de Área'}
                     </span>
                   </h2>
                   <p class={`text-xs mt-1 max-w-3xl leading-relaxed ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                     {#if appSession.canMoveOutOfEnse}
-                      Revisa las órdenes enviadas por Oficiales MCT antes de sacarlas de ENSE. Mientras no se apruebe la solicitud, cada orden <strong>sigue visible y contabilizada en su cuadro</strong>. Al aprobarla, se traslada a <strong>Fuera de Área ENSE</strong>; al rechazarla, se notifica al Oficial y permanece activa.
+                      Revisa las órdenes enviadas por Oficiales MCT antes de sacarlas del flujo operativo. Mientras no se apruebe la solicitud, cada orden <strong>sigue visible y contabilizada en su cuadro</strong>. Al aprobarla, se traslada a <strong>Fuera de Área</strong>; al rechazarla, se notifica al Oficial y permanece activa.
                     {:else}
-                      Consulta aquí tus solicitudes enviadas a Supervisión / Jefatura. Mientras estén <strong>Pendientes</strong> o si son <strong>Rechazadas</strong>, tus órdenes continúan visibles y contándose en tu cuadro de ENSE.
+                      Consulta aquí tus solicitudes enviadas a Supervisión / Jefatura. Mientras estén <strong>Pendientes</strong> o si son <strong>Rechazadas</strong>, tus órdenes continúan visibles y contándose en tu cuadro operativo.
                     {/if}
                   </p>
                 </div>
@@ -617,7 +617,7 @@
               <!-- Tabla de Solicitudes -->
               {#if store.outsideEnseRequestsLoading && !store.outsideEnseRequestsData}
                 <div class="py-12 text-center text-xs text-slate-400">
-                  Cargando solicitudes Fuera de ENSE...
+                  Cargando solicitudes Fuera de Área...
                 </div>
               {:else if !store.outsideEnseRequestsData || store.outsideEnseRequestsData.requests.length === 0}
                 <div class={`py-12 text-center rounded-xl border border-dashed ${
@@ -626,7 +626,7 @@
                   <div class="text-xs font-semibold">No hay solicitudes en esta categoría</div>
                   <div class="text-[11px] mt-1 opacity-80">
                     {appSession.canMoveOutOfEnse
-                      ? 'Cuando un Oficial de MCT solicite mover una orden Fuera de ENSE aparecerá aquí y en Alertas MCT.'
+                      ? 'Cuando un Oficial de MCT solicite mover una orden a Fuera de Área aparecerá aquí y en Alertas MCT.'
                       : 'Puedes enviar una solicitud seleccionando órdenes en Control de Órdenes o desde su ficha técnica.'}
                   </div>
                 </div>
@@ -699,7 +699,7 @@
                               {req.base_name || 'Sin base'} • {req.colonia || req.sector || 'Sin colonia'} • <span class="font-semibold">{req.order_type}</span>
                             </div>
                             <div class="text-[10px] text-slate-500 mt-0.5">
-                              Cuadro actual: <strong class="font-mono">{req.is_excluded_from_ense ? 'FUERA DE ENSE' : req.resolved_tab}</strong>
+                              Cuadro actual: <strong class="font-mono">{req.is_excluded_from_ense ? 'FUERA DE ÁREA' : req.resolved_tab}</strong>
                               {#if req.scheduled_technician_name}
                                 • Técnico: {formatShortName(req.scheduled_technician_name)}
                               {/if}
@@ -734,7 +734,7 @@
                                 </span>
                               {:else if req.status === 'APPROVED'}
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/35">
-                                  Aprobada → Fuera ENSE
+                                  Aprobada → Fuera de Área
                                 </span>
                               {:else if req.status === 'REJECTED'}
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/35">

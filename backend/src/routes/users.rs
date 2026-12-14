@@ -1330,7 +1330,7 @@ pub async fn delete_user(
         return Err((
             StatusCode::CONFLICT,
             format!(
-                "Este usuario registra {} acciones en bitácoras, {} lotes de importación y {} solicitudes Fuera de ENSE. Para conservar la auditoría histórica, desactívalo en lugar de eliminarlo.",
+                "Este usuario registra {} acciones en bitácoras, {} lotes de importación y {} solicitudes Fuera de Área. Para conservar la auditoría histórica, desactívalo en lugar de eliminarlo.",
                 logs_count, batches_count, outside_req_count
             ),
         ));

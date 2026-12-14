@@ -176,4 +176,21 @@ pub struct BrandLogosGalleryResponse {
     pub logos: Vec<BrandLogoSummary>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct OperationalResetRequest {
+    pub confirm_password: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OperationalResetResponse {
+    pub success: bool,
+    pub deleted_outside_requests: u64,
+    pub deleted_route_history: u64,
+    pub deleted_external_refs: u64,
+    pub deleted_work_orders: u64,
+    pub deleted_import_batches: u64,
+    pub deleted_daily_assignments: u64,
+    pub message: String,
+}
+
 

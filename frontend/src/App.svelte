@@ -674,7 +674,7 @@
   <LazyView
     chunkKey="outside-review-modal"
     loader={loadOutsideReviewModal}
-    label="revisión Fuera de ENSE"
+    label="revisión Fuera de Área"
     isDarkMode={appSession.isDarkMode}
     sessionGeneration={appSession.sessionGeneration}
     componentProps={{}}

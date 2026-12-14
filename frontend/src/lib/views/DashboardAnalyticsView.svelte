@@ -418,23 +418,23 @@
             {#if store.generalStatsLoading && !store.generalStats}
               <div class="flex flex-col items-center justify-center p-16 gap-3">
                 <div class="w-7 h-7 border-2 border-blue-500/30 border-t-[#0080FF] rounded-full animate-spin"></div>
-                <span class="text-xs text-slate-400 font-medium">Cargando métricas generales de ENSE...</span>
+                <span class="text-xs text-slate-400 font-medium">Cargando métricas generales de operación...</span>
               </div>
             {:else if store.generalStats}
-              <!-- TARJETAS COMPACTAS DE INDICADORES ENSE -->
+              <!-- TARJETAS COMPACTAS DE INDICADORES OPERATIVOS -->
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 tabular-nums">
-                <!-- Tarjeta Principal: Total Órdenes ENSE -->
+                <!-- Tarjeta Principal: Total Órdenes Activas -->
                 <button
                   type="button"
                   onclick={() => store.navigateToMctTab('TODAS')}
                   class={`px-3 py-2.5 rounded-md border transition-colors text-left cursor-pointer group hover:border-[#0080FF]/60 focus:outline-none ${
                     appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
                   }`}
-                  title="Ver todas las órdenes en Centro de Control de Trabajo (excluye Fuera de ENSE)"
+                  title="Ver todas las órdenes en Centro de Control de Trabajo (excluye Fuera de Área)"
                 >
                   <div class="flex items-center justify-between gap-1">
                     <span class="text-[11px] font-semibold text-[#0080FF] truncate">
-                      Total órdenes ENSE
+                      Total órdenes operativas
                     </span>
                     <span class="text-[10px] px-1.5 py-0.5 rounded font-medium bg-[#0080FF]/12 text-[#0080FF] group-hover:bg-[#0080FF] group-hover:text-white transition-colors whitespace-nowrap leading-none">
                       MCT →
@@ -521,7 +521,7 @@
                   <div>
                     <h3 class={`text-sm font-semibold flex items-center gap-2 ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                       <svg class="w-4 h-4 text-[#0080FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                      <span>Comparativa vertical de categorías dinámicas (ENSE)</span>
+                      <span>Comparativa vertical de categorías dinámicas</span>
                     </h3>
                     <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                       Haz clic en cualquier barra para ir directamente a su pestaña correspondiente en la Mesa de Control (MCT).
@@ -688,7 +688,7 @@
                       <span class="text-[11px] text-slate-400 hidden sm:inline">Clic para filtrar el Top {catalogsStore.dashboardTopLimit}</span>
                     </div>
                     <span class="text-[11px] px-2 py-0.5 rounded font-semibold bg-[#0080FF]/12 text-[#0080FF] border border-[#0080FF]/25 font-mono tabular-nums">
-                      Total ENSE: {store.dashboardCategoriesStats.total_ense} OTs
+                      Total Activo: {store.dashboardCategoriesStats.total_ense} OTs
                     </span>
                   </div>
 
@@ -903,7 +903,7 @@
                                 Top {catalogsStore.dashboardTopLimit} en {cat.name}
                               </h4>
                               <span class="text-[11px] text-slate-400 tabular-nums">
-                                {cat.total} órdenes totales ({cat.percentage}% de ENSE)
+                                {cat.total} órdenes totales ({cat.percentage}% del total)
                               </span>
                             </div>
                           </div>

@@ -250,9 +250,9 @@ export class AlertsStore {
             }
             const msg =
               newlyPending.length === 1
-                ? `${newlyPending[0].requested_by_name} solicitó mover la OT #${newlyPending[0].customer_code} Fuera de ENSE. Revísala en Ingestión y Solicitudes.`
-                : `Tienes ${newlyPending.length} solicitud(es) pendiente(s) de traslado Fuera de ENSE por revisar en Ingestión y Solicitudes.`;
-            appSession.showNotification(msg, 'info', 'Solicitud Fuera de ENSE');
+                ? `${newlyPending[0].requested_by_name} solicitó mover la OT #${newlyPending[0].customer_code} a Fuera de Área. Revísala en Ingestión y Solicitudes.`
+                : `Tienes ${newlyPending.length} solicitud(es) pendiente(s) de traslado Fuera de Área por revisar en Ingestión y Solicitudes.`;
+            appSession.showNotification(msg, 'info', 'Solicitud Fuera de Área');
           }
         }
 
@@ -272,16 +272,16 @@ export class AlertsStore {
             if (rejected.length > 0) {
               const msg =
                 rejected.length === 1
-                  ? `Solicitud rechazada para OT #${rejected[0].customer_code}: "${rejected[0].review_note || 'Debe mantenerse en ENSE'}". La orden continúa en tu cuadro.`
-                  : `Se rechazaron ${rejected.length} solicitud(es) Fuera de ENSE. Las órdenes permanecen en tu cuadro operativo.`;
-              appSession.showNotification(msg, 'warning', 'Solicitud Fuera de ENSE Rechazada');
+                  ? `Solicitud rechazada para OT #${rejected[0].customer_code}: "${rejected[0].review_note || 'Debe mantenerse en Mesa de Control'}". La orden continúa en tu cuadro.`
+                  : `Se rechazaron ${rejected.length} solicitud(es) Fuera de Área. Las órdenes permanecen en tu cuadro operativo.`;
+              appSession.showNotification(msg, 'warning', 'Solicitud Fuera de Área Rechazada');
             }
             if (approved.length > 0) {
               const msg =
                 approved.length === 1
-                  ? `Solicitud aprobada para OT #${approved[0].customer_code}. Fue movida a Fuera de Área ENSE.`
-                  : `Se aprobaron ${approved.length} solicitud(es) y sus órdenes pasaron a Fuera de Área ENSE.`;
-              appSession.showNotification(msg, 'success', 'Solicitud Fuera de ENSE Aprobada');
+                  ? `Solicitud aprobada para OT #${approved[0].customer_code}. Fue movida a Fuera de Área.`
+                  : `Se aprobaron ${approved.length} solicitud(es) y sus órdenes pasaron a Fuera de Área.`;
+              appSession.showNotification(msg, 'success', 'Solicitud Fuera de Área Aprobada');
             }
             if (appSession.activeView === 'orders') {
               emitDomainEvent('orders:reload');

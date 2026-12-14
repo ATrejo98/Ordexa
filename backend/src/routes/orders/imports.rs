@@ -376,7 +376,7 @@ pub async fn import_orders(
     .map_err(|e| crate::errors::db_err("import_orders insert import_batches", e))?;
 
     let import_details = format!(
-        "Archivo: '{}' · Sistema: {} · Filas: {} · Nuevas: {} · Actualizadas: {} · Omitidas no-ENSE: {} · Errores: {}",
+        "Archivo: '{}' · Sistema: {} · Filas: {} · Nuevas: {} · Actualizadas: {} · Omitidas Fuera de Área: {} · Errores: {}",
         file_name,
         target_system.code,
         total_rows,
@@ -1358,7 +1358,7 @@ pub async fn commit_import_orders(
                 return Err((
                     StatusCode::UNPROCESSABLE_ENTITY,
                     format!(
-                        "El tipo de orden '{}' no es aplicable a ENSE y no puede confirmarse como orden operativa.",
+                        "El tipo de orden '{}' está marcado como Fuera de Área y no puede confirmarse como orden operativa.",
                         order.order_type.trim()
                     ),
                 ));
@@ -1367,7 +1367,7 @@ pub async fn commit_import_orders(
                 return Err((
                     StatusCode::UNPROCESSABLE_ENTITY,
                     format!(
-                        "El tipo de orden '{}' no está habilitado en el catálogo ENSE. Habilítalo desde vista previa antes de importar.",
+                        "El tipo de orden '{}' no está habilitado en el catálogo operativo. Habilítalo desde vista previa antes de importar.",
                         order.order_type.trim()
                     ),
                 ));
@@ -1589,7 +1589,7 @@ pub async fn batch_exclude_preview_orders(
     require_perm(
         &auth_user,
         "can_move_out_of_ense",
-        "No tienes permiso para trasladar órdenes Fuera de ENSE.",
+        "No tienes permiso para trasladar órdenes Fuera de Área.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
@@ -1641,7 +1641,7 @@ pub async fn batch_exclude_preview_orders(
     .await?;
 
     let reason_val = if payload.reason.trim().is_empty() {
-        "No corresponde a ENSE (Trasladada en importación)".to_string()
+        "Fuera de Área (Trasladada en importación)".to_string()
     } else {
         payload.reason.trim().to_string()
     };

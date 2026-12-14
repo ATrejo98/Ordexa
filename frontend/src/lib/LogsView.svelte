@@ -44,7 +44,7 @@
     { key: 'ALL', label: 'Todos' },
     { key: 'ORDENES', label: 'Órdenes' },
     { key: 'IMPORTACION', label: 'Importaciones' },
-    { key: 'FUERA_ENSE', label: 'Fuera ENSE' },
+    { key: 'FUERA_ENSE', label: 'Fuera de Área' },
     { key: 'MAPA', label: 'Mapa' },
     { key: 'TECNICOS', label: 'Técnicos' },
     { key: 'SEGURIDAD', label: 'Seguridad' },

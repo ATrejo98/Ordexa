@@ -396,7 +396,7 @@ pub(super) async fn lock_and_validate_preview_orders(
                     return Err((
                         StatusCode::CONFLICT,
                         format!(
-                            "La OT #{} ({}) ya fue enviada a Fuera de ENSE por otro usuario. Actualiza la vista previa.",
+                            "La OT #{} ({}) ya fue enviada a Fuera de Área por otro usuario. Actualiza la vista previa.",
                             cust, seq
                         ),
                     ));

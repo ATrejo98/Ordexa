@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import BrandingGovernancePanel from '../components/BrandingGovernancePanel.svelte';
+  import OperationalResetPanel from '../components/OperationalResetPanel.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
   import SmartFilterDropdown from '../SmartFilterDropdown.svelte';
@@ -269,6 +270,22 @@
                   {appSession.hasCustomBrandLogo ? 'Personalizado' : 'ORDEXA'}
                 </span>
               </button>
+
+              {#if appSession.canManageGovernance}
+                <button 
+                  type="button"
+                  data-testid="gov-subtab-maintenance"
+                  onclick={() => { appSession.adminGovSubtab = 'maintenance'; appSession.adminCatalogSubtab = 'maintenance'; }}
+                  class={`flex items-center gap-1.5 px-2.5 py-2 text-[11px] font-bold uppercase tracking-wide border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                    appSession.adminGovSubtab === 'maintenance'
+                      ? 'border-rose-500 text-rose-500 bg-rose-500/10 rounded-t-lg shadow-sm'
+                      : appSession.isDarkMode ? 'border-transparent text-slate-400 hover:text-rose-300 hover:border-rose-500/50' : 'border-transparent text-slate-500 hover:text-rose-700 hover:border-rose-300'
+                  }`}
+                >
+                  <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+                  <span>Mantenimiento</span>
+                </button>
+              {/if}
             {/if}
           </div>
 
@@ -1964,7 +1981,7 @@
                       Catálogo de Tipos de Orden (Labores Detectadas)
                     </h2>
                     <p class={`text-[11px] mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Labores autodetectadas desde los Excels de cada sistema. Defina qué tipos son procesados por ENSE y su subclasificación operativa.
+                      Labores autodetectadas desde los Excels de cada sistema. Defina qué tipos son procesados en la operación y su subclasificación.
                     </p>
                   </div>
                 </div>
@@ -1975,7 +1992,7 @@
                     Total: {catalogsStore.orderTypes.length}
                   </span>
                   <span class="px-2 py-0.5 rounded-full font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    Activos ENSE: {catalogsStore.orderTypes.filter(t => t.is_ense_applicable).length}
+                    Activos Operación: {catalogsStore.orderTypes.filter(t => t.is_ense_applicable).length}
                   </span>
                   <span class="px-2 py-0.5 rounded-full font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30">
                     Descartados: {catalogsStore.orderTypes.filter(t => !t.is_ense_applicable).length}
@@ -2056,17 +2073,17 @@
                   />
                 </div>
 
-                <!-- FILTRO POR ESTADO ENSE -->
+                <!-- FILTRO POR ESTADO OPERATIVO -->
                 <div>
                   <SmartFilterDropdown
-                    label="Filtro ENSE"
+                    label="Estado Operación"
                     items={ORDER_TYPE_ENSE_OPTIONS}
                     bind:selected={catalogsStore.orderTypeEnseFilter}
                     bind:mode={catalogsStore.orderTypeEnseMode}
                     isDarkMode={appSession.isDarkMode}
                     isFullWidth={true}
-                    placeholder="Buscar estado ENSE..."
-                    title="Filtrar tipos de orden activos o descartados en ENSE (Incluir / Excluir)"
+                    placeholder="Buscar estado operativo..."
+                    title="Filtrar tipos de orden activos en operación o descartados en Fuera de Área (Incluir / Excluir)"
                   />
                 </div>
               </div>
@@ -2088,7 +2105,7 @@
                       <th class="p-2.5">Labor / Tipo de Orden en Archivo</th>
                       <th class="p-2.5">Sistema(s) Origen</th>
                       <th class="p-2.5 text-center">Órdenes OT</th>
-                      <th class="p-2.5">Filtro Ingestión ENSE</th>
+                      <th class="p-2.5">Filtro Ingestión Operativa</th>
                       <th class="p-2.5">Subclasificación Operativa</th>
                       <th class="p-2.5 text-right">Acciones</th>
                     </tr>
@@ -2137,12 +2154,12 @@
                             {#if ot.is_ense_applicable}
                               <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                                Activo ENSE
+                                Activo Operación
                               </span>
                             {:else}
                               <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20">
                                 <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
-                                Descartado (No ENSE)
+                                Descartado (Fuera de Área)
                               </span>
                             {/if}
                           </td>
@@ -4042,6 +4059,11 @@
         <!-- SUBTAB: MARCA Y LOGOS DE ORDEXA (GOBERNANZA) -->
         {#if appSession.adminScope === 'governance' && appSession.adminGovSubtab === 'branding' && appSession.canViewGovernance}
           <BrandingGovernancePanel />
+        {/if}
+
+        <!-- SUBTAB: MANTENIMIENTO / REINICIO OPERATIVO (EXCLUSIVO GERENCIA) -->
+        {#if appSession.adminScope === 'governance' && appSession.adminGovSubtab === 'maintenance' && appSession.canManageGovernance}
+          <OperationalResetPanel />
         {/if}
 
         <!-- SUBTAB: CATÁLOGO DE SITUACIONES MCT (CATÁLOGO MAESTRO) -->

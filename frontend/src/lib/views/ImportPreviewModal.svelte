@@ -45,7 +45,7 @@
               <span class="text-slate-400">{store.importPreviewData.unchanged_count} sin cambios</span>
               {#if store.importPreviewData.skipped_non_ense > 0}
                 <span>•</span>
-                <span class="text-amber-400">{store.importPreviewData.skipped_non_ense} omitidas (No ENSE)</span>
+                <span class="text-amber-400">{store.importPreviewData.skipped_non_ense} omitidas (Fuera de Área)</span>
               {/if}
             </div>
           </div>
@@ -135,7 +135,7 @@
               }`}
             >
               <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
-              <span>No Aplica a ENSE</span>
+              <span>No Aplica / Fuera de Área</span>
               <span class={`font-mono text-[11px] px-2 py-0.5 rounded-full font-semibold ${
                 store.importPreviewTab === 'non_ense' ? 'bg-slate-700 text-slate-100' : 'bg-slate-800 text-slate-400'
               }`}>
@@ -268,12 +268,12 @@
                           ? 'border-rose-500/30 hover:bg-rose-500/20 text-rose-300'
                           : 'border-amber-500/35 hover:bg-amber-500/20 text-amber-300'
                       }`}
-                      title={appSession.canMoveOutOfEnse ? 'Trasladar esta OT a Fuera de Área ENSE' : 'Ingresar OT y enviar solicitud Fuera de ENSE para aprobación'}
+                      title={appSession.canMoveOutOfEnse ? 'Trasladar esta OT a Fuera de Área' : 'Ingresar OT y enviar solicitud Fuera de Área para aprobación'}
                     >
                       <svg class={`w-3.5 h-3.5 ${appSession.canMoveOutOfEnse ? 'text-rose-400' : 'text-amber-400'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
                       </svg>
-                      <span>{appSession.canMoveOutOfEnse ? 'Fuera de ENSE' : 'Solicitar Fuera'}</span>
+                      <span>{appSession.canMoveOutOfEnse ? 'Fuera de Área' : 'Solicitar Fuera'}</span>
                     </button>
 
                     <button
@@ -432,12 +432,12 @@
                           ? 'border-rose-500/30 hover:bg-rose-500/20 text-rose-300'
                           : 'border-amber-500/35 hover:bg-amber-500/20 text-amber-300'
                       }`}
-                      title={appSession.canMoveOutOfEnse ? 'Trasladar esta OT a Fuera de Área ENSE' : 'Ingresar OT y enviar solicitud Fuera de ENSE para aprobación'}
+                      title={appSession.canMoveOutOfEnse ? 'Trasladar esta OT a Fuera de Área' : 'Ingresar OT y enviar solicitud Fuera de Área para aprobación'}
                     >
                       <svg class={`w-3.5 h-3.5 ${appSession.canMoveOutOfEnse ? 'text-rose-400' : 'text-amber-400'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
                       </svg>
-                      <span>{appSession.canMoveOutOfEnse ? 'Fuera de ENSE' : 'Solicitar Fuera'}</span>
+                      <span>{appSession.canMoveOutOfEnse ? 'Fuera de Área' : 'Solicitar Fuera'}</span>
                     </button>
 
                     <button
@@ -632,12 +632,12 @@
                           ? 'border-rose-500/30 hover:bg-rose-500/20 text-rose-300'
                           : 'border-amber-500/35 hover:bg-amber-500/20 text-amber-300'
                       }`}
-                      title={appSession.canMoveOutOfEnse ? 'Trasladar esta OT a Fuera de Área ENSE' : 'Ingresar OT y enviar solicitud Fuera de ENSE para aprobación'}
+                      title={appSession.canMoveOutOfEnse ? 'Trasladar esta OT a Fuera de Área' : 'Ingresar OT y enviar solicitud Fuera de Área para aprobación'}
                     >
                       <svg class={`w-3.5 h-3.5 ${appSession.canMoveOutOfEnse ? 'text-rose-400' : 'text-amber-400'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
                       </svg>
-                      <span>{appSession.canMoveOutOfEnse ? 'Fuera de ENSE' : 'Solicitar Fuera'}</span>
+                      <span>{appSession.canMoveOutOfEnse ? 'Fuera de Área' : 'Solicitar Fuera'}</span>
                     </button>
 
                     <button
@@ -704,10 +704,10 @@
                   </div>
                   <div>
                     <h4 class="font-bold text-sm text-white">
-                      Órdenes Fuera de Labor ENSE ({store.previewNonEnseOrders.length} detectadas)
+                      Órdenes Fuera de Área Operativa ({store.previewNonEnseOrders.length} detectadas)
                     </h4>
                     <p class="text-slate-400 text-[11px] mt-0.5">
-                      Estas órdenes pertenecen a tipos de ticket o labores que actualmente no están marcados como aplicables a ENSE en el catálogo. Puedes habilitar cada labor aquí mismo para ingresarlas al flujo de trabajo, o trasladarlas formalmente a Fuera de ENSE.
+                      Estas órdenes pertenecen a tipos de ticket o labores que actualmente no están habilitados como operativos en el catálogo. Puedes habilitar cada labor aquí mismo para ingresarlas al flujo de trabajo, o trasladarlas formalmente a Fuera de Área.
                     </p>
                   </div>
                 </div>
@@ -744,10 +744,10 @@
                           onclick={() => store.handleEnableOrderTypeForEnse(st)}
                           disabled={store.isCommittingImport}
                           class="px-2.5 py-1 rounded bg-[#0080FF] hover:bg-[#0070E0] text-white font-bold text-[11px] transition shadow flex items-center gap-1 active:scale-95 cursor-pointer flex-shrink-0"
-                          title="Habilitar este tipo de labor para ENSE y agregar las órdenes a la importación"
+                          title="Habilitar este tipo de labor para operación e incorporar las órdenes a la importación"
                         >
                           <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                          <span>Habilitar ENSE</span>
+                          <span>Habilitar Labor</span>
                         </button>
                       </div>
                     {/each}
@@ -756,12 +756,12 @@
               {/if}
             </div>
 
-            <!-- LISTA PAGINADA DE ÓRDENES NO ENSE -->
+            <!-- LISTA PAGINADA DE ÓRDENES NO APLICABLES -->
             {#if store.filteredPreviewNonEnseOrders.length === 0}
               <div class="py-12 text-center text-slate-500 text-xs italic">
                 {store.previewSearchQuery.trim()
                   ? 'No se encontraron órdenes que coincidan con la búsqueda.'
-                  : 'No hay órdenes no aplicables a ENSE pendientes.'}
+                  : 'No hay órdenes Fuera de Área pendientes.'}
               </div>
             {:else}
               {#each store.paginatedPreviewNonEnseOrders as order (order.preview_id || `${order.customer_code}-${order.sequential}`)}
@@ -783,7 +783,7 @@
                       <div>
                         <div class="flex items-center gap-2 flex-wrap">
                           <span class="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
-                            NO ENSE
+                            FUERA ÁREA
                           </span>
                           <span class="font-mono font-bold text-xs text-white">
                             #{order.customer_code}
@@ -820,12 +820,12 @@
                           onclick={() => store.openExcludePreviewSingle(order.raw_order)}
                           disabled={store.isCommittingImport}
                           class="px-2.5 py-1.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold transition cursor-pointer flex items-center gap-1 active:scale-95"
-                          title="Trasladar esta OT a Fuera de Área ENSE"
+                          title="Trasladar esta OT a Fuera de Área"
                         >
                           <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
                           </svg>
-                          <span>Fuera de ENSE</span>
+                          <span>Fuera de Área</span>
                         </button>
                       {/if}
 
@@ -837,7 +837,7 @@
                             onclick={() => store.handleEnableOrderTypeForEnse(matchType)}
                             disabled={store.isCommittingImport}
                             class="px-2.5 py-1.5 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-semibold transition cursor-pointer flex items-center gap-1 active:scale-95"
-                            title={`Habilitar el tipo "${order.order_type}" para ENSE`}
+                            title={`Habilitar el tipo "${order.order_type}" para operación`}
                           >
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
                             <span>Habilitar Labor</span>
@@ -929,12 +929,12 @@
                   ? 'border-rose-500/40 hover:bg-rose-500/20 text-rose-300'
                   : 'border-amber-500/40 hover:bg-amber-500/20 text-amber-300'
               }`}
-              title={appSession.canMoveOutOfEnse ? 'Trasladar las órdenes seleccionadas a la pestaña Fuera de Área ENSE' : 'Ingresar órdenes seleccionadas y enviar solicitud Fuera de ENSE'}
+              title={appSession.canMoveOutOfEnse ? 'Trasladar las órdenes seleccionadas a la pestaña Fuera de Área' : 'Ingresar órdenes seleccionadas y enviar solicitud Fuera de Área'}
             >
               <svg class={`w-4 h-4 ${appSession.canMoveOutOfEnse ? 'text-rose-400' : 'text-amber-400'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
               </svg>
-              <span>{appSession.canMoveOutOfEnse ? 'Fuera de ENSE' : 'Solicitar Fuera'} ({store.selectedPreviewKeys.size})</span>
+              <span>{appSession.canMoveOutOfEnse ? 'Fuera de Área' : 'Solicitar Fuera'} ({store.selectedPreviewKeys.size})</span>
             </button>
           {/if}
 
@@ -999,7 +999,7 @@
             ¿Descartar revisión de importación?
           </h3>
           <p class="text-xs text-slate-300 mt-1">
-            Si sales ahora se cancelará la revisión del archivo y no se aplicará ningún cambio ni inserción a la base de datos de ENSE.
+            Si sales ahora se cancelará la revisión del archivo y no se aplicará ningún cambio ni inserción a la base de datos operativa.
           </p>
           {#if store.previewValidationOrders.length > 0}
             <div class="mt-2 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2 font-medium">
@@ -1043,13 +1043,13 @@
         </div>
         <div>
           <h3 id="exclude-preview-title" class="text-sm font-bold text-white">
-            {appSession.canMoveOutOfEnse ? 'Trasladar a Fuera de Área ENSE' : 'Solicitar Traslado Fuera de Área ENSE'}
+            {appSession.canMoveOutOfEnse ? 'Trasladar a Fuera de Área' : 'Solicitar Traslado a Fuera de Área'}
           </h3>
           <p class="text-xs text-slate-400 mt-1">
             {#if appSession.canMoveOutOfEnse}
-              Se trasladarán <strong class="text-rose-300 font-mono">{store.previewOrdersToExclude.length}</strong> orden(es). Quedarán archivadas en la pestaña "Fuera de Área ENSE" sin alterar las métricas operativas ni conteos de ENSE.
+              Se trasladarán <strong class="text-rose-300 font-mono">{store.previewOrdersToExclude.length}</strong> orden(es). Quedarán archivadas en la pestaña "Fuera de Área" sin alterar las métricas operativas.
             {:else}
-              Se ingresarán <strong class="text-amber-300 font-mono">{store.previewOrdersToExclude.length}</strong> orden(es) a ENSE y se enviará una solicitud a Supervisión. Permanecerán en tu cuadro y conteos hasta ser aprobadas.
+              Se ingresarán <strong class="text-amber-300 font-mono">{store.previewOrdersToExclude.length}</strong> orden(es) a operación y se enviará una solicitud a Supervisión. Permanecerán en tu cuadro y conteos hasta ser aprobadas.
             {/if}
           </p>
         </div>
@@ -1062,10 +1062,10 @@
         <div class="grid grid-cols-2 gap-1.5 text-xs">
           <button
             type="button"
-            onclick={() => store.previewExcludeReason = 'No corresponde al área ENSE'}
-            class={`px-2 py-1.5 rounded border text-left transition cursor-pointer ${store.previewExcludeReason === 'No corresponde al área ENSE' ? 'border-[#0080FF] bg-[#0080FF]/15 text-white font-semibold' : 'border-slate-700 bg-slate-800/60 text-slate-400 hover:text-slate-200'}`}
+            onclick={() => store.previewExcludeReason = 'No corresponde al área operativa'}
+            class={`px-2 py-1.5 rounded border text-left transition cursor-pointer ${store.previewExcludeReason === 'No corresponde al área operativa' ? 'border-[#0080FF] bg-[#0080FF]/15 text-white font-semibold' : 'border-slate-700 bg-slate-800/60 text-slate-400 hover:text-slate-200'}`}
           >
-            No Corresponde a ENSE
+            Fuera de Área / Cobertura
           </button>
           <button
             type="button"

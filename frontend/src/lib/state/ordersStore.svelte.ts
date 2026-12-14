@@ -11,6 +11,7 @@ import {
   fetchOrderById,
   fetchOrderLogs,
   fetchOrders,
+  fetchOrderVersions,
   isIgnorableSessionOrAbortError,
   updateOrderMctStatus,
   updateOrderPriority,
@@ -21,6 +22,7 @@ import type { TransferProgressState } from '../ThemedTransferProgress.svelte';
 import {
   classifyOrderLogCategory,
   formatShortName,
+  mergeSelectedOrderVersions,
   resolvePriorityMeta,
   runChunkedOrderTransfer,
 } from '../uiHelpers';
@@ -195,6 +197,7 @@ export class OrdersStore {
   pageSize = $state<number>(25);
   ordersLoading = $state<boolean>(false);
   selectedOrderIds = $state<Set<string>>(new Set());
+  selectedOrderVersions = $state<Record<string, number>>({});
 
   // === BATCH MODALS ===
   batchScheduledDate = $state<string>(
@@ -317,7 +320,7 @@ export class OrdersStore {
 
   constructor() {
     appSession.registerSessionResetHook((clearStorage) => this.reset(clearStorage));
-    appSession.registerOrderVersionLookup((orderId) => this.findKnownOrderById(orderId)?.version);
+    appSession.registerOrderVersionLookup((orderId) => this.getKnownOrderVersion(orderId));
     onDomainEvent('orders:reload', () => {
       void this.loadOrders();
     });
@@ -392,6 +395,7 @@ export class OrdersStore {
     this.excludedScopeCount = 0;
     this.excludedSnapshotHash = '';
     this.selectedOrderIds = new Set();
+    this.selectedOrderVersions = {};
     this.detailedOrder = null;
     this.orderLogs = [];
     this.pendingAssignment = null;
@@ -778,6 +782,11 @@ export class OrdersStore {
       }
 
       this.orders = res.orders;
+      this.selectedOrderVersions = mergeSelectedOrderVersions(
+        this.selectedOrderVersions,
+        res.orders,
+        this.selectedOrderIds
+      );
       this.totalOrders = res.total;
       this.countPendientes = res.count_pendientes;
       this.countProgramadas = res.count_programadas;
@@ -820,7 +829,7 @@ export class OrdersStore {
   handleTabChange = (tab: OrderTab): void => {
     this.selectedTab = tab;
     this.currentPage = 1;
-    this.selectedOrderIds = new Set();
+    this.clearBatchSelection();
     this.sortField = 'none';
     appSession.isBaseDropdownOpen = false;
     this.resetAllDashboardFilters();
@@ -893,9 +902,19 @@ export class OrdersStore {
   toggleSelectOrder = (id: string, e: Event): void => {
     e.stopPropagation();
     const next = new Set(this.selectedOrderIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    const nextVersions = { ...this.selectedOrderVersions };
+    if (next.has(id)) {
+      next.delete(id);
+      delete nextVersions[id];
+    } else {
+      next.add(id);
+      const liveVer = this.findKnownOrderById(id)?.version;
+      if (typeof liveVer === 'number' && Number.isFinite(liveVer) && liveVer > 0) {
+        nextVersions[id] = liveVer;
+      }
+    }
     this.selectedOrderIds = next;
+    this.selectedOrderVersions = nextVersions;
   };
 
   toggleSelectAllOnPage = (): void => {
@@ -907,10 +926,44 @@ export class OrdersStore {
       this.orders.forEach((o) => next.add(o.id));
     }
     this.selectedOrderIds = next;
+    this.selectedOrderVersions = mergeSelectedOrderVersions(
+      this.selectedOrderVersions,
+      this.orders,
+      next
+    );
   };
 
   clearBatchSelection = (): void => {
     this.selectedOrderIds = new Set();
+    this.selectedOrderVersions = {};
+  };
+
+  getKnownOrderVersion = (orderId: string): number | undefined => {
+    const direct = this.findKnownOrderById(orderId)?.version;
+    if (typeof direct === 'number' && Number.isFinite(direct) && direct > 0) {
+      return direct;
+    }
+    const cached = this.selectedOrderVersions[orderId];
+    return typeof cached === 'number' && Number.isFinite(cached) && cached > 0
+      ? cached
+      : undefined;
+  };
+
+  refreshSelectedOrderVersions = async (
+    orderIds: readonly string[]
+  ): Promise<Record<string, number>> => {
+    if (orderIds.length === 0) return {};
+    const fetched = await fetchOrderVersions([...orderIds]);
+    const next = { ...this.selectedOrderVersions };
+    for (const id of orderIds) {
+      if (typeof fetched[id] === 'number' && fetched[id] > 0) {
+        next[id] = fetched[id];
+      } else {
+        delete next[id];
+      }
+    }
+    this.selectedOrderVersions = next;
+    return fetched;
   };
 
   // === PRIORITY MUTATIONS ===
@@ -1633,7 +1686,7 @@ export class OrdersStore {
         let totalUpdated = 0;
         await runChunkedOrderTransfer(
           targetIds,
-          'Trasladando fuera de ENSE',
+          'Trasladando a Fuera de Área',
           (v) => {
             this.excludeTransferProgress = v;
           },
@@ -1655,7 +1708,7 @@ export class OrdersStore {
         );
 
         appSession.showNotification(
-          `${totalUpdated} orden(es) trasladada(s) a la pestaña 'Fuera de Área ENSE'. No sumarán a métricas operativas de ENSE.`,
+          `${totalUpdated} orden(es) trasladada(s) a la pestaña 'Fuera de Área'. No sumarán a métricas operativas.`,
           'success',
           'Orden Trasladada'
         );
@@ -1663,7 +1716,7 @@ export class OrdersStore {
           this.detailedOrder = {
             ...this.detailedOrder,
             is_excluded_from_ense: true,
-            exclusion_reason: trimmedReason || 'No corresponde al área de ENSE / Otra división',
+            exclusion_reason: trimmedReason || 'No corresponde al área operativa / Otra división',
             version: (this.detailedOrder.version ?? 1) + 1,
           };
         }
@@ -1684,7 +1737,7 @@ export class OrdersStore {
         let totalSkipped = 0;
         await runChunkedOrderTransfer(
           targetIds,
-          'Enviando solicitud Fuera de ENSE',
+          'Enviando solicitud Fuera de Área',
           (v) => {
             this.excludeTransferProgress = v;
           },
@@ -1709,7 +1762,7 @@ export class OrdersStore {
         appSession.showNotification(
           `Se envió la solicitud para ${totalCreated} orden(es)${extraSkipped}. Seguirán visibles en tu cuadro y en los conteos hasta que Supervisión la apruebe.`,
           'success',
-          'Solicitud Fuera de ENSE Enviada'
+          'Solicitud Fuera de Área Enviada'
         );
         appSession.clearConflictReview('exclude');
         this.excludeExpectedVersions = {};
@@ -1746,7 +1799,7 @@ export class OrdersStore {
       let totalRestored = 0;
       await runChunkedOrderTransfer(
         orderIds,
-        'Reincorporando a ENSE',
+        'Reincorporando a Mesa de Control',
         (v) => {
           this.excludeTransferProgress = v;
         },
@@ -1767,7 +1820,7 @@ export class OrdersStore {
         }
       );
       appSession.showNotification(
-        `${totalRestored} orden(es) reincorporada(s) exitosamente a la Mesa de Control de ENSE.`,
+        `${totalRestored} orden(es) reincorporada(s) exitosamente a la Mesa de Control.`,
         'success',
         'Orden Reincorporada'
       );
@@ -1810,7 +1863,12 @@ export class OrdersStore {
             'Orden Eliminada'
           );
           if (this.detailedOrder?.id === order.id) this.detailedOrder = null;
-          this.selectedOrderIds.delete(order.id);
+          const nextSel = new Set(this.selectedOrderIds);
+          nextSel.delete(order.id);
+          this.selectedOrderIds = nextSel;
+          const nextVers = { ...this.selectedOrderVersions };
+          delete nextVers[order.id];
+          this.selectedOrderVersions = nextVers;
           await this.loadOrders();
           await catalogsStore.loadStatuses();
           if (appSession.activeView === 'dashboard') {
@@ -1868,8 +1926,8 @@ export class OrdersStore {
         ? ` (${this.countFueraEnse} visibles bajo tu filtro actual, ${scopeTotal} en total dentro de tu alcance autorizado)`
         : '';
     appSession.requestDeleteConfirmation(
-      '¿Vaciar Pestaña Fuera de Área ENSE?',
-      `¿Confirmas la eliminación definitiva de TODAS las ${scopeTotal} órdenes actualmente en Fuera de Área ENSE${scopeNote}? Esta acción limpiará completamente la pestaña borrando todos estos registros de la base de datos.`,
+      '¿Vaciar Pestaña Fuera de Área?',
+      `¿Confirmas la eliminación definitiva de TODAS las ${scopeTotal} órdenes actualmente en Fuera de Área${scopeNote}? Esta acción limpiará completamente la pestaña borrando todos estos registros de la base de datos.`,
       async () => {
         this.isDeletingOrders = true;
         try {
@@ -1881,7 +1939,7 @@ export class OrdersStore {
           );
           appSession.clearConflictReview('delete');
           appSession.showNotification(
-            `Se eliminaron ${res.deleted_count} orden(es) fuera de ENSE correctamente.`,
+            `Se eliminaron ${res.deleted_count} orden(es) de Fuera de Área correctamente.`,
             'success',
             'Pestaña Vaciada'
           );

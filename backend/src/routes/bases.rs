@@ -762,6 +762,9 @@ mod tests {
         let Some(pool) = crate::db::try_connect_test_pool().await else {
             return;
         };
+        crate::db::run_migrations(pool.as_ref())
+            .await
+            .expect("migrations must succeed");
 
         let code = format!("TB{}", &Uuid::new_v4().simple().to_string()[..6]).to_uppercase();
         let suffix: String = Uuid::new_v4()
