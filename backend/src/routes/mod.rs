@@ -42,6 +42,7 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/health/ready", get(health::health_ready_handler))
         .route("/api/branding/active", get(branding::get_active_branding))
         .route("/api/branding/manifest.webmanifest", get(branding::get_branding_manifest))
+        .route("/manifest.webmanifest", get(branding::get_branding_manifest))
         .route("/api/branding/icon/{variant}", get(branding::get_branding_icon))
         .route("/api/auth/bootstrap-status", get(auth::bootstrap_status))
         .route("/api/auth/bootstrap", post(auth::bootstrap_gerente))

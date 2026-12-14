@@ -5,6 +5,7 @@ use std::net::IpAddr;
 pub struct Config {
     pub server_host: String,
     pub server_port: u16,
+    pub frontend_dist_dir: Option<String>,
     pub database_url: Option<String>,
     pub migration_database_url: Option<String>,
     pub run_migrations_on_startup: bool,
@@ -29,16 +30,14 @@ impl Config {
     pub fn from_env() -> Self {
         dotenvy::dotenv().ok();
 
-        let server_host = env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-        let server_port = env::var("SERVER_PORT")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(8080);
+        let server_host = env_non_empty("SERVER_HOST").unwrap_or_else(|| "127.0.0.1".to_string());
+        let server_port = resolve_server_port(
+            env_non_empty("SERVER_PORT").as_deref(),
+            env_non_empty("PORT").as_deref(),
+        );
+        let frontend_dist_dir = env_non_empty("FRONTEND_DIST_DIR");
         let database_url = env::var("DATABASE_URL").ok();
-        let migration_database_url = env::var("MIGRATION_DATABASE_URL")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let migration_database_url = env_non_empty("MIGRATION_DATABASE_URL");
         let run_migrations_on_startup = env::var("RUN_MIGRATIONS_ON_STARTUP")
             .ok()
             .and_then(|v| match v.trim().to_ascii_lowercase().as_str() {
@@ -77,24 +76,10 @@ impl Config {
             env::var("PG_STATEMENT_TIMEOUT_MS").ok().as_deref(),
         );
 
-        let cors_allowed_origins = env::var("CORS_ALLOWED_ORIGINS")
-            .ok()
-            .map(|raw| {
-                raw.split(',')
-                    .map(|s| s.trim().trim_end_matches('/').to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| {
-                vec![
-                    "http://localhost:5173".to_string(),
-                    "http://127.0.0.1:5173".to_string(),
-                    "http://[::1]:5173".to_string(),
-                    "http://localhost:8080".to_string(),
-                    "http://127.0.0.1:8080".to_string(),
-                ]
-            });
+        let cors_allowed_origins = resolve_cors_allowed_origins(
+            env_non_empty("CORS_ALLOWED_ORIGINS").as_deref(),
+            env_non_empty("RENDER_EXTERNAL_URL").as_deref(),
+        );
 
         let trust_proxy_headers = env::var("TRUST_PROXY_HEADERS")
             .ok()
@@ -134,10 +119,7 @@ impl Config {
             })
             .unwrap_or(default_cookie_secure);
 
-        let geocode_provider_url = env::var("GEOCODE_PROVIDER_URL")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+        let geocode_provider_url = env_non_empty("GEOCODE_PROVIDER_URL")
             .unwrap_or_else(|| "https://nominatim.openstreetmap.org/search".to_string());
 
         let geocode_allowed_hosts = env::var("GEOCODE_ALLOWED_HOSTS")
@@ -151,15 +133,13 @@ impl Config {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| vec!["nominatim.openstreetmap.org".to_string()]);
 
-        let geocode_user_agent = env::var("GEOCODE_USER_AGENT")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+        let geocode_user_agent = env_non_empty("GEOCODE_USER_AGENT")
             .unwrap_or_else(|| "JANTRAR-Dispatch/1.0 (+https://jantrar.local)".to_string());
 
         Self {
             server_host,
             server_port,
+            frontend_dist_dir,
             database_url,
             migration_database_url,
             run_migrations_on_startup,
@@ -180,6 +160,51 @@ impl Config {
             geocode_allow_test_http: false,
         }
     }
+}
+
+fn env_non_empty(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn resolve_server_port(server_port_raw: Option<&str>, port_raw: Option<&str>) -> u16 {
+    server_port_raw
+        .and_then(|p| p.trim().parse().ok())
+        .or_else(|| port_raw.and_then(|p| p.trim().parse().ok()))
+        .unwrap_or(8080)
+}
+
+fn resolve_cors_allowed_origins(
+    raw_cors: Option<&str>,
+    render_external_url: Option<&str>,
+) -> Vec<String> {
+    if let Some(raw) = raw_cors {
+        let parsed: Vec<String> = raw
+            .split(',')
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+
+    let mut defaults = vec![
+        "http://localhost:5173".to_string(),
+        "http://127.0.0.1:5173".to_string(),
+        "http://[::1]:5173".to_string(),
+        "http://localhost:8080".to_string(),
+        "http://127.0.0.1:8080".to_string(),
+    ];
+    if let Some(ext) = render_external_url {
+        let clean = ext.trim().trim_end_matches('/');
+        if !clean.is_empty() && !defaults.iter().any(|o| o.eq_ignore_ascii_case(clean)) {
+            defaults.push(clean.to_string());
+        }
+    }
+    defaults
 }
 
 fn clamp_pool_max_connections(raw: Option<&str>) -> u32 {
@@ -240,5 +265,22 @@ mod tests {
         assert_eq!(clamp_statement_timeout_ms(Some("50")), 500);
         assert_eq!(clamp_statement_timeout_ms(Some("15000")), 15000);
         assert_eq!(clamp_statement_timeout_ms(Some("999999")), 300_000);
+    }
+
+    #[test]
+    fn resolves_cloud_port_and_render_origin_defaults() {
+        assert_eq!(resolve_server_port(Some("9090"), Some("10000")), 9090);
+        assert_eq!(resolve_server_port(None, Some("10000")), 10000);
+        assert_eq!(resolve_server_port(Some("bad"), Some("10000")), 10000);
+        assert_eq!(resolve_server_port(None, None), 8080);
+
+        let with_render = resolve_cors_allowed_origins(None, Some("https://ordexa-pilot.onrender.com/"));
+        assert!(with_render.contains(&"https://ordexa-pilot.onrender.com".to_string()));
+
+        let explicit = resolve_cors_allowed_origins(
+            Some("https://ordexa.jantrar.com/"),
+            Some("https://ordexa-pilot.onrender.com"),
+        );
+        assert_eq!(explicit, vec!["https://ordexa.jantrar.com".to_string()]);
     }
 }
