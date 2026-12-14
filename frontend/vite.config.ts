@@ -31,6 +31,11 @@ export default defineConfig({
         timeout: 300000,
         proxyTimeout: 300000,
       },
+      '/manifest.webmanifest': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+        rewrite: () => '/api/branding/manifest.webmanifest',
+      },
     },
   },
 })

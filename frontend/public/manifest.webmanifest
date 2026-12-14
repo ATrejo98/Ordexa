@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "JANTRAR · Control Operativo OT",
-  "short_name": "JANTRAR",
-  "description": "Sistema de control operativo y programación de órdenes de trabajo — Cablenet / JANTRAR.",
+  "name": "ORDEXA · Control Operativo OT",
+  "short_name": "ORDEXA",
+  "description": "Plataforma integral de gestión de órdenes de trabajo, planificación y control operativo — by JANTRAR.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -12,19 +12,19 @@
   "lang": "es-HN",
   "icons": [
     {
-      "src": "/pwa-icon-192.png",
+      "src": "/ordexa-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-icon-512.png",
+      "src": "/ordexa-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-icon-maskable-512.png",
+      "src": "/ordexa-icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

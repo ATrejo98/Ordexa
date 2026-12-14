@@ -5,6 +5,11 @@
   import SmartFilterDropdown, { type FilterOption } from './SmartFilterDropdown.svelte';
   import { matchesSmartFilter, sanitizeHexColor } from './filterUtils';
   import { formatShortEsDate as formatDate } from './dateFormat';
+  import {
+    computeTechProgress,
+    sortTechniciansForMonitoring,
+    type TechSortMode,
+  } from './techMonitoringUtils';
   import type { 
     Base, 
     Company, 
@@ -80,22 +85,48 @@
   let onlyMappedTechs = $state<boolean>(false);
   let dateFieldMode = $state<'operational' | 'scheduled' | 'completed' | 'registered'>('operational');
 
-  // MODO DE VISUALIZACIÓN (HOMOGÉNEO CON PESTAÑAS DEL SISTEMA)
-  function getInitialTechLayout(): 'cards' | 'table' | 'contractors' | 'shifts' {
+  // MODO DE VISUALIZACIÓN Y ORDENAMIENTO OPERATIVO
+  type TechViewLayout = 'list' | 'cards' | 'table' | 'contractors' | 'shifts';
+
+  function getInitialTechLayout(): TechViewLayout {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('jantrar-tech-layout') as any;
-      if (saved && ['cards', 'table', 'contractors', 'shifts'].includes(saved)) {
+      const saved = localStorage.getItem('jantrar-tech-layout-v2') as TechViewLayout | null;
+      if (saved && ['list', 'cards', 'table', 'contractors', 'shifts'].includes(saved)) {
         return saved;
       }
     }
-    return 'table';
+    return 'list';
   }
 
-  let viewLayout = $state<'cards' | 'table' | 'contractors' | 'shifts'>(getInitialTechLayout());
+  function getInitialTechSort(): TechSortMode {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('jantrar-tech-sort') as TechSortMode | null;
+      if (saved && ['priority', 'open_desc', 'completion_desc', 'total_desc', 'name_asc'].includes(saved)) {
+        return saved;
+      }
+    }
+    return 'priority';
+  }
+
+  const initialTechLayout = getInitialTechLayout();
+  let viewLayout = $state<TechViewLayout>(initialTechLayout);
+  let preferredMonitorLayout = $state<'list' | 'cards'>(
+    initialTechLayout === 'cards' ? 'cards' : 'list'
+  );
+  let sortMode = $state<TechSortMode>(getInitialTechSort());
+
+  $effect(() => {
+    if (viewLayout === 'list' || viewLayout === 'cards') {
+      preferredMonitorLayout = viewLayout;
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('jantrar-tech-layout-v2', viewLayout);
+    }
+  });
 
   $effect(() => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('jantrar-tech-layout', viewLayout);
+      localStorage.setItem('jantrar-tech-sort', sortMode);
     }
   });
 
@@ -376,7 +407,7 @@
     if (onlyAtRisk) {
       list = list.filter(t => getTechAtRiskCount(t) > 0);
     }
-    return list;
+    return sortTechniciansForMonitoring(list, sortMode, getTechAtRiskCount);
   });
 
   let riskSummary = $derived.by(() => {
@@ -453,9 +484,35 @@
 
 <div class="h-full flex flex-col overflow-hidden gap-2">
 
-  <!-- PESTAÑAS HOMOGÉNEAS CON EL SISTEMA (ESTILO DASHBOARD) -->
+  <!-- PESTAÑAS HOMOGÉNEAS CON EL SISTEMA + SELECTOR LISTA / TARJETAS -->
   <div class={`border-b flex items-center justify-between gap-2 flex-shrink-0 ${isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
     <div class="flex items-center gap-2 pb-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+      <button
+        type="button"
+        data-testid="tech-tab-monitoring"
+        onclick={() => viewLayout = preferredMonitorLayout}
+        class={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          viewLayout === 'list' || viewLayout === 'cards'
+            ? 'border-[#0080FF] text-[#0080FF] bg-blue-500/10 rounded-t-lg shadow-sm'
+            : isDarkMode ? 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-600' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+        }`}
+        title="Monitoreo visual del avance por técnico (Lista con pastillas o Tarjetas)"
+      >
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6.5 10V8.5a5.5 5.5 0 0111 0V10" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v3" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.5 10h15" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.5 10v1.25a3.5 3.5 0 007 0V10" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.5 20.5a6.5 6.5 0 0113 0" />
+        </svg>
+        <span>Monitoreo</span>
+        <span class={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold ${
+          viewLayout === 'list' || viewLayout === 'cards' ? 'bg-blue-500/20 text-[#0080FF]' : isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-200 text-slate-600'
+        }`}>
+          {displayTechnicians.length}
+        </span>
+      </button>
+
       <button
         type="button"
         onclick={() => viewLayout = 'table'}
@@ -468,25 +525,6 @@
       >
         <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
         <span>Tabla Operativa</span>
-        <span class={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold ${
-          viewLayout === 'table' ? 'bg-blue-500/20 text-[#0080FF]' : isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-200 text-slate-600'
-        }`}>
-          {displayTechnicians.length}
-        </span>
-      </button>
-
-      <button
-        type="button"
-        onclick={() => viewLayout = 'cards'}
-        class={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-          viewLayout === 'cards'
-            ? 'border-[#0080FF] text-[#0080FF] bg-blue-500/10 rounded-t-lg shadow-sm'
-            : isDarkMode ? 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-600' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
-        }`}
-        title="Vista de tarjetas por técnico"
-      >
-        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
-        <span>Tarjetas</span>
       </button>
 
       <button
@@ -530,7 +568,46 @@
       </button>
     </div>
 
-    <div class="pb-1 flex-shrink-0">
+    <div class="pb-1 flex-shrink-0 flex items-center gap-2">
+      {#if viewLayout === 'list' || viewLayout === 'cards'}
+        <div
+          class={`inline-flex items-center p-0.5 rounded-lg border ${
+            isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
+          }`}
+          role="group"
+          aria-label="Modo de visualización de monitoreo"
+        >
+          <button
+            type="button"
+            data-testid="tech-layout-list-btn"
+            onclick={() => viewLayout = 'list'}
+            class={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+              viewLayout === 'list'
+                ? 'bg-[#0080FF] text-white shadow-sm'
+                : isDarkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-slate-900'
+            }`}
+            title="Vista en lista con pastillas y progreso (predeterminada)"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+            <span>Lista</span>
+          </button>
+          <button
+            type="button"
+            data-testid="tech-layout-cards-btn"
+            onclick={() => viewLayout = 'cards'}
+            class={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+              viewLayout === 'cards'
+                ? 'bg-[#0080FF] text-white shadow-sm'
+                : isDarkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-slate-900'
+            }`}
+            title="Vista en tarjetas"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+            <span>Tarjetas</span>
+          </button>
+        </div>
+      {/if}
+
       <button
         type="button"
         onclick={() => { if (viewLayout === 'shifts' && onChangeDailyDate) { onChangeDailyDate(dailyAvailabilityDate); } else { void loadData(); } }}
@@ -679,6 +756,24 @@
             En riesgo ({riskSummary.atRiskTechs})
           </button>
         {/if}
+
+        <select
+          data-testid="tech-sort-select"
+          bind:value={sortMode}
+          aria-label="Ordenar monitoreo de técnicos"
+          title="Orden de monitoreo operativo"
+          class={`h-7 px-2 rounded-lg border text-[11px] font-semibold outline-none cursor-pointer ${
+            isDarkMode
+              ? 'bg-[#060a14] border-slate-700 text-slate-200 focus:border-[#0080FF]'
+              : 'bg-slate-50 border-slate-300 text-slate-700 focus:border-[#0080FF]'
+          }`}
+        >
+          <option value="priority">Orden: Prioridad operativa</option>
+          <option value="open_desc">Orden: Más abiertas</option>
+          <option value="completion_desc">Orden: Mayor avance (%)</option>
+          <option value="total_desc">Orden: Mayor carga</option>
+          <option value="name_asc">Orden: Nombre A–Z</option>
+        </select>
       {/if}
     </div>
   </div>
@@ -852,37 +947,235 @@
       </div>
     {:else if !trackingData || displayTechnicians.length === 0}
       <div class={`p-12 text-center rounded-xl border border-dashed ${isDarkMode ? 'border-slate-800 text-slate-500' : 'border-slate-300 text-slate-400'}`}>
-        <svg class="w-10 h-10 mx-auto mb-2.5 opacity-40 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+        <svg class="w-10 h-10 mx-auto mb-2.5 opacity-45 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M6.5 10V8.5a5.5 5.5 0 0111 0V10" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M12 3v3" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M4.5 10h15" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M8.5 10v1.25a3.5 3.5 0 007 0V10" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M5.5 20.5a6.5 6.5 0 0113 0" />
         </svg>
         <p class="font-bold text-xs">No se encontraron técnicos con los filtros seleccionados.</p>
         <p class="text-[11px] mt-1 text-slate-500">Prueba cambiando el período, empresa o desactivando el filtro.</p>
       </div>
     {:else}
 
-      <!-- 1. VISTA CUADRÍCULA DE TARJETAS (CARDS) -->
-      {#if viewLayout === 'cards'}
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+      <!-- 1A. VISTA PREDETERMINADA: LISTA AMIGABLE CON PASTILLAS Y PROGRESO -->
+      {#if viewLayout === 'list'}
+        <div class="space-y-2 pb-2" data-testid="tech-monitoring-list">
           {#each displayTechnicians as tech (tech.id)}
             {@const riskCount = getTechAtRiskCount(tech)}
+            {@const progress = computeTechProgress(tech, riskCount)}
+            <div
+              role="button"
+              tabindex="0"
+              data-testid={`tech-list-row-${tech.id}`}
+              onclick={() => openTechDrilldown(tech)}
+              onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTechDrilldown(tech); } }}
+              class={`rounded-xl border px-3.5 py-2.5 transition-all duration-150 cursor-pointer group flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 ${
+                progress.statusKind === 'risk'
+                  ? isDarkMode
+                    ? 'bg-[#0d1424] border-rose-500/45 hover:border-rose-400'
+                    : 'bg-rose-50/40 border-rose-300 hover:border-rose-400'
+                  : progress.statusKind === 'active'
+                    ? isDarkMode
+                      ? 'bg-[#0d1424] border-slate-800 hover:border-[#0080FF]/55 hover:bg-[#10192d]'
+                      : 'bg-white border-slate-200 hover:border-[#0080FF]/50 hover:bg-blue-50/25'
+                    : progress.statusKind === 'done'
+                      ? isDarkMode
+                        ? 'bg-[#0d1424] border-emerald-500/25 hover:border-emerald-500/50'
+                        : 'bg-white border-emerald-200/80 hover:border-emerald-400'
+                      : isDarkMode
+                        ? 'bg-[#0d1424]/70 border-slate-800/60 opacity-85 hover:opacity-100 hover:border-slate-700'
+                        : 'bg-white/80 border-slate-200/80 opacity-85 hover:opacity-100 hover:border-slate-300'
+              }`}
+            >
+              <!-- Identidad y pastillas contextuales -->
+              <div class="flex items-center gap-3 min-w-0 flex-1">
+                <div class="relative flex-shrink-0">
+                  <div class={`w-9 h-9 rounded-lg border flex items-center justify-center font-extrabold text-xs ${
+                    progress.statusKind === 'risk'
+                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                      : progress.statusKind === 'active'
+                        ? 'bg-[#0080FF]/15 border-[#0080FF]/40 text-[#0080FF]'
+                        : progress.statusKind === 'done'
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                          : isDarkMode ? 'bg-slate-800/80 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-600'
+                  }`}>
+                    {tech.full_name.substring(0, 2).toUpperCase()}
+                  </div>
+                  <span
+                    class={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 ${
+                      isDarkMode ? 'border-[#0d1424]' : 'border-white'
+                    } ${
+                      progress.statusKind === 'risk'
+                        ? 'bg-rose-500 animate-pulse'
+                        : progress.statusKind === 'active'
+                          ? 'bg-amber-400 animate-pulse'
+                          : progress.statusKind === 'done'
+                            ? 'bg-emerald-400'
+                            : 'bg-slate-500'
+                    }`}
+                    title={progress.statusLabel}
+                  ></span>
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <h3 class={`text-xs font-bold leading-snug truncate group-hover:text-[#0080FF] transition-colors ${isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
+                      {tech.full_name}
+                    </h3>
+                    <span class="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-blue-500/12 text-[#0080FF] border border-blue-500/25 flex-shrink-0">
+                      {tech.base_code || tech.base_name}
+                    </span>
+                    <span
+                      class={`inline-flex items-center max-w-[200px] text-[10px] px-2 py-0.5 rounded-full font-medium border truncate ${
+                        isDarkMode ? 'bg-slate-800/75 text-slate-300 border-slate-700/80' : 'bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                      title={tech.contractor_name || 'Empresa Propia'}
+                    >
+                      {tech.contractor_name || 'Empresa Propia'}
+                    </span>
+                    <span class={`text-[10px] px-2 py-0.5 rounded-full font-semibold border whitespace-nowrap ${
+                      progress.statusKind === 'risk'
+                        ? 'bg-rose-500/15 text-rose-400 border-rose-500/35'
+                        : progress.statusKind === 'active'
+                          ? 'bg-amber-500/12 text-amber-400 border-amber-500/30'
+                          : progress.statusKind === 'done'
+                            ? 'bg-emerald-500/12 text-emerald-400 border-emerald-500/30'
+                            : isDarkMode ? 'bg-slate-800/60 text-slate-400 border-slate-700/60' : 'bg-slate-100 text-slate-500 border-slate-200'
+                    }`}>
+                      {progress.statusLabel}
+                    </span>
+                  </div>
+
+                  <div class="text-[10px] text-slate-400 font-mono truncate mt-0.5">
+                    {tech.code || 'Sin DNI'}{tech.phone ? ` • ${tech.phone}` : ''}{tech.mapped_system_names.length > 0 ? ` • Origen: ${tech.mapped_system_names.join(', ')}` : ' • Sin vínculo origen'}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Barra visual de progreso -->
+              <div class="w-full lg:w-48 flex-shrink-0">
+                <div class="flex items-center justify-between text-[10px] font-mono mb-1">
+                  <span class={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>Avance</span>
+                  <span class={`font-bold ${
+                    tech.total_orders === 0
+                      ? 'text-slate-400'
+                      : tech.completion_rate >= 70
+                        ? 'text-emerald-400'
+                        : tech.completion_rate >= 40
+                          ? 'text-amber-400'
+                          : 'text-[#0080FF]'
+                  }`}>
+                    {tech.completion_rate}% ({tech.completed_orders}/{tech.total_orders})
+                  </span>
+                </div>
+                <div
+                  class={`h-2 w-full rounded-full overflow-hidden flex ${isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`}
+                  title={`Cerradas: ${tech.completed_orders} · Abiertas: ${tech.open_orders} · Anuladas: ${tech.canceled_orders}`}
+                >
+                  {#if progress.completedPct > 0}
+                    <div class="h-full bg-emerald-500 transition-all duration-300" style={`width: ${progress.completedPct}%`}></div>
+                  {/if}
+                  {#if progress.openPct > 0}
+                    <div class="h-full bg-amber-400 transition-all duration-300" style={`width: ${progress.openPct}%`}></div>
+                  {/if}
+                  {#if progress.canceledPct > 0}
+                    <div class="h-full bg-rose-500/70 transition-all duration-300" style={`width: ${progress.canceledPct}%`}></div>
+                  {/if}
+                </div>
+              </div>
+
+              <!-- Pastillas numéricas + acción -->
+              <div class="flex flex-wrap items-center justify-between lg:justify-end gap-1.5 flex-shrink-0">
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                  <span class={`px-2.5 py-1 rounded-full font-bold border ${
+                    tech.total_orders > 0
+                      ? 'bg-[#0080FF]/12 text-[#0080FF] border-[#0080FF]/30'
+                      : isDarkMode ? 'bg-slate-900/80 text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}>
+                    Total {tech.total_orders}
+                  </span>
+                  <span class={`px-2.5 py-1 rounded-full font-bold border ${
+                    tech.open_orders > 0
+                      ? isDarkMode
+                        ? 'bg-amber-500/15 text-amber-400 border-amber-500/35'
+                        : 'bg-amber-50 text-amber-700 border-amber-300'
+                      : isDarkMode ? 'bg-slate-900/80 text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}>
+                    Abiertas {tech.open_orders}
+                  </span>
+                  <span class={`px-2.5 py-1 rounded-full font-bold border ${
+                    tech.completed_orders > 0
+                      ? isDarkMode
+                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                      : isDarkMode ? 'bg-slate-900/80 text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}>
+                    Cerradas {tech.completed_orders}
+                  </span>
+                  {#if tech.canceled_orders > 0}
+                    <span class={`px-2.5 py-1 rounded-full font-bold border ${
+                      isDarkMode
+                        ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                        : 'bg-rose-50 text-rose-700 border-rose-300'
+                    }`}>
+                      Anuladas {tech.canceled_orders}
+                    </span>
+                  {/if}
+                </div>
+
+                <button
+                  type="button"
+                  class={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer ${
+                    tech.total_orders > 0
+                      ? 'bg-[#0080FF] text-white hover:bg-[#0070E0]'
+                      : isDarkMode
+                        ? 'bg-slate-800/80 text-slate-300 group-hover:bg-[#0080FF] group-hover:text-white'
+                        : 'bg-slate-100 text-slate-700 group-hover:bg-[#0080FF] group-hover:text-white'
+                  }`}
+                >
+                  <span>Ver OTs</span>
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                </button>
+              </div>
+            </div>
+          {/each}
+        </div>
+
+      <!-- 1B. VISTA CUADRÍCULA DE TARJETAS REFINADAS (CARDS) -->
+      {:else if viewLayout === 'cards'}
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3" data-testid="tech-monitoring-cards">
+          {#each displayTechnicians as tech (tech.id)}
+            {@const riskCount = getTechAtRiskCount(tech)}
+            {@const progress = computeTechProgress(tech, riskCount)}
             <div 
               role="button"
               tabindex="0"
               onclick={() => openTechDrilldown(tech)}
               onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTechDrilldown(tech); } }}
-              class={`rounded-xl border p-3.5 transition-all duration-200 cursor-pointer group flex flex-col justify-between shadow-sm hover:shadow-md ${
+              class={`rounded-xl border p-3.5 transition-all duration-150 cursor-pointer group flex flex-col justify-between shadow-sm hover:shadow-md ${
                 riskCount > 0
                   ? isDarkMode ? 'bg-[#0d1424] border-rose-500/40 hover:border-rose-400' : 'bg-white border-rose-300'
-                  : isDarkMode 
-                    ? 'bg-[#0d1424] border-slate-800/80 hover:border-[#0080FF]/50 hover:bg-[#0f172a]' 
-                    : 'bg-white border-slate-200 hover:border-[#0080FF]/50 hover:bg-slate-50/50'
+                  : tech.total_orders === 0
+                    ? isDarkMode ? 'bg-[#0d1424]/75 border-slate-800/60 opacity-85 hover:opacity-100 hover:border-[#0080FF]/50' : 'bg-white/85 border-slate-200/80 opacity-85 hover:opacity-100 hover:border-[#0080FF]/50'
+                    : isDarkMode 
+                      ? 'bg-[#0d1424] border-slate-800/80 hover:border-[#0080FF]/50 hover:bg-[#0f172a]' 
+                      : 'bg-white border-slate-200 hover:border-[#0080FF]/50 hover:bg-slate-50/50'
               }`}
             >
               <div>
-                <!-- PERFIL HEADER -->
                 <div class="flex items-start justify-between gap-2 mb-2">
                   <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-9 h-9 rounded-lg bg-gradient-to-tr from-slate-800 to-slate-700 border border-slate-700/80 flex items-center justify-center text-white font-extrabold text-xs group-hover:scale-105 transition-transform flex-shrink-0">
+                    <div class={`w-9 h-9 rounded-lg border flex items-center justify-center font-extrabold text-xs flex-shrink-0 ${
+                      progress.statusKind === 'risk'
+                        ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                        : progress.statusKind === 'active'
+                          ? 'bg-[#0080FF]/15 border-[#0080FF]/40 text-[#0080FF]'
+                          : progress.statusKind === 'done'
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                            : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-600'
+                    }`}>
                       {tech.full_name.substring(0, 2).toUpperCase()}
                     </div>
                     <div class="min-w-0">
@@ -895,13 +1188,12 @@
                     </div>
                   </div>
 
-                  <span class="text-[10px] font-bold font-mono px-2 py-0.5 rounded bg-blue-500/15 text-[#0080FF] border border-blue-500/30 flex-shrink-0">
+                  <span class="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-[#0080FF] border border-blue-500/30 flex-shrink-0">
                     {tech.base_code || tech.base_name}
                   </span>
                 </div>
 
-                <!-- EMPRESA / CONTRATISTA (PILL NEUTRA HOMOGÉNEA) -->
-                <div class="flex items-center gap-1.5 mb-2.5">
+                <div class="flex flex-wrap items-center gap-1.5 mb-2.5">
                   <span
                     class={`inline-flex items-center whitespace-nowrap max-w-full text-[10px] px-2.5 py-0.5 rounded-full font-semibold border ${
                       isDarkMode ? 'bg-slate-800/90 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -910,52 +1202,77 @@
                   >
                     <span class="truncate">{tech.contractor_name || 'Empresa Propia'}</span>
                   </span>
-                  {#if riskCount > 0}
-                    <span class="inline-flex items-center whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                      {riskCount} en riesgo
-                    </span>
-                  {/if}
+                  <span class={`inline-flex items-center whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                    progress.statusKind === 'risk'
+                      ? isDarkMode
+                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                        : 'bg-rose-50 text-rose-700 border-rose-300'
+                      : progress.statusKind === 'active'
+                        ? isDarkMode
+                          ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                          : 'bg-amber-50 text-amber-700 border-amber-300'
+                        : progress.statusKind === 'done'
+                          ? isDarkMode
+                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                          : isDarkMode ? 'bg-slate-800/70 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}>
+                    {progress.statusLabel}
+                  </span>
                 </div>
 
-                <!-- VINCULACIÓN CON SISTEMAS DE ORIGEN -->
-                <div class="mb-2.5">
-                  <span class="text-[10px] font-bold text-slate-500 block uppercase tracking-wider mb-1">Vinculado en Origen:</span>
-                  {#if tech.mapped_system_names && tech.mapped_system_names.length > 0}
-                    <div class="flex flex-wrap gap-1">
-                      {#each tech.mapped_system_names as mappedName}
-                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/80 truncate max-w-[200px]" title={mappedName}>
-                          {mappedName}
-                        </span>
-                      {/each}
-                    </div>
-                  {:else}
-                    <span class="text-[10px] text-amber-400/80 italic">Sin vinculación a sistemas</span>
-                  {/if}
-                </div>
+                {#if tech.mapped_system_names && tech.mapped_system_names.length > 0}
+                  <div class={`text-[10px] font-mono truncate mb-2.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`} title={`Origen: ${tech.mapped_system_names.join(', ')}`}>
+                    Origen: {tech.mapped_system_names.join(', ')}
+                  </div>
+                {:else}
+                  <div class={`text-[10px] italic mb-2.5 ${isDarkMode ? 'text-amber-400/75' : 'text-amber-600'}`}>Sin vinculación a sistemas</div>
+                {/if}
               </div>
 
-              <!-- CONTADORES OPERATIVOS -->
-              <div class={`pt-2.5 border-t ${isDarkMode ? 'border-slate-800/80' : 'border-slate-100'}`}>
-                <div class="grid grid-cols-3 gap-2 text-center mb-2.5">
-                  <div class={`p-1.5 rounded-lg ${isDarkMode ? 'bg-[#060a14]' : 'bg-slate-50'}`}>
-                    <div class="text-[10px] font-bold text-slate-400 uppercase">Total</div>
-                    <div class="text-sm font-extrabold font-mono text-[#0080FF]">{tech.total_orders}</div>
+              <div class={`pt-2.5 border-t space-y-2.5 ${isDarkMode ? 'border-slate-800/80' : 'border-slate-100'}`}>
+                <div>
+                  <div class="flex items-center justify-between text-[10px] font-mono mb-1">
+                    <span class={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>Progreso</span>
+                    <span class={`font-bold ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>{tech.completion_rate}% ({tech.completed_orders}/{tech.total_orders})</span>
                   </div>
+                  <div class={`h-1.5 w-full rounded-full overflow-hidden flex ${isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                    {#if progress.completedPct > 0}
+                      <div class="h-full bg-emerald-500" style={`width: ${progress.completedPct}%`}></div>
+                    {/if}
+                    {#if progress.openPct > 0}
+                      <div class="h-full bg-amber-400" style={`width: ${progress.openPct}%`}></div>
+                    {/if}
+                  </div>
+                </div>
 
-                  <div class={`p-1.5 rounded-lg ${isDarkMode ? 'bg-[#060a14]' : 'bg-slate-50'}`}>
-                    <div class="text-[10px] font-bold text-amber-400 uppercase">Abiertas</div>
-                    <div class="text-sm font-extrabold font-mono text-amber-400">{tech.open_orders}</div>
-                  </div>
-
-                  <div class={`p-1.5 rounded-lg ${isDarkMode ? 'bg-[#060a14]' : 'bg-slate-50'}`}>
-                    <div class="text-[10px] font-bold text-emerald-400 uppercase">Cerradas</div>
-                    <div class="text-sm font-extrabold font-mono text-emerald-400">{tech.completed_orders}</div>
-                  </div>
+                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                  <span class={`px-2 py-0.5 rounded-full font-bold border ${
+                    tech.total_orders > 0 ? 'bg-[#0080FF]/12 text-[#0080FF] border-[#0080FF]/30' : isDarkMode ? 'bg-slate-900 text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}>
+                    Total {tech.total_orders}
+                  </span>
+                  <span class={`px-2 py-0.5 rounded-full font-bold border ${
+                    tech.open_orders > 0
+                      ? isDarkMode ? 'bg-amber-500/15 text-amber-400 border-amber-500/35' : 'bg-amber-50 text-amber-700 border-amber-300'
+                      : isDarkMode ? 'bg-slate-900 text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}>
+                    Abiertas {tech.open_orders}
+                  </span>
+                  <span class={`px-2 py-0.5 rounded-full font-bold border ${
+                    tech.completed_orders > 0
+                      ? isDarkMode ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                      : isDarkMode ? 'bg-slate-900 text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}>
+                    Cerradas {tech.completed_orders}
+                  </span>
                 </div>
 
                 <button
                   type="button"
-                  class="w-full py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-[#0080FF] text-slate-300 hover:text-white transition-colors flex items-center justify-center gap-1.5 group-hover:bg-[#0080FF] group-hover:text-white cursor-pointer"
+                  class={`w-full py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 group-hover:bg-[#0080FF] group-hover:text-white cursor-pointer ${
+                    isDarkMode ? 'bg-slate-800 hover:bg-[#0080FF] text-slate-300 hover:text-white' : 'bg-slate-100 hover:bg-[#0080FF] text-slate-700 hover:text-white'
+                  }`}
                 >
                   <span>Ver Órdenes ({tech.total_orders})</span>
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>

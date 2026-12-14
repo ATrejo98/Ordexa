@@ -1,11 +1,19 @@
 <script lang="ts">
   import SmartFilterDropdown from '../SmartFilterDropdown.svelte';
+  import { DEFAULT_ORDEXA_FALLBACK_ICON } from '../brandingUtils';
   import { alertsStore } from '../state/alertsStore.svelte';
   import { appSession } from '../state/appSession.svelte';
   import { catalogsStore } from '../state/catalogsStore.svelte';
   import { dashboardStore } from '../state/dashboardStore.svelte';
   import { importStore } from '../state/importStore.svelte';
   import { ordersStore } from '../state/ordersStore.svelte';
+
+  function handleCornerLogoError(e: Event) {
+    const img = e.currentTarget as HTMLImageElement;
+    if (!img.src.includes(DEFAULT_ORDEXA_FALLBACK_ICON)) {
+      img.src = DEFAULT_ORDEXA_FALLBACK_ICON;
+    }
+  }
 </script>
 
   <!-- BARRA LATERAL (SIDEBAR) MODERNA, COLAPSABLE MANUALMENTE Y MODO ENFOQUE -->
@@ -31,7 +39,7 @@
     </button>
 
     <div class="flex-1 flex flex-col min-h-0 relative">
-      <!-- LOGO CABLENET (ENLACE A PÁGINA PRINCIPAL: DASHBOARD OPERATIVO) -->
+      <!-- LOGO ORDEXA (ENLACE A PÁGINA PRINCIPAL: DASHBOARD OPERATIVO) -->
       <div class={`h-16 flex-shrink-0 border-b flex items-center transition-colors ${
         appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-4'
       } ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
@@ -56,9 +64,11 @@
         >
           <div class={`relative flex-shrink-0 ${appSession.activeThemeId === 'christmas' ? 'mt-1' : ''}`}>
             <img
-              src="/cablenet-dots.png"
-              alt="Cablenet"
-              class="w-8 h-8 object-contain select-none"
+              data-testid="sidebar-brand-logo"
+              src={appSession.cornerLogoUrl}
+              alt={appSession.brandAppName}
+              onerror={handleCornerLogoError}
+              class="w-8 h-8 object-contain rounded-md select-none"
             />
             {#if appSession.activeThemeId === 'christmas'}
               <!-- Gorrito navideño centrado sobre la fila superior del isotipo -->
@@ -113,8 +123,8 @@
                   <span class={appSession.isDarkMode ? 'text-white' : 'text-[#101828]'}>CNB&nbsp;</span>
                   <span class="text-[#ef562f]">Automate</span>
                 {:else if appSession.activeThemeId === 'smart-olt'}
-                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#2c3e50]'}>cable</span>
-                  <span class={appSession.isDarkMode ? 'text-[#8cc8ff]' : 'text-[#0064C8]'}>net</span>
+                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#2c3e50]'}>ORD</span>
+                  <span class={appSession.isDarkMode ? 'text-[#8cc8ff]' : 'text-[#0064C8]'}>EXA</span>
                   <span
                     class="ml-1.5 text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-[3px] text-white"
                     style={`background-color: ${appSession.isDarkMode ? '#45b942' : '#1fb325'};`}
@@ -123,28 +133,28 @@
                   <span class={appSession.isDarkMode ? 'text-[#29A9E1]' : 'text-[#1C457E]'}>Multi</span>
                   <span class="text-[#E91F27]">Cables</span>
                 {:else if appSession.activeThemeId === 'gta-vi'}
-                  <span class="text-[#FFF1DC] tracking-wide">cablenet</span>
+                  <span class="text-[#FFF1DC] tracking-wide">ORDEXA</span>
                   <span
                     class="ml-1 font-black tracking-tighter bg-clip-text text-transparent"
                     style="background-image: linear-gradient(180deg, #4C5FCA 0%, #CC46A0 48%, #FF885F 82%, #FFA948 100%);"
                   >VI</span>
                 {:else if appSession.activeThemeId === 'gears-eday'}
-                  <span class="text-[#F5F2F0] tracking-wide">cablenet</span>
+                  <span class="text-[#F5F2F0] tracking-wide">ORDEXA</span>
                   <span class="ml-1.5 font-black tracking-wider text-[#FF2424]">E-DAY</span>
                 {:else if appSession.activeThemeId === 'christmas'}
-                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>cable</span>
-                  <span class="text-[#C81E2B]">net</span>
+                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>ORD</span>
+                  <span class="text-[#C81E2B]">EXA</span>
                   <svg class="w-3.5 h-3.5 ml-1 text-[#C81E2B] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>
                 {:else if appSession.activeThemeId === 'dragon-ball'}
-                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>cable</span>
-                  <span class="text-[#EA580C]">net</span>
+                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>ORD</span>
+                  <span class="text-[#EA580C]">EXA</span>
                   <span class="ml-1 text-[10px] font-black text-[#EA580C]">DB</span>
                 {:else if appSession.activeThemeId === 'ladybug'}
-                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>cable</span>
-                  <span class="text-[#DC2626]">net</span>
+                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>ORD</span>
+                  <span class="text-[#DC2626]">EXA</span>
                 {:else}
-                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>cable</span>
-                  <span class="text-[#0080FF]">net</span>
+                  <span class={appSession.isDarkMode ? 'text-white' : 'text-[#031024]'}>ORD</span>
+                  <span class="text-[#0080FF]">EXA</span>
                 {/if}
               </div>
               <div class={`text-[11px] font-medium truncate ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -164,7 +174,7 @@
                             ? 'Kame House · Esferas'
                             : appSession.activeThemeId === 'ladybug'
                               ? 'París · Miraculous'
-                              : 'Control Operativo MCT'}
+                              : appSession.brandSubtitle}
               </div>
             </div>
           {/if}
@@ -345,7 +355,11 @@
                 >
                   <div class="flex items-center gap-2.5 min-w-0">
                     <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6.5 10V8.5a5.5 5.5 0 0111 0V10" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v3" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.5 10h15" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.5 10v1.25a3.5 3.5 0 007 0V10" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.5 20.5a6.5 6.5 0 0113 0" />
                     </svg>
                     <span class="truncate">Monitoreo Técnicos</span>
                   </div>
@@ -403,7 +417,11 @@
                 }`}
               >
                 <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6.5 10V8.5a5.5 5.5 0 0111 0V10" />
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v3" />
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.5 10h15" />
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.5 10v1.25a3.5 3.5 0 007 0V10" />
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.5 20.5a6.5 6.5 0 0113 0" />
                 </svg>
               </button>
             {/if}
@@ -528,18 +546,25 @@
             <button 
               type="button"
               onclick={() => {
-                const targetScope =
-                  appSession.adminScope === 'governance' && appSession.canViewGovernance
-                    ? 'governance'
-                    : appSession.canViewCatalogsMasters
-                      ? 'masters'
-                      : 'governance';
-                appSession.adminScope = targetScope;
                 if (appSession.isSidebarCollapsed) {
+                  const targetScope =
+                    appSession.adminScope === 'governance' && appSession.canViewGovernance
+                      ? 'governance'
+                      : appSession.canViewCatalogsMasters
+                        ? 'masters'
+                        : 'governance';
+                  appSession.adminScope = targetScope;
                   appSession.activeView = 'catalogs';
                   appSession.adminCatalogSubtab = targetScope === 'governance' ? appSession.adminGovSubtab : appSession.adminMasterSubtab;
                   catalogsStore.loadStatuses();
                 } else if (appSession.activeView !== 'catalogs') {
+                  const targetScope =
+                    appSession.adminScope === 'governance' && appSession.canViewGovernance
+                      ? 'governance'
+                      : appSession.canViewCatalogsMasters
+                        ? 'masters'
+                        : 'governance';
+                  appSession.adminScope = targetScope;
                   appSession.activeView = 'catalogs';
                   appSession.isAdminExpanded = true;
                   appSession.adminCatalogSubtab = targetScope === 'governance' ? appSession.adminGovSubtab : appSession.adminMasterSubtab;

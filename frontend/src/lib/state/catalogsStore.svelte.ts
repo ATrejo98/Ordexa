@@ -1,4 +1,5 @@
 import {
+  activateBrandLogo,
   batchDeleteOrderTypes,
   batchSaveJirehColoniaMappings,
   createBase,
@@ -10,7 +11,9 @@ import {
   createSystem,
   createTechnician,
   createWarrantySchemeRule,
+  deactivateBrandLogos,
   deleteBase,
+  deleteBrandLogo,
   deleteCompany,
   deleteJantrarStatus,
   deleteJirehBaseMapping,
@@ -26,6 +29,7 @@ import {
   deleteWarrantySchemeRule,
   detectExcelHeaders,
   fetchBases,
+  fetchBrandLogos,
   fetchCompanies,
   fetchDashboardSettings,
   fetchJantrarStatuses,
@@ -70,6 +74,7 @@ import {
   updateTechnician,
   updateWarrantyPolicy,
   updateWarrantySchemeRule,
+  uploadBrandLogo,
   logStoreLoadError,
 } from '../api';
 import { formatIsoDate as formatDate } from '../dateFormat';
@@ -82,6 +87,8 @@ import {
 } from '../uiHelpers';
 import type {
   Base,
+  BrandLogoSummary,
+  BrandLogosGalleryResponse,
   Company,
   ContractorCategoryLimitInput,
   ContractorQuotaGroup,
@@ -381,6 +388,14 @@ export class CatalogsStore {
   rulePriorityOrder = $state<number>(50);
   ruleIsActive = $state<boolean>(true);
   ruleNotes = $state<string>('');
+
+  // === BRANDING GALLERY UI ===
+  brandLogosGallery = $state<BrandLogosGalleryResponse | null>(null);
+  brandLogosLoading = $state<boolean>(false);
+  isUploadingBrandLogo = $state<boolean>(false);
+  brandLogoActionId = $state<string | null>(null);
+  private brandLogosLoadedGen = -1;
+  private brandLogosInFlight: Promise<void> | null = null;
 
   // === DERIVED VIEWS & OPTIONS ===
   unlinkedJirehBasesCount = $derived(
@@ -724,6 +739,12 @@ export class CatalogsStore {
     this.dashboardSettingsInFlight = null;
     this.warrantyRulesLoadedGen = -1;
     this.warrantyRulesInFlight = null;
+    this.brandLogosLoadedGen = -1;
+    this.brandLogosInFlight = null;
+    this.brandLogosGallery = null;
+    this.brandLogosLoading = false;
+    this.isUploadingBrandLogo = false;
+    this.brandLogoActionId = null;
     this.bases = [];
     this.jirehBaseMappings = [];
     this.jirehMappings = [];
@@ -2765,6 +2786,7 @@ export class CatalogsStore {
       this.loadJirehColonias(),
       this.ensureWarrantyRulesLoaded(),
       this.ensureDashboardSettingsLoaded(),
+      this.ensureBrandLogosLoaded(),
     ])
       .then(() => {
         if (appSession.sessionGeneration === gen) {
@@ -2974,6 +2996,152 @@ export class CatalogsStore {
           emitDomainEvent('catalogs:warrantyRulesChanged');
         } catch (err: any) {
           appSession.showNotification(err?.message || 'No se pudo eliminar la regla', 'error', 'Error');
+        }
+      }
+    );
+  };
+
+  loadBrandLogos = async (): Promise<void> => {
+    if (!appSession.canViewGovernance && !appSession.canManageGovernance) return;
+    const gen = appSession.sessionGeneration;
+    this.brandLogosLoading = true;
+    try {
+      const gallery = await fetchBrandLogos();
+      if (appSession.sessionGeneration !== gen) return;
+      this.brandLogosGallery = gallery;
+      this.brandLogosLoadedGen = gen;
+      appSession.applyActiveBranding(gallery.active_branding);
+    } catch (e: any) {
+      logStoreLoadError('Error cargando galería de logos de marca:', e);
+    } finally {
+      this.brandLogosLoading = false;
+    }
+  };
+
+  ensureBrandLogosLoaded = async (): Promise<void> => {
+    if (!appSession.canViewGovernance && !appSession.canManageGovernance) return;
+    const gen = appSession.sessionGeneration;
+    if (this.brandLogosLoadedGen === gen && this.brandLogosGallery !== null) return;
+    if (this.brandLogosInFlight) return this.brandLogosInFlight;
+    this.brandLogosInFlight = this.loadBrandLogos().finally(() => {
+      this.brandLogosInFlight = null;
+    });
+    return this.brandLogosInFlight;
+  };
+
+  handleUploadBrandLogo = async (payload: {
+    name: string;
+    activateNow: boolean;
+    file: File;
+    icon192Blob?: Blob | null;
+    iconMaskable512Blob?: Blob | null;
+  }): Promise<boolean> => {
+    if (!appSession.ensureCanManageGovernance('subir un logo personalizado para ORDEXA')) {
+      return false;
+    }
+    const gen = appSession.sessionGeneration;
+    this.isUploadingBrandLogo = true;
+    try {
+      const gallery = await uploadBrandLogo(payload);
+      if (appSession.sessionGeneration !== gen) return false;
+      this.brandLogosGallery = gallery;
+      this.brandLogosLoadedGen = gen;
+      appSession.applyActiveBranding(gallery.active_branding);
+      appSession.showNotification(
+        payload.activateNow
+          ? `El logo "${payload.name.trim()}" fue guardado y activado en esquina, pestaña y PWA.`
+          : `El logo "${payload.name.trim()}" se guardó en la galería.`,
+        'success',
+        payload.activateNow ? 'Logo Activado' : 'Logo Guardado'
+      );
+      return true;
+    } catch (err: any) {
+      appSession.showNotification(err?.message || 'No se pudo subir el logo.', 'error', 'Error');
+      return false;
+    } finally {
+      this.isUploadingBrandLogo = false;
+    }
+  };
+
+  handleActivateBrandLogo = async (logo: BrandLogoSummary): Promise<void> => {
+    if (!appSession.ensureCanManageGovernance('activar un logo personalizado')) return;
+    const gen = appSession.sessionGeneration;
+    this.brandLogoActionId = logo.id;
+    try {
+      const gallery = await activateBrandLogo(logo.id);
+      if (appSession.sessionGeneration !== gen) return;
+      this.brandLogosGallery = gallery;
+      this.brandLogosLoadedGen = gen;
+      appSession.applyActiveBranding(gallery.active_branding);
+      appSession.showNotification(
+        `"${logo.name}" ahora es el logo activo en la esquina, pestaña del navegador y PWA.`,
+        'success',
+        'Logo Activo Actualizado'
+      );
+    } catch (err: any) {
+      appSession.showNotification(err?.message || 'No se pudo activar el logo.', 'error', 'Error');
+    } finally {
+      this.brandLogoActionId = null;
+    }
+  };
+
+  handleDeactivateBrandLogos = async (): Promise<void> => {
+    if (!appSession.ensureCanManageGovernance('restaurar el logo predeterminado de ORDEXA')) return;
+    const gen = appSession.sessionGeneration;
+    this.brandLogoActionId = 'default';
+    try {
+      const gallery = await deactivateBrandLogos();
+      if (appSession.sessionGeneration !== gen) return;
+      this.brandLogosGallery = gallery;
+      this.brandLogosLoadedGen = gen;
+      appSession.applyActiveBranding(gallery.active_branding);
+      appSession.showNotification(
+        'Se restauró el icono oficial predeterminado de ORDEXA en esquina, pestaña y PWA.',
+        'info',
+        'Logo Predeterminado Restaurado'
+      );
+    } catch (err: any) {
+      appSession.showNotification(
+        err?.message || 'No se pudo restaurar el logo predeterminado.',
+        'error',
+        'Error'
+      );
+    } finally {
+      this.brandLogoActionId = null;
+    }
+  };
+
+  handleDeleteBrandLogo = (logo: BrandLogoSummary): void => {
+    if (!appSession.ensureCanManageGovernance('eliminar un logo personalizado')) return;
+    const gen = appSession.sessionGeneration;
+    appSession.requestDeleteConfirmation(
+      '¿Eliminar logo de marca?',
+      `Se eliminará "${logo.name}" de la galería.${
+        logo.is_active
+          ? ' Como estaba activo, la aplicación regresará automáticamente al icono predeterminado de ORDEXA.'
+          : ''
+      }`,
+      async () => {
+        this.brandLogoActionId = logo.id;
+        try {
+          const gallery = await deleteBrandLogo(logo.id);
+          if (appSession.sessionGeneration !== gen) return;
+          this.brandLogosGallery = gallery;
+          this.brandLogosLoadedGen = gen;
+          appSession.applyActiveBranding(gallery.active_branding);
+          appSession.showNotification(
+            `Logo "${logo.name}" eliminado de la galería.`,
+            'info',
+            'Logo Eliminado'
+          );
+        } catch (err: any) {
+          appSession.showNotification(
+            err?.message || 'No se pudo eliminar el logo.',
+            'error',
+            'Error'
+          );
+        } finally {
+          this.brandLogoActionId = null;
         }
       }
     );

@@ -1,9 +1,8 @@
-const CACHE_NAME = 'jantrar-pwa-icons-v1';
+const CACHE_NAME = 'ordexa-pwa-icons-v2';
 const PUBLIC_ICON_PATHS = new Set([
-  '/pwa-icon-192.png',
-  '/pwa-icon-512.png',
-  '/pwa-icon-maskable-512.png',
-  '/cablenet-dots.png',
+  '/ordexa-icon-192.png',
+  '/ordexa-icon-512.png',
+  '/ordexa-icon-maskable-512.png',
 ]);
 
 self.addEventListener('install', (event) => {
@@ -34,10 +33,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Regla de seguridad JANTRAR: nunca interceptar ni cachear rutas de API ni módulos Vite de desarrollo
+  // Regla de seguridad ORDEXA / JANTRAR: nunca interceptar ni cachear rutas de API ni módulos Vite de desarrollo
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname === '/api' ||
+    url.pathname === '/manifest.webmanifest' ||
     url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/src/') ||
     url.pathname.startsWith('/node_modules/')

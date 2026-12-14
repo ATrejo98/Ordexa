@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import BrandingGovernancePanel from '../components/BrandingGovernancePanel.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
   import SmartFilterDropdown from '../SmartFilterDropdown.svelte';
@@ -249,6 +250,23 @@
                 <span>Reglas de Garantía</span>
                 <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 font-mono font-semibold">
                   {catalogsStore.warrantyRulesConfig?.policy.default_warranty_days ?? 30}d · {catalogsStore.warrantyRulesConfig?.rules.filter(r => r.is_active).length ?? 5}
+                </span>
+              </button>
+
+              <button 
+                type="button"
+                data-testid="gov-subtab-branding"
+                onclick={() => { appSession.adminGovSubtab = 'branding'; appSession.adminCatalogSubtab = 'branding'; void catalogsStore.ensureBrandLogosLoaded(); }}
+                class={`flex items-center gap-1.5 px-2.5 py-2 text-[11px] font-bold uppercase tracking-wide border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                  appSession.adminGovSubtab === 'branding'
+                    ? 'border-[#0080FF] text-[#0080FF] bg-blue-500/10 rounded-t-lg shadow-sm'
+                    : appSession.isDarkMode ? 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-600' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+                }`}
+              >
+                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                <span>Marca y Logos</span>
+                <span class={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-semibold ${appSession.hasCustomBrandLogo ? 'bg-emerald-500/20 text-emerald-400' : 'bg-blue-500/20 text-[#0080FF]'}`}>
+                  {appSession.hasCustomBrandLogo ? 'Personalizado' : 'ORDEXA'}
                 </span>
               </button>
             {/if}
@@ -4019,6 +4037,11 @@
               {/if}
             </div>
           </div>
+        {/if}
+
+        <!-- SUBTAB: MARCA Y LOGOS DE ORDEXA (GOBERNANZA) -->
+        {#if appSession.adminScope === 'governance' && appSession.adminGovSubtab === 'branding' && appSession.canViewGovernance}
+          <BrandingGovernancePanel />
         {/if}
 
         <!-- SUBTAB: CATÁLOGO DE SITUACIONES MCT (CATÁLOGO MAESTRO) -->

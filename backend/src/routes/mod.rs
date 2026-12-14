@@ -1,5 +1,6 @@
 mod auth;
 mod bases;
+mod branding;
 mod companies;
 mod dashboard;
 mod filters;
@@ -30,6 +31,7 @@ use crate::config::Config;
 pub const GLOBAL_JSON_BODY_LIMIT: usize = 4 * 1024 * 1024; // 4 MiB por defecto
 pub const BULK_COMMIT_BODY_LIMIT: usize = 32 * 1024 * 1024; // 32 MiB lotes JSON importación
 pub const MULTIPART_UPLOAD_BODY_LIMIT: usize = 150 * 1024 * 1024; // 150 MiB carga Excel/KML
+pub const BRAND_LOGO_UPLOAD_BODY_LIMIT: usize = 6 * 1024 * 1024; // 6 MiB carga logo + variantes PWA
 
 pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> Router {
     let rate_limiter = Arc::new(LoginRateLimiter::new());
@@ -38,6 +40,9 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/health", get(health::health_handler))
         .route("/api/health/live", get(health::health_live_handler))
         .route("/api/health/ready", get(health::health_ready_handler))
+        .route("/api/branding/active", get(branding::get_active_branding))
+        .route("/api/branding/manifest.webmanifest", get(branding::get_branding_manifest))
+        .route("/api/branding/icon/{variant}", get(branding::get_branding_icon))
         .route("/api/auth/bootstrap-status", get(auth::bootstrap_status))
         .route("/api/auth/bootstrap", post(auth::bootstrap_gerente))
         .route("/api/auth/login", post(auth::login));
@@ -189,6 +194,25 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         )
         .route("/api/priorities", get(settings::list_priorities))
         .route("/api/priorities/{level}", put(settings::update_priority))
+        .route(
+            "/api/branding/logos",
+            get(branding::list_brand_logos)
+                .post(branding::upload_brand_logo)
+                .layer(DefaultBodyLimit::max(BRAND_LOGO_UPLOAD_BODY_LIMIT)),
+        )
+        .route(
+            "/api/branding/logos/deactivate",
+            post(branding::deactivate_brand_logos),
+        )
+        .route("/api/branding/logos/{id}", delete(branding::delete_brand_logo))
+        .route(
+            "/api/branding/logos/{id}/activate",
+            put(branding::activate_brand_logo),
+        )
+        .route(
+            "/api/branding/logos/{id}/image",
+            get(branding::get_brand_logo_preview_image),
+        )
         .route("/api/systems", get(systems::get_systems).post(systems::create_system))
         .route("/api/systems/{id}", delete(systems::delete_system).put(systems::update_system))
         .route("/api/systems/{id}/mappings", get(systems::get_system_mappings).post(systems::save_system_mappings))

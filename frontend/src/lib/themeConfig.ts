@@ -53,11 +53,11 @@ export const FORMAL_THEMES: ThemeOptionMeta[] = [
     label: 'Azul Corporativo',
     shortLabel: 'Azul',
     badge: 'ESTÁNDAR',
-    subtitle: 'Azul clásico JANTRAR',
+    subtitle: 'Azul clásico ORDEXA · JANTRAR',
     swatchStyle: 'background: #0080FF;',
     accentColor: '#0080FF',
     modeLock: null,
-    tabTitle: 'Cablenet · Control de Programación OT',
+    tabTitle: 'ORDEXA · Control de Programación OT',
   },
   {
     id: 'indigo-corp',
@@ -68,7 +68,7 @@ export const FORMAL_THEMES: ThemeOptionMeta[] = [
     swatchStyle: 'background: #4F46E5;',
     accentColor: '#6366F1',
     modeLock: null,
-    tabTitle: 'Cablenet · Control de Programación OT',
+    tabTitle: 'ORDEXA · Control de Programación OT',
   },
   {
     id: 'emerald-corp',
@@ -79,7 +79,7 @@ export const FORMAL_THEMES: ThemeOptionMeta[] = [
     swatchStyle: 'background: #059669;',
     accentColor: '#10B981',
     modeLock: null,
-    tabTitle: 'Cablenet · Control de Programación OT',
+    tabTitle: 'ORDEXA · Control de Programación OT',
   },
   {
     id: 'graphite-corp',
@@ -90,7 +90,7 @@ export const FORMAL_THEMES: ThemeOptionMeta[] = [
     swatchStyle: 'background: #475569;',
     accentColor: '#64748B',
     modeLock: null,
-    tabTitle: 'Cablenet · Control de Programación OT',
+    tabTitle: 'ORDEXA · Control de Programación OT',
   },
   {
     id: 'rose-exec',
@@ -101,7 +101,7 @@ export const FORMAL_THEMES: ThemeOptionMeta[] = [
     swatchStyle: 'background: #BE4B72;',
     accentColor: '#BE4B72',
     modeLock: null,
-    tabTitle: 'Cablenet · Control de Programación OT',
+    tabTitle: 'ORDEXA · Control de Programación OT',
   },
   {
     id: 'lavender-exec',
@@ -112,7 +112,7 @@ export const FORMAL_THEMES: ThemeOptionMeta[] = [
     swatchStyle: 'background: #7C52A6;',
     accentColor: '#7C52A6',
     modeLock: null,
-    tabTitle: 'Cablenet · Control de Programación OT',
+    tabTitle: 'ORDEXA · Control de Programación OT',
   },
 ];
 
@@ -160,7 +160,7 @@ export const SPECIAL_THEMES: ThemeOptionMeta[] = [
       'background: linear-gradient(135deg, #C81E2B 50%, #FFFFFF 50%); box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12);',
     accentColor: '#C81E2B',
     modeLock: null,
-    tabTitle: 'Cablenet ❄ Navidad',
+    tabTitle: 'ORDEXA ❄ Navidad',
   },
   {
     id: 'dragon-ball',
@@ -171,7 +171,7 @@ export const SPECIAL_THEMES: ThemeOptionMeta[] = [
     swatchStyle: 'background: linear-gradient(135deg, #EA580C 50%, #1E3A8A 50%);',
     accentColor: '#EA580C',
     modeLock: null,
-    tabTitle: 'Cablenet · Dragon Ball',
+    tabTitle: 'ORDEXA · Dragon Ball',
   },
   {
     id: 'ladybug',
@@ -183,7 +183,7 @@ export const SPECIAL_THEMES: ThemeOptionMeta[] = [
       'background: radial-gradient(circle at 30% 35%, #18181B 18%, transparent 19%), radial-gradient(circle at 70% 65%, #18181B 18%, transparent 19%), #DC2626;',
     accentColor: '#DC2626',
     modeLock: null,
-    tabTitle: 'Cablenet · Miraculous Ladybug',
+    tabTitle: 'ORDEXA · Miraculous Ladybug',
   },
   {
     id: 'win98',
@@ -195,7 +195,7 @@ export const SPECIAL_THEMES: ThemeOptionMeta[] = [
       'background: linear-gradient(135deg, #000080 50%, #c0c0c0 50%); box-shadow: inset 1px 1px 0 #ffffff;',
     accentColor: '#000080',
     modeLock: 'light',
-    tabTitle: 'Cablenet · Control de Programación OT',
+    tabTitle: 'ORDEXA · Control de Programación OT',
   },
   {
     id: 'gta-vi',
@@ -263,8 +263,8 @@ export function getLogoutThemeConfig(
   switch (themeId) {
     case 'win98':
       return {
-        badge: 'WINDOWS 98 · JANTRAR',
-        title: 'Cerrar Sesión de JANTRAR',
+        badge: 'WINDOWS 98 · ORDEXA',
+        title: 'Cerrar Sesión de ORDEXA',
         subtitle: '¿Seguro que deseas salir de tu sesión activa?',
         hint: 'Tu sesión de trabajo en Windows 98 se cerrará de forma segura y volverás al acceso.',
         confirmLabel: 'Sí, Cerrar Sesión',
@@ -435,8 +435,8 @@ export function getLogoutThemeConfig(
     default:
       return {
         badge: `${meta.badge} · SESIÓN`,
-        title: '¿Cerrar Sesión en JANTRAR?',
-        subtitle: 'Confirma si deseas finalizar tu sesión actual.',
+        title: '¿Cerrar Sesión en ORDEXA?',
+        subtitle: 'Confirma si deseas finalizar tu sesión actual (by JANTRAR).',
         hint: 'Se cerrará tu acceso de forma segura en este navegador y regresarás al inicio de sesión.',
         confirmLabel: 'Sí, Cerrar Sesión',
         panelStyle: dark

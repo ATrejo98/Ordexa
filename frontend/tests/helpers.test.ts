@@ -34,6 +34,17 @@ import {
   parseMinutesHHMM,
   resolvePriorityMeta,
 } from '../src/lib/uiHelpers.ts';
+import {
+  BRAND_LOGO_MAX_BYTES,
+  REQUIRED_BRAND_LOGO_DIM,
+  buildHeadBrandingHrefs,
+  formatLogoBytes,
+  isAllowedPngMeta,
+} from '../src/lib/brandingUtils.ts';
+import {
+  computeTechProgress,
+  sortTechniciansForMonitoring,
+} from '../src/lib/techMonitoringUtils.ts';
 
 test('lazyLoader deduplicates inflight loads, caches resolved components, and allows retry after error', async () => {
   resetLazyComponentCache();
@@ -197,4 +208,99 @@ test('uiHelpers compute active sweep summaries, clean phone lists, short names, 
   const tip = buildActiveSweepTooltip(summary);
   assert.match(tip, /ALT/);
   assert.match(tip, /45 OTs/);
+});
+
+test('brandingUtils validates strict 512x512 PNG spec, formats byte sizes, and builds cache-busted head URLs', () => {
+  const valid = isAllowedPngMeta('logo-ordexa.PNG', 'image/png', 48_120, 512, 512);
+  assert.equal(valid.ok, true);
+
+  const wrongFormat = isAllowedPngMeta('logo.jpg', 'image/jpeg', 48_120, 512, 512);
+  assert.equal(wrongFormat.ok, false);
+  assert.match(wrongFormat.error ?? '', /PNG/);
+
+  const wrongSizeDims = isAllowedPngMeta('logo.png', 'image/png', 10_000, 256, 256);
+  assert.equal(wrongSizeDims.ok, false);
+  assert.match(
+    wrongSizeDims.error ?? '',
+    new RegExp(`${REQUIRED_BRAND_LOGO_DIM} × ${REQUIRED_BRAND_LOGO_DIM} px`)
+  );
+
+  const nonSquare = isAllowedPngMeta('logo.png', 'image/png', 10_000, 512, 500);
+  assert.equal(nonSquare.ok, false);
+
+  const tooHeavy = isAllowedPngMeta('logo.png', 'image/png', BRAND_LOGO_MAX_BYTES + 1, 512, 512);
+  assert.equal(tooHeavy.ok, false);
+  assert.match(tooHeavy.error ?? '', /2\.00 MB/);
+
+  const emptyFile = isAllowedPngMeta('logo.png', 'image/png', 0, 512, 512);
+  assert.equal(emptyFile.ok, false);
+
+  assert.equal(formatLogoBytes(512), '512 B');
+  assert.equal(formatLogoBytes(2048), '2.0 KB');
+  assert.equal(formatLogoBytes(1024 * 1024), '1.00 MB');
+
+  const hrefs = buildHeadBrandingHrefs('abc123def456', true);
+  assert.equal(hrefs.tabIconHref, '/api/branding/icon/tab.png?v=abc123def456');
+  assert.equal(hrefs.appleTouchHref, '/api/branding/icon/192.png?v=abc123def456');
+  assert.equal(hrefs.manifestHref, '/manifest.webmanifest?v=abc123def456');
+
+  const defaultHrefs = buildHeadBrandingHrefs(null, false);
+  assert.equal(defaultHrefs.tabIconHref, '/ordexa-icon-192.png?v=ordexa-default-v1');
+  assert.equal(defaultHrefs.appleTouchHref, '/ordexa-icon-192.png?v=ordexa-default-v1');
+  assert.equal(defaultHrefs.manifestHref, '/manifest.webmanifest?v=ordexa-default-v1');
+});
+
+test('techMonitoringUtils computes segmented progress and prioritizes risk/active technicians first', () => {
+  const mkTech = (
+    id: string,
+    full_name: string,
+    total_orders: number,
+    open_orders: number,
+    completed_orders: number,
+    canceled_orders = 0
+  ) => ({
+    id,
+    code: null,
+    full_name,
+    phone: null,
+    is_active: true,
+    base_id: 'b1',
+    base_name: 'SPS',
+    base_code: 'SPS',
+    contractor_id: null,
+    contractor_name: 'Propia',
+    mapped_system_names: [],
+    total_orders,
+    open_orders,
+    completed_orders,
+    canceled_orders,
+    completion_rate: total_orders > 0 ? Math.round((completed_orders / total_orders) * 100) : 0,
+  });
+
+  const idleTech = mkTech('1', 'ABRAHAM', 0, 0, 0);
+  const doneTech = mkTech('2', 'CARLOS', 4, 0, 4);
+  const activeTech = mkTech('3', 'BRUNO', 5, 2, 3);
+  const riskTech = mkTech('4', 'DAVID', 8, 6, 2);
+
+  assert.equal(computeTechProgress(idleTech, 0).statusKind, 'idle');
+  assert.equal(computeTechProgress(doneTech, 0).completedPct, 100);
+  const activeProg = computeTechProgress(activeTech, 0);
+  assert.equal(activeProg.statusKind, 'active');
+  assert.equal(activeProg.completedPct, 60);
+  assert.equal(activeProg.openPct, 40);
+  assert.equal(computeTechProgress(riskTech, 2).statusKind, 'risk');
+
+  const priorityOrder = sortTechniciansForMonitoring(
+    [idleTech, doneTech, activeTech, riskTech],
+    'priority',
+    (t) => (t.id === '4' ? 2 : 0)
+  ).map((t) => t.id);
+  assert.deepEqual(priorityOrder, ['4', '3', '2', '1']);
+
+  const alphaOrder = sortTechniciansForMonitoring(
+    [riskTech, idleTech, doneTech, activeTech],
+    'name_asc',
+    () => 0
+  ).map((t) => t.id);
+  assert.deepEqual(alphaOrder, ['1', '3', '2', '4']);
 });

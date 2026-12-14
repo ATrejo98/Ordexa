@@ -1,5 +1,6 @@
 <script lang="ts">
   import { bootstrapGerenteAccount, loginUser } from './api';
+  import { DEFAULT_ORDEXA_FALLBACK_ICON } from './brandingUtils';
   import { isValidUsernameFormat, sanitizeUsernameInput } from './username';
   import type { LoginResponse } from './types';
 
@@ -7,10 +8,24 @@
     isDarkMode: boolean;
     needsSetup: boolean;
     bootstrapRoleName: string;
+    cornerLogoUrl?: string;
     onAuthenticated: (resp: LoginResponse) => void;
   }
 
-  let { isDarkMode, needsSetup, bootstrapRoleName, onAuthenticated }: Props = $props();
+  let {
+    isDarkMode,
+    needsSetup,
+    bootstrapRoleName,
+    cornerLogoUrl = DEFAULT_ORDEXA_FALLBACK_ICON,
+    onAuthenticated,
+  }: Props = $props();
+
+  function handleLogoError(e: Event) {
+    const img = e.currentTarget as HTMLImageElement;
+    if (!img.src.includes(DEFAULT_ORDEXA_FALLBACK_ICON)) {
+      img.src = DEFAULT_ORDEXA_FALLBACK_ICON;
+    }
+  }
 
   // Modo Login
   let username = $state('');
@@ -166,26 +181,27 @@
       ></div>
 
       <div class="relative z-10 space-y-6">
-        <!-- Marca Cablenet / JANTRAR -->
+        <!-- Marca ORDEXA / by JANTRAR -->
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-3">
-            <div class="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-sm flex items-center justify-center shadow-lg shadow-black/20">
+            <div class="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-sm flex items-center justify-center shadow-lg shadow-black/20 p-1.5">
               <img
-                src="/cablenet-dots.png"
-                alt="Cablenet"
-                class="w-7 h-7 object-contain"
+                src={cornerLogoUrl}
+                alt="ORDEXA"
+                onerror={handleLogoError}
+                class="w-full h-full object-contain rounded-lg"
               />
             </div>
             <div>
               <div class="font-extrabold text-xl tracking-tight leading-none flex items-center">
-                <span class="text-white">cable</span>
-                <span data-brand-accent="true" class="text-sky-400">net</span>
+                <span class="text-white">ORD</span>
+                <span data-brand-accent="true" class="text-sky-400">EXA</span>
               </div>
               <div
                 data-brand-muted="true"
                 class="text-[10px] font-bold uppercase tracking-[0.18em] mt-1 text-slate-200/80"
               >
-                JANTRAR · ENSE
+                by JANTRAR · ENSE
               </div>
             </div>
           </div>
@@ -256,7 +272,7 @@
 
       <div class="relative z-10 pt-6 mt-6 border-t border-white/10 flex items-center justify-between text-[11px]">
         <span data-brand-muted="true" class="font-medium text-slate-200/80">
-          Cablenet · Entrega de Servicios
+          ORDEXA · by JANTRAR
         </span>
         <span data-brand-online="true" class="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
           <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-xs shadow-emerald-400/60"></span>
@@ -275,14 +291,14 @@
           }`}
         >
           <div class="flex items-center gap-3">
-            <img src="/cablenet-dots.png" alt="Cablenet" class="w-9 h-9 object-contain shrink-0" />
+            <img src={cornerLogoUrl} alt="ORDEXA" onerror={handleLogoError} class="w-9 h-9 object-contain rounded-lg shrink-0" />
             <div>
               <div class="font-extrabold text-lg tracking-tight leading-none flex items-center">
-                <span class={isDarkMode ? 'text-white' : 'text-[#031024]'}>cable</span>
-                <span class="text-[#0080FF]">net</span>
+                <span class={isDarkMode ? 'text-white' : 'text-[#031024]'}>ORD</span>
+                <span class="text-[#0080FF]">EXA</span>
               </div>
               <p class={`text-[10px] font-bold uppercase tracking-wider mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                JANTRAR · ENSE · MCT
+                by JANTRAR · ENSE · MCT
               </p>
             </div>
           </div>
@@ -396,7 +412,7 @@
                 id="setup-email"
                 type="email"
                 bind:value={setupEmail}
-                placeholder="gerencia.ense@cablenet.hn"
+                placeholder="gerencia.ense@jantrar.com"
                 class={`w-full px-3.5 py-2.5 rounded-xl border text-xs outline-none transition-all ${
                   isDarkMode
                     ? 'bg-[#060a14] border-slate-700 text-white focus:border-[#0080FF] focus:ring-4 focus:ring-[#0080FF]/15'
@@ -467,7 +483,7 @@
           <div class="mb-7">
             <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest border mb-3 {isDarkMode ? 'bg-[#0080FF]/15 text-sky-300 border-[#0080FF]/30' : 'bg-blue-50 text-[#0080FF] border-blue-200/80'}">
               <span class="w-1.5 h-1.5 rounded-full bg-[#0080FF]"></span>
-              Portal Operativo JANTRAR
+              Portal Operativo ORDEXA
             </div>
             <h2 class={`text-2xl font-extrabold tracking-tight ${isDarkMode ? 'text-white' : 'text-[#031024]'}`}>
               Iniciar Sesión
@@ -585,8 +601,8 @@
           isDarkMode ? 'border-slate-800/80 text-slate-500' : 'border-slate-100 text-slate-400'
         }`}
       >
-        <span class="font-medium">Cablenet · Control Operativo OT</span>
-        <span class="font-mono text-[10px] tracking-wider uppercase">JANTRAR</span>
+        <span class="font-medium">ORDEXA · Control Operativo OT</span>
+        <span class="font-mono text-[10px] tracking-wider uppercase">by JANTRAR</span>
       </div>
     </div>
   </div>

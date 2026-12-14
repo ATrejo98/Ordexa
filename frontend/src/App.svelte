@@ -8,6 +8,7 @@
   import NotificationToastStack from './lib/components/NotificationToastStack.svelte';
   import SidebarNav from './lib/components/SidebarNav.svelte';
   import TopHeaderBar from './lib/components/TopHeaderBar.svelte';
+  import { DEFAULT_ORDEXA_FALLBACK_ICON, buildHeadBrandingHrefs } from './lib/brandingUtils';
   import { CHRISTMAS_SNOWFLAKES } from './lib/themeConfig';
   import {
     AUTH_SYNC_STORAGE_KEY,
@@ -63,11 +64,23 @@
     )
   );
 
+  let lastAutoExpandedView: string | null = null;
+  $effect(() => {
+    if (!appSession.currentUser) {
+      lastAutoExpandedView = null;
+      return;
+    }
+    const view = appSession.activeView;
+    if (view !== lastAutoExpandedView) {
+      lastAutoExpandedView = view;
+      const inControlCenter = view === 'orders' || view === 'technicians' || view === 'map';
+      appSession.isControlCenterExpanded = inControlCenter;
+      appSession.isAdminExpanded = view === 'catalogs';
+    }
+  });
+
   $effect(() => {
     const view = appSession.activeView;
-    const inControlCenter = view === 'orders' || view === 'technicians' || view === 'map';
-    appSession.isControlCenterExpanded = inControlCenter;
-    appSession.isAdminExpanded = view === 'catalogs';
     if (!appSession.currentUser) return;
 
     if (!appSession.isViewAllowed(view)) {
@@ -105,6 +118,9 @@
         appSession.adminCatalogSubtab = allowedSub;
       }
     }
+  });
+
+  $effect(() => {
     if (appSession.isAdminExpanded && appSession.currentUser && appSession.canViewGovernance) {
       void catalogsStore.ensureGovernanceLoaded();
     }
@@ -119,6 +135,7 @@
     else if (tab === 'status_mappings') { appSession.adminScope = 'governance'; appSession.adminGovSubtab = 'status_mappings'; }
     else if (tab === 'sla') { appSession.adminScope = 'governance'; appSession.adminGovSubtab = 'sla'; }
     else if (tab === 'warranty_rules') { appSession.adminScope = 'governance'; appSession.adminGovSubtab = 'warranty_rules'; }
+    else if (tab === 'branding') { appSession.adminScope = 'governance'; appSession.adminGovSubtab = 'branding'; }
     else if (tab === 'technicians') { appSession.adminScope = 'masters'; appSession.adminMasterSubtab = 'technicians'; }
     else if (tab === 'companies') { appSession.adminScope = 'masters'; appSession.adminMasterSubtab = 'companies'; }
     else if (tab === 'order_types') { appSession.adminScope = 'masters'; appSession.adminMasterSubtab = 'order_types'; }
@@ -157,6 +174,35 @@
       root.setAttribute('data-themed-shell', appSession.isThemedShell ? 'true' : 'false');
       root.style.colorScheme = appSession.isDarkMode ? 'dark' : 'light';
       document.title = appSession.activeThemeMeta.tabTitle;
+    }
+  });
+
+  $effect(() => {
+    if (typeof document !== 'undefined') {
+      const hrefs = buildHeadBrandingHrefs(appSession.brandingVersionTag, appSession.hasCustomBrandLogo);
+      const iconHref = appSession.tabIconUrl || hrefs.tabIconHref;
+      const appleHref = appSession.pwa192Url || hrefs.appleTouchHref;
+      const manifestHref = appSession.manifestUrl || hrefs.manifestHref;
+
+      const existingIcon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (!existingIcon || existingIcon.getAttribute('href') !== iconHref) {
+        document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]').forEach((el) => el.remove());
+        for (const rel of ['icon', 'shortcut icon']) {
+          const link = document.createElement('link');
+          link.rel = rel;
+          link.type = 'image/png';
+          link.href = iconHref;
+          document.head.appendChild(link);
+        }
+      }
+      const appleEl = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+      if (appleEl && appleEl.getAttribute('href') !== appleHref) {
+        appleEl.setAttribute('href', appleHref);
+      }
+      const manifestEl = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+      if (manifestEl && manifestEl.getAttribute('href') !== manifestHref) {
+        manifestEl.setAttribute('href', manifestHref);
+      }
     }
   });
 
@@ -272,7 +318,17 @@
 {#if !appSession.authChecked}
   <div class={`flex h-screen w-screen items-center justify-center ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-200' : 'bg-[#f0f4f9] text-slate-700'}`}>
     <div class="flex flex-col items-center gap-3">
-      <img src="/cablenet-dots.png" alt="Cablenet" class="w-10 h-10 object-contain animate-pulse" />
+      <img
+        src={appSession.cornerLogoUrl}
+        alt={appSession.brandAppName}
+        onerror={(e) => {
+          const img = e.currentTarget as HTMLImageElement;
+          if (!img.src.includes(DEFAULT_ORDEXA_FALLBACK_ICON)) {
+            img.src = DEFAULT_ORDEXA_FALLBACK_ICON;
+          }
+        }}
+        class="w-10 h-10 object-contain rounded-lg animate-pulse"
+      />
       <span class="text-xs font-medium opacity-75">Verificando sesión...</span>
     </div>
   </div>
@@ -281,6 +337,7 @@
     isDarkMode={appSession.isDarkMode}
     needsSetup={appSession.authNeedsSetup}
     bootstrapRoleName={appSession.bootstrapRoleName}
+    cornerLogoUrl={appSession.cornerLogoUrl}
     onAuthenticated={(resp) => appSession.handleAuthenticated(resp)}
   />
 {:else if appSession.currentUser.must_change_password}

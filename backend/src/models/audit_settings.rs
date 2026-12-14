@@ -133,3 +133,47 @@ pub struct UpdateDashboardSettingsRequest {
     pub default_top_limit: i32,
 }
 
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BrandLogoSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub mime_type: String,
+    pub width_px: i32,
+    pub height_px: i32,
+    pub file_size_bytes: i32,
+    pub sha256_hex: String,
+    pub is_active: bool,
+    pub preview_url: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ActiveBrandingResponse {
+    pub app_name: String,
+    pub brand_name: String,
+    pub subtitle: String,
+    pub has_custom_logo: bool,
+    pub version_tag: String,
+    pub active_logo_id: Option<Uuid>,
+    pub active_logo_name: Option<String>,
+    pub corner_url: String,
+    pub tab_icon_url: String,
+    pub pwa_192_url: String,
+    pub pwa_512_url: String,
+    pub pwa_maskable_512_url: String,
+    pub manifest_url: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BrandLogosGalleryResponse {
+    pub required_format: String,
+    pub required_width_px: i32,
+    pub required_height_px: i32,
+    pub max_size_bytes: i32,
+    pub max_saved_logos: i64,
+    pub active_branding: ActiveBrandingResponse,
+    pub logos: Vec<BrandLogoSummary>,
+}
+
+

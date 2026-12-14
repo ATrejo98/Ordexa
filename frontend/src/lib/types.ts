@@ -1903,4 +1903,44 @@ export interface ChangePasswordResponse {
   user?: AuthUserProfile;
 }
 
+export interface BrandLogoSummary {
+  id: string;
+  name: string;
+  mime_type: string;
+  width_px: number;
+  height_px: number;
+  file_size_bytes: number;
+  sha256_hex: string;
+  is_active: boolean;
+  preview_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ActiveBrandingResponse {
+  app_name: string;
+  brand_name: string;
+  subtitle: string;
+  has_custom_logo: boolean;
+  version_tag: string;
+  active_logo_id: string | null;
+  active_logo_name: string | null;
+  corner_url: string;
+  tab_icon_url: string;
+  pwa_192_url: string;
+  pwa_512_url: string;
+  pwa_maskable_512_url: string;
+  manifest_url: string;
+}
+
+export interface BrandLogosGalleryResponse {
+  required_format: string;
+  required_width_px: number;
+  required_height_px: number;
+  max_size_bytes: number;
+  max_saved_logos: number;
+  active_branding: ActiveBrandingResponse;
+  logos: BrandLogoSummary[];
+}
+
 

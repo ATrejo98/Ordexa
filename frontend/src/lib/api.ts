@@ -105,6 +105,8 @@ import type {
   UpdateUserPreferencesRequest,
   AuthUserProfile,
   LoginResponse,
+  ActiveBrandingResponse,
+  BrandLogosGalleryResponse,
 } from './types';
 
 const BASE_URL = '/api';
@@ -2817,6 +2819,72 @@ export async function fetchSystemLogs(params: {
   if (params.limit) query.set('limit', String(params.limit));
 
   const res = await fetch(`${BASE_URL}/logs?${query.toString()}`, undefined, 'Error consultando logs de actividad');
+  return res.json();
+}
+
+export async function fetchActiveBranding(): Promise<ActiveBrandingResponse> {
+  const res = await fetch(`${BASE_URL}/branding/active`, undefined, 'Error consultando branding activo');
+  return res.json();
+}
+
+export async function fetchBrandLogos(): Promise<BrandLogosGalleryResponse> {
+  const res = await fetch(`${BASE_URL}/branding/logos`, undefined, 'Error al cargar la galería de logos');
+  return res.json();
+}
+
+export async function uploadBrandLogo(payload: {
+  name: string;
+  activateNow: boolean;
+  file: File;
+  icon192Blob?: Blob | null;
+  iconMaskable512Blob?: Blob | null;
+}): Promise<BrandLogosGalleryResponse> {
+  const formData = new FormData();
+  formData.append('name', payload.name);
+  formData.append('activate_now', payload.activateNow ? 'true' : 'false');
+  formData.append('file', payload.file);
+  if (payload.icon192Blob) {
+    formData.append('icon_192', payload.icon192Blob, 'icon-192.png');
+  }
+  if (payload.iconMaskable512Blob) {
+    formData.append('icon_maskable_512', payload.iconMaskable512Blob, 'icon-maskable-512.png');
+  }
+
+  const res = await fetch(
+    `${BASE_URL}/branding/logos`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    'Error subiendo el logo personalizado'
+  );
+  return res.json();
+}
+
+export async function activateBrandLogo(id: string): Promise<BrandLogosGalleryResponse> {
+  const res = await fetch(
+    `${BASE_URL}/branding/logos/${id}/activate`,
+    { method: 'PUT' },
+    'Error activando logo seleccionado'
+  );
+  return res.json();
+}
+
+export async function deactivateBrandLogos(): Promise<BrandLogosGalleryResponse> {
+  const res = await fetch(
+    `${BASE_URL}/branding/logos/deactivate`,
+    { method: 'POST' },
+    'Error restaurando logo predeterminado de ORDEXA'
+  );
+  return res.json();
+}
+
+export async function deleteBrandLogo(id: string): Promise<BrandLogosGalleryResponse> {
+  const res = await fetch(
+    `${BASE_URL}/branding/logos/${id}`,
+    { method: 'DELETE' },
+    'Error eliminando logo seleccionado'
+  );
   return res.json();
 }
 

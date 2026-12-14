@@ -3,6 +3,7 @@ import {
   abortPendingApiRequests,
   changeOwnPassword,
   clearLegacyStoredAuthTokens,
+  fetchActiveBranding,
   fetchCurrentUser,
   hasClientSessionHint,
   logoutUser,
@@ -25,7 +26,9 @@ import {
   type AccentThemeId,
   type ThemeMode,
 } from '../themeConfig';
+import { DEFAULT_ORDEXA_FALLBACK_ICON } from '../brandingUtils';
 import type {
+  ActiveBrandingResponse,
   ActiveView,
   AuthUserProfile,
   HealthResponse,
@@ -63,7 +66,8 @@ export type AdminCatalogSubtab =
   | 'branch_mappings'
   | 'tech_mappings'
   | 'colonia_mappings'
-  | 'status_mappings';
+  | 'status_mappings'
+  | 'branding';
 
 export type AdminMasterSubtab = 'technicians' | 'companies' | 'order_types' | 'mct_statuses';
 export type AdminGovSubtab =
@@ -73,7 +77,8 @@ export type AdminGovSubtab =
   | 'colonia_mappings'
   | 'status_mappings'
   | 'sla'
-  | 'warranty_rules';
+  | 'warranty_rules'
+  | 'branding';
 
 export interface AppNotification {
   id: string;
@@ -145,6 +150,7 @@ function getInitialCatalogSubtab(): AdminCatalogSubtab {
       'tech_mappings',
       'colonia_mappings',
       'status_mappings',
+      'branding',
     ];
     if (saved && valid.includes(saved)) {
       return saved as AdminCatalogSubtab;
@@ -212,6 +218,33 @@ export class AppSessionStore {
     this.activeThemeId !== 'jantrar-blue' &&
       !this.isCustomFormalAccent &&
       this.activeThemeId !== 'win98'
+  );
+
+  // === BRANDING ===
+  activeBranding = $state<ActiveBrandingResponse | null>(null);
+  brandingVersionTag = $derived(this.activeBranding?.version_tag || 'ordexa-default-v1');
+  brandAppName = $derived(this.activeBranding?.app_name || 'ORDEXA');
+  brandOwnerName = $derived(this.activeBranding?.brand_name || 'JANTRAR');
+  brandSubtitle = $derived(this.activeBranding?.subtitle || 'by JANTRAR');
+  hasCustomBrandLogo = $derived(Boolean(this.activeBranding?.has_custom_logo));
+  cornerLogoUrl = $derived(
+    this.hasCustomBrandLogo && this.activeBranding?.corner_url
+      ? this.activeBranding.corner_url
+      : `${DEFAULT_ORDEXA_FALLBACK_ICON}?v=${encodeURIComponent(this.brandingVersionTag)}`
+  );
+  tabIconUrl = $derived(
+    this.hasCustomBrandLogo && this.activeBranding?.tab_icon_url
+      ? this.activeBranding.tab_icon_url
+      : `${DEFAULT_ORDEXA_FALLBACK_ICON}?v=${encodeURIComponent(this.brandingVersionTag)}`
+  );
+  pwa192Url = $derived(
+    this.hasCustomBrandLogo && this.activeBranding?.pwa_192_url
+      ? this.activeBranding.pwa_192_url
+      : `${DEFAULT_ORDEXA_FALLBACK_ICON}?v=${encodeURIComponent(this.brandingVersionTag)}`
+  );
+  manifestUrl = $derived(
+    this.activeBranding?.manifest_url ||
+      `/manifest.webmanifest?v=${encodeURIComponent(this.brandingVersionTag)}`
   );
   isDarkMode = $derived(
     this.activeThemeMeta.modeLock === 'light'
@@ -1162,6 +1195,19 @@ export class AppSessionStore {
       this.cpError = err?.message || 'No se pudo cambiar la contraseña.';
     } finally {
       this.cpSubmitting = false;
+    }
+  };
+
+  applyActiveBranding = (branding: ActiveBrandingResponse | null): void => {
+    this.activeBranding = branding;
+  };
+
+  loadActiveBranding = async (): Promise<void> => {
+    try {
+      const branding = await fetchActiveBranding();
+      this.activeBranding = branding;
+    } catch {
+      // Keep built-in ORDEXA identity if branding endpoint is temporarily unavailable
     }
   };
 }

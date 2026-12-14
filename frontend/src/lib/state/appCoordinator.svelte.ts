@@ -428,7 +428,14 @@ export class AppCoordinator {
     });
 
     try {
-      const boot = await fetchBootstrapStatus();
+      const [bootResult] = await Promise.allSettled([
+        fetchBootstrapStatus(),
+        appSession.loadActiveBranding(),
+      ]);
+      if (bootResult.status === 'rejected') {
+        throw bootResult.reason;
+      }
+      const boot = bootResult.value;
       appSession.authNeedsSetup = boot.needs_setup;
       appSession.bootstrapRoleName = boot.bootstrap_role_name || 'Gerente de ENSE';
 
