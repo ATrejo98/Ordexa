@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE work_orders\n                SET mct_status_id = $1,\n                    scheduled_date = COALESCE($2, scheduled_date),\n                    scheduled_technician_id = COALESCE($3, scheduled_technician_id),\n                    updated_at = CURRENT_TIMESTAMP\n                WHERE id = $4\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "084332d0f89aaa8e73a4bd747b63ed992b92c15fe8a63ae155f8175fb1028f4a"
+}

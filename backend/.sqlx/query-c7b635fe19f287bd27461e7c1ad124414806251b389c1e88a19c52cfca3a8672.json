@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT wo.scheduled_technician_id, wo.scheduled_date, wo.mct_status_id, ms.name AS \"mct_name?\"\n        FROM work_orders wo\n        LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id\n        WHERE wo.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scheduled_technician_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "scheduled_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 2,
+        "name": "mct_status_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "mct_name?",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "c7b635fe19f287bd27461e7c1ad124414806251b389c1e88a19c52cfca3a8672"
+}

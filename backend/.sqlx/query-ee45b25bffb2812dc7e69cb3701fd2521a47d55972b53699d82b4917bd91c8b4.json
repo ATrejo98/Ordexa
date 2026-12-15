@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT internal_number, COALESCE(origin_registered_at::date, created_at::date) as detected_date\n                FROM work_orders\n                WHERE id = $1\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "internal_number",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "detected_date",
+        "type_info": "Date"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "ee45b25bffb2812dc7e69cb3701fd2521a47d55972b53699d82b4917bd91c8b4"
+}

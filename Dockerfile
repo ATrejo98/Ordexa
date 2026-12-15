@@ -13,9 +13,11 @@ FROM rust:1-bookworm AS backend-builder
 WORKDIR /app
 
 COPY backend/Cargo.toml backend/Cargo.lock ./backend/
+COPY backend/.sqlx ./backend/.sqlx
 COPY backend/migrations ./backend/migrations
 COPY backend/assets ./backend/assets
 COPY backend/src ./backend/src
+ENV SQLX_OFFLINE=true
 RUN cargo build --release --locked --manifest-path backend/Cargo.toml
 
 # Etapa 3: imagen final ligera (frontend estático + backend en un solo proceso)

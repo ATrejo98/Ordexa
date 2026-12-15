@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE technicians SET contractor_id = NULL WHERE contractor_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f65a7950beecc96186d4ac7cc8efd56a28731383478b22d609084c34f042079f"
+}

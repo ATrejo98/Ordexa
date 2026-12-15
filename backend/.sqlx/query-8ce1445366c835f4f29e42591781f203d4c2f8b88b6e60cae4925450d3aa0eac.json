@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE work_orders SET scheduled_technician_id = NULL WHERE scheduled_technician_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ce1445366c835f4f29e42591781f203d4c2f8b88b6e60cae4925450d3aa0eac"
+}

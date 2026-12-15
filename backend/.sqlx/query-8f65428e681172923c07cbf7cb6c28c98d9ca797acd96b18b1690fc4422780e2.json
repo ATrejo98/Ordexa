@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT scheduled_date, scheduled_technician_id, mct_status_id,\n               COALESCE(origin_registered_at::date, created_at::date) as detected_date\n        FROM work_orders WHERE id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scheduled_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 1,
+        "name": "scheduled_technician_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "mct_status_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "detected_date",
+        "type_info": "Date"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "8f65428e681172923c07cbf7cb6c28c98d9ca797acd96b18b1690fc4422780e2"
+}

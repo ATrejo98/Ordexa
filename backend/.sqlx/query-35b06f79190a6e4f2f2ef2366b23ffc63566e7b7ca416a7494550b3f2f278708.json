@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes)\n        VALUES ($1, $2, 'CAMBIO_SITUACION', $3, $4)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Varchar",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "35b06f79190a6e4f2f2ef2366b23ffc63566e7b7ca416a7494550b3f2f278708"
+}

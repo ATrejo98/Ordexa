@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                            INSERT INTO order_type_configs (name, is_ense_applicable, description)\n                            VALUES ($1, $2, 'Detectado automáticamente en importación JIREH (Otro Depto)')\n                            ON CONFLICT (name) DO NOTHING\n                            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b829e1f45e6108915380bea437fb0d629201f9368a92b6a183374072ad1b199f"
+}
