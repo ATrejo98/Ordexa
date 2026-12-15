@@ -7543,3 +7543,521 @@ async fn db_operational_reset_under_jantrar_app_preserves_catalogs_and_audits() 
         panic!("{}", e);
     }
 }
+
+fn build_multipart_backup(
+    file_bytes: &[u8],
+    fields: &[(&str, &str)],
+) -> (String, Vec<u8>) {
+    let boundary = format!("----OrdexaBackupBoundary{}", alpha_tag());
+    let mut body = Vec::new();
+    for (k, v) in fields {
+        body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+        body.extend_from_slice(
+            format!("Content-Disposition: form-data; name=\"{}\"\r\n\r\n", k).as_bytes(),
+        );
+        body.extend_from_slice(v.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+    body.extend_from_slice(
+        b"Content-Disposition: form-data; name=\"file\"; filename=\"test.ordexa.zip\"\r\nContent-Type: application/zip\r\n\r\n",
+    );
+    body.extend_from_slice(file_bytes);
+    body.extend_from_slice(format!("\r\n--{}--\r\n", boundary).as_bytes());
+    (format!("multipart/form-data; boundary={}", boundary), body)
+}
+
+#[tokio::test]
+async fn db_portable_state_backup_and_restore_under_jantrar_app() {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .with_test_writer()
+        .try_init();
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+
+    let is_super: bool = sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = CURRENT_USER")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or(false);
+    if !is_super {
+        panic!("db_portable_state_backup_and_restore_under_jantrar_app requiere superusuario en instancia aislada");
+    }
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL o DATABASE_URL requerido");
+
+    let src_db = format!("ordexa_bak_src_{}", tag.to_lowercase());
+    let dest_db = format!("ordexa_bak_dst_{}", tag.to_lowercase());
+    let mut src_admin_u = url::Url::parse(&base_url).expect("URL Postgres válida");
+    src_admin_u.set_path(&format!("/{}", src_db));
+    let mut dst_admin_u = url::Url::parse(&base_url).expect("URL Postgres válida");
+    dst_admin_u.set_path(&format!("/{}", dest_db));
+
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", src_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD origen respaldo");
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", dest_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD destino respaldo");
+
+    let res: Result<(), String> = async {
+        let src_admin = create_pool(src_admin_u.as_str()).await.map_err(|e| e.to_string())?;
+        let dst_admin = create_pool(dst_admin_u.as_str()).await.map_err(|e| e.to_string())?;
+        run_migrations(&src_admin).await.map_err(|e| e.to_string())?;
+        run_migrations(&dst_admin).await.map_err(|e| e.to_string())?;
+
+        let harden_sql = include_str!("../scripts/harden_pg_roles_and_audit.sql");
+        sqlx::raw_sql(harden_sql)
+            .execute(&src_admin)
+            .await
+            .map_err(|e| format!("harden src falló: {}", e))?;
+        sqlx::raw_sql(harden_sql)
+            .execute(&dst_admin)
+            .await
+            .map_err(|e| format!("harden dst falló: {}", e))?;
+
+        let app_pw = format!("AppBak!{}", tag);
+        sqlx::raw_sql(&format!("ALTER ROLE jantrar_app WITH PASSWORD '{}';", app_pw))
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        // 1) Poblar servidor ORIGEN con configuración personalizada (eliminando BIJ de semillas)
+        sqlx::query("DELETE FROM bases WHERE code = 'BIJ'")
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let custom_base_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO bases (code, name, is_active) VALUES ('PLT', 'Base Piloto Cloud', TRUE) RETURNING id",
+        )
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let custom_sys_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO external_systems (code, name, description, is_default, is_active) VALUES ('PILOTO_SYS', 'Sistema Piloto', 'Prueba portátil', FALSE, TRUE) RETURNING id",
+        )
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO system_column_mappings (system_id, source_column_name, target_field_key, is_required) VALUES ($1, 'COD_CLI', 'customer_code', TRUE)",
+        )
+        .bind(custom_sys_id)
+        .execute(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let contractor_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO contractors (name, is_active, allow_mixed_categories, allow_mct_exceptions, warranty_category_codes) VALUES ('Contratista Piloto', TRUE, FALSE, TRUE, ARRAY['GARANTIA_DE_SERVICIOS']) RETURNING id",
+        )
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO contractor_quota_groups (contractor_id, code, name, daily_max_orders, category_codes, is_catch_all, sort_order) VALUES ($1, 'GRP_PILOTO', 'Grupo Piloto', 9, ARRAY['INSTALACION'], TRUE, 1)",
+        )
+        .bind(contractor_id)
+        .execute(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let tech_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, is_active) VALUES ('TECHPLT1', 'TECNICO PILOTO UNO', $1, $2, TRUE) RETURNING id",
+        )
+        .bind(custom_base_id)
+        .bind(contractor_id)
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let sector_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO sectors (name, code, base_id, color_hex, fill_opacity, polygon_geojson) VALUES ('SECTOR PILOTO POL', 'PLT-01', $1, '#0080FF', 0.4, $2) RETURNING id",
+        )
+        .bind(custom_base_id)
+        .bind(json!({ "type": "Polygon", "coordinates": [[[ -88.0, 15.5 ], [ -87.9, 15.5 ], [ -87.9, 15.6 ], [ -88.0, 15.5 ]]] }))
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO jireh_colonia_sectors (colonia_name, sector_id) VALUES ('COLONIA PILOTO UNO', $1)",
+        )
+        .bind(sector_id)
+        .execute(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO colonia_locations (colonia_name, base_id, latitude, longitude, source) VALUES ('COLONIA PILOTO UNO', $1, 15.501, -88.021, 'MANUAL')",
+        )
+        .bind(custom_base_id)
+        .execute(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let png_512 = include_bytes!("../assets/ordexa-icon-512.png");
+        let png_192 = include_bytes!("../assets/ordexa-icon-192.png");
+        let logo_sha = crate::services::state_backup::sha256_hex(png_512);
+        sqlx::query(
+            "INSERT INTO brand_logos (name, mime_type, width_px, height_px, file_size_bytes, image_data, icon_192_data, sha256_hex, is_active) VALUES ('Logo Portátil Piloto', 'image/png', 512, 512, $1, $2, $3, $4, TRUE)",
+        )
+        .bind(png_512.len() as i32)
+        .bind(&png_512[..])
+        .bind(&png_192[..])
+        .bind(&logo_sha)
+        .execute(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let ger_role_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1",
+        )
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+        let sup_role_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM roles WHERE code = 'SUPERVISOR_MCT' LIMIT 1",
+        )
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+        let ofc_role_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM roles WHERE code = 'OFICIAL_MCT' LIMIT 1",
+        )
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let src_ger_pw = "GerenteBak#2026";
+        let src_sup_pw = "SupBak#2026";
+        let src_ofc_pw = "OficialBak#2026";
+        let src_ger_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO users (username, full_name, email, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('GERORGBK', 'Gerente Origen', 'gerbak@jantrar.test', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password(src_ger_pw).map_err(|e| e.to_string())?)
+        .bind(ger_role_id)
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let src_sup_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('SUPORGBK', 'Sup Origen', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password(src_sup_pw).map_err(|e| e.to_string())?)
+        .bind(sup_role_id)
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let src_ofc_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO users (username, full_name, password_hash, role_id, base_id, all_bases, all_systems, is_active, must_change_password) VALUES ('OFICLG', 'Oficial Migrado', $1, $2, $3, FALSE, FALSE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password(src_ofc_pw).map_err(|e| e.to_string())?)
+        .bind(ofc_role_id)
+        .bind(custom_base_id)
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query("INSERT INTO user_bases (user_id, base_id) VALUES ($1, $2)")
+            .bind(src_ofc_id)
+            .bind(custom_base_id)
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO user_systems (user_id, system_id) VALUES ($1, $2)")
+            .bind(src_ofc_id)
+            .bind(custom_sys_id)
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let batch_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO import_batches (file_name, user_id, source_system, total_records, new_records, updated_records, error_count, status) VALUES ('piloto_bak.xlsx', $1, 'PILOTO_SYS', 1, 1, 0, 0, 'COMPLETADO') RETURNING id",
+        )
+        .bind(src_ger_id)
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let wo_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO work_orders (internal_number, customer_code, sequential, customer_name, base_id, colonia, order_type, source_system, resolved_tab, priority_level, last_import_batch_id, scheduled_technician_id, scheduled_date) VALUES (42, 'CUSTBAK01', '000000042', 'Cliente Respaldo', $1, 'COLONIA PILOTO UNO', 'INSTALACION', 'PILOTO_SYS', 'ABIERTA', 2, $2, $3, CURRENT_DATE) RETURNING id",
+        )
+        .bind(custom_base_id)
+        .bind(batch_id)
+        .bind(tech_id)
+        .fetch_one(&src_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query("INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes) VALUES ($1, $2, 'GESTION', 'Nota portable', 'Bitácora conservada')")
+            .bind(wo_id)
+            .bind(src_ger_id)
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO outside_ense_requests (batch_id, work_order_id, requested_by_user_id, request_reason, status) VALUES ($1, $2, $3, 'Solicitud portable', 'PENDING')")
+            .bind(Uuid::new_v4())
+            .bind(wo_id)
+            .bind(src_sup_id)
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO technician_route_history (work_order_id, technician_id, route_date, outcome) VALUES ($1, $2, CURRENT_DATE, 'ASSIGNED')")
+            .bind(wo_id)
+            .bind(tech_id)
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO technician_daily_assignments (technician_id, work_date, assigned_category_code, role_source) VALUES ($1, CURRENT_DATE, 'INSTALACION', 'MANUAL_OVERRIDE')")
+            .bind(tech_id)
+            .execute(&src_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        // 2) Crear cuenta bootstrap temporal en servidor DESTINO (donde BIJ aún existe por semilla de migración)
+        let dst_ger_role_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1",
+        )
+        .fetch_one(&dst_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+        let dst_ger_pw = "DestBootstrap#2026";
+        let dst_ger_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO users (username, full_name, email, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('DESTADMIN', 'Bootstrap Destino', 'gerbak@jantrar.test', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password(dst_ger_pw).map_err(|e| e.to_string())?)
+        .bind(dst_ger_role_id)
+        .fetch_one(&dst_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        src_admin.close().await;
+        dst_admin.close().await;
+
+        // Levantar ambos servidores bajo rol operativo restringido jantrar_app
+        let mut src_app_u = src_admin_u.clone();
+        src_app_u.set_username("jantrar_app").map_err(|_| "src user".to_string())?;
+        src_app_u.set_password(Some(&app_pw)).map_err(|_| "src pw".to_string())?;
+        let mut dst_app_u = dst_admin_u.clone();
+        dst_app_u.set_username("jantrar_app").map_err(|_| "dst user".to_string())?;
+        dst_app_u.set_password(Some(&app_pw)).map_err(|_| "dst pw".to_string())?;
+
+        let src_app_pool = create_pool(src_app_u.as_str()).await.map_err(|e| e.to_string())?;
+        let dst_app_pool = create_pool(dst_app_u.as_str()).await.map_err(|e| e.to_string())?;
+
+        let mut cfg = Config::from_env();
+        cfg.cors_allowed_origins = vec!["http://localhost:5173".to_string()];
+        let src_addr = spawn_test_server(src_app_pool.clone(), cfg.clone()).await;
+        let dst_addr = spawn_test_server(dst_app_pool.clone(), cfg).await;
+
+        let (tok_src_sup, _) = create_user_session(&src_app_pool, src_sup_id, None).await.map_err(|e| e.to_string())?;
+        let (tok_src_ger, _) = create_user_session(&src_app_pool, src_ger_id, None).await.map_err(|e| e.to_string())?;
+        let (tok_dst_ger, _) = create_user_session(&dst_app_pool, dst_ger_id, None).await.map_err(|e| e.to_string())?;
+
+        // 3) Supervisor NO puede exportar ni inspeccionar ni restaurar -> 403
+        let (st_sup_exp, _, _) = http_req(
+            src_addr,
+            "POST",
+            "/api/settings/backup/export",
+            Some(&tok_src_sup),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "include_users": true, "include_orders": true, "confirm_password": src_sup_pw }).to_string().as_bytes()),
+        )
+        .await;
+        if st_sup_exp != StatusCode::FORBIDDEN {
+            return Err(format!("Supervisor debió recibir 403 en export, dio {}", st_sup_exp));
+        }
+
+        // 4) Contraseña incorrecta -> 403
+        let (st_bad_pw, _, _) = http_req(
+            src_addr,
+            "POST",
+            "/api/settings/backup/export",
+            Some(&tok_src_ger),
+            &[("Content-Type", "application/json")],
+            Some(json!({ "include_users": true, "include_orders": true, "confirm_password": "WrongPassword!99" }).to_string().as_bytes()),
+        )
+        .await;
+        if st_bad_pw != StatusCode::FORBIDDEN {
+            return Err(format!("Export con contraseña inválida debió dar 403, dio {}", st_bad_pw));
+        }
+
+        // 5) Gerente ORIGEN descarga ZIP binario completo usando reqwest
+        let http_cli = reqwest::Client::new();
+        let src_csrf = derive_csrf_token(&tok_src_ger);
+        let export_resp = http_cli
+            .post(format!("http://{}/api/settings/backup/export", src_addr))
+            .header("Cookie", format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok_src_ger, CSRF_COOKIE_NAME, src_csrf))
+            .header("X-CSRF-Token", src_csrf)
+            .json(&json!({ "include_users": true, "include_orders": true, "confirm_password": src_ger_pw }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if export_resp.status() != StatusCode::OK {
+            let st = export_resp.status();
+            let err_txt = export_resp.text().await.unwrap_or_default();
+            return Err(format!("Export válido falló: {} {}", st, err_txt));
+        }
+        let zip_bytes = export_resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
+
+        // 6) Inspección de archivo corrupto -> 400; inspección del respaldo real en DESTINO -> 200 compatible=true
+        let (bad_ct, bad_body) = build_multipart_backup(b"not-a-zip", &[]);
+        let (st_bad_zip, _, _) = http_req(
+            dst_addr,
+            "POST",
+            "/api/settings/backup/inspect",
+            Some(&tok_dst_ger),
+            &[("Content-Type", &bad_ct)],
+            Some(&bad_body),
+        )
+        .await;
+        if st_bad_zip != StatusCode::BAD_REQUEST {
+            return Err(format!("Inspect ZIP inválido debió dar 400, dio {}", st_bad_zip));
+        }
+
+        let (insp_ct, insp_body) = build_multipart_backup(&zip_bytes, &[]);
+        let (st_insp, _, b_insp) = http_req(
+            dst_addr,
+            "POST",
+            "/api/settings/backup/inspect",
+            Some(&tok_dst_ger),
+            &[("Content-Type", &insp_ct)],
+            Some(&insp_body),
+        )
+        .await;
+        if st_insp != StatusCode::OK {
+            return Err(format!("Inspect respaldo válido falló: {} {}", st_insp, b_insp));
+        }
+        let insp_json: Value = serde_json::from_str(&b_insp).map_err(|e| e.to_string())?;
+        if insp_json["compatible"].as_bool() != Some(true)
+            || insp_json["manifest"]["counts"]["work_orders"].as_u64() != Some(1)
+            || insp_json["manifest"]["counts"]["brand_logos"].as_u64() != Some(1)
+            || insp_json["manifest"]["counts"]["users"].as_u64() != Some(3)
+        {
+            return Err(format!("Inspect inesperado: {}", b_insp));
+        }
+
+        // 7) Restaurar con contraseña incorrecta -> 403
+        let (rest_bad_ct, rest_bad_body) = build_multipart_backup(
+            &zip_bytes,
+            &[
+                ("restore_config", "true"),
+                ("restore_users", "true"),
+                ("restore_orders", "true"),
+                ("replace_existing_orders", "false"),
+                ("confirm_password", "ClaveMala!123"),
+            ],
+        );
+        let (st_rest_bad, _, _) = http_req(
+            dst_addr,
+            "POST",
+            "/api/settings/backup/restore",
+            Some(&tok_dst_ger),
+            &[("Content-Type", &rest_bad_ct)],
+            Some(&rest_bad_body),
+        )
+        .await;
+        if st_rest_bad != StatusCode::FORBIDDEN {
+            return Err(format!("Restore con mala contraseña debió dar 403, dio {}", st_rest_bad));
+        }
+
+        // 8) Restaurar completo bajo jantrar_app en servidor DESTINO -> 200 OK
+        let (rest_ct, rest_body) = build_multipart_backup(
+            &zip_bytes,
+            &[
+                ("restore_config", "true"),
+                ("restore_users", "true"),
+                ("restore_orders", "true"),
+                ("replace_existing_orders", "false"),
+                ("confirm_password", dst_ger_pw),
+            ],
+        );
+        let (st_rest, _, b_rest) = http_req(
+            dst_addr,
+            "POST",
+            "/api/settings/backup/restore",
+            Some(&tok_dst_ger),
+            &[("Content-Type", &rest_ct)],
+            Some(&rest_body),
+        )
+        .await;
+        if st_rest != StatusCode::OK {
+            return Err(format!("Restore completo bajo jantrar_app falló: {} {}", st_rest, b_rest));
+        }
+
+        // 9) Verificar estado restaurado en DESTINO:
+        //    - sesión actual DESTADMIN sigue activa (/api/auth/me == 200)
+        //    - base eliminada BIJ no resucitó, PLT existe
+        //    - logo activo coincide con SHA-256
+        //    - usuario migrado OFICLG puede iniciar sesión con su contraseña original
+        //    - secuencia work_orders.internal_number continúa desde >= 43
+        let (st_me, _, _) = http_req(dst_addr, "GET", "/api/auth/me", Some(&tok_dst_ger), &[], None).await;
+        if st_me != StatusCode::OK {
+            return Err(format!("La sesión del Gerente restaurador se perdió tras restore: {}", st_me));
+        }
+
+        let (st_brand, _, b_brand) = http_req(dst_addr, "GET", "/api/branding/active", None, &[], None).await;
+        if st_brand != StatusCode::OK || !b_brand.contains("\"has_custom_logo\":true") {
+            return Err(format!("Branding activo no restaurado: {} {}", st_brand, b_brand));
+        }
+
+        let (st_login_migrated, _, b_login_migrated) = http_req(
+            dst_addr,
+            "POST",
+            "/api/auth/login",
+            None,
+            &[("Origin", "http://localhost:5173")],
+            Some(json!({ "username": "OFICLG", "password": src_ofc_pw }).to_string().as_bytes()),
+        )
+        .await;
+        if st_login_migrated != StatusCode::OK {
+            return Err(format!("Usuario migrado OFICLG no pudo iniciar sesión en destino: {} {}", st_login_migrated, b_login_migrated));
+        }
+
+        let checks: (i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM bases WHERE code = 'BIJ'), (SELECT COUNT(*) FROM bases WHERE code = 'PLT'), (SELECT COUNT(*) FROM sectors WHERE name = 'SECTOR PILOTO POL'), (SELECT COUNT(*) FROM work_orders WHERE customer_code = 'CUSTBAK01' AND internal_number = 42), (SELECT COUNT(*) FROM work_order_logs WHERE title = 'Nota portable'), (SELECT COUNT(*) FROM outside_ense_requests WHERE request_reason = 'Solicitud portable'), (SELECT COUNT(*) FROM system_activity_logs WHERE action_type = 'RESPALDO_ESTADO_RESTAURADO')",
+        )
+        .fetch_one(&dst_app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if checks != (0, 1, 1, 1, 1, 1, 1) {
+            return Err(format!("Estado restaurado inconsistente: {:?}", checks));
+        }
+
+        let next_num: i64 = sqlx::query_scalar(
+            "INSERT INTO work_orders (customer_code, sequential, customer_name, base_id, order_type, source_system, resolved_tab, priority_level) VALUES ('CUSTBAK02', '000000043', 'Siguiente OT', $1, 'INSTALACION', 'PILOTO_SYS', 'ABIERTA', 3) RETURNING internal_number",
+        )
+        .bind(custom_base_id)
+        .fetch_one(&dst_app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if next_num < 43 {
+            return Err(format!("Secuencia internal_number desincronizada tras restore: {}", next_num));
+        }
+
+        src_app_pool.close().await;
+        dst_app_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", src_db))
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", dest_db))
+        .execute(&pool)
+        .await;
+
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}

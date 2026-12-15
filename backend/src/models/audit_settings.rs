@@ -193,4 +193,97 @@ pub struct OperationalResetResponse {
     pub message: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ExportStateBackupRequest {
+    #[serde(default)]
+    pub include_users: bool,
+    #[serde(default)]
+    pub include_orders: bool,
+    pub confirm_password: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct BackupEntityCounts {
+    pub bases: usize,
+    pub external_systems: usize,
+    pub system_column_mappings: usize,
+    pub jireh_base_mappings: usize,
+    pub contractors: usize,
+    pub contractor_category_limits: usize,
+    pub contractor_quota_groups: usize,
+    pub technicians: usize,
+    pub jireh_technician_mappings: usize,
+    pub sectors: usize,
+    pub jireh_colonia_sectors: usize,
+    pub colonia_locations: usize,
+    pub geocode_cache: usize,
+    pub operation_subcategories: usize,
+    pub order_type_configs: usize,
+    pub mct_tracking_statuses: usize,
+    pub jantrar_order_statuses: usize,
+    pub external_status_mappings: usize,
+    pub origin_admin_queue_patterns: usize,
+    pub priority_configs: usize,
+    pub warranty_scheme_rules: usize,
+    pub brand_logos: usize,
+    pub roles: usize,
+    pub users: usize,
+    pub user_bases: usize,
+    pub user_systems: usize,
+    pub import_batches: usize,
+    pub work_orders: usize,
+    pub external_order_references: usize,
+    pub work_order_logs: usize,
+    pub outside_ense_requests: usize,
+    pub technician_route_history: usize,
+    pub technician_daily_assignments: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BackupManifest {
+    pub format: String,
+    pub format_version: u32,
+    pub app_version: String,
+    pub schema_migrations_max: i64,
+    pub exported_at: DateTime<Utc>,
+    pub exported_by_username: String,
+    pub includes_config_catalogs: bool,
+    pub includes_users_roles: bool,
+    pub includes_work_orders: bool,
+    pub payload_sha256: String,
+    #[serde(default)]
+    pub assets_sha256: std::collections::BTreeMap<String, String>,
+    pub counts: BackupEntityCounts,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BackupTargetCounts {
+    pub work_orders: i64,
+    pub bases: i64,
+    pub technicians: i64,
+    pub sectors: i64,
+    pub users: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BackupInspectResponse {
+    pub manifest: BackupManifest,
+    pub current_schema_migrations_max: i64,
+    pub compatible: bool,
+    pub compatibility_note: String,
+    pub target_current_counts: BackupTargetCounts,
+    pub can_replace_catalogs_cleanly: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupRestoreResponse {
+    pub success: bool,
+    pub message: String,
+    pub restored_config: bool,
+    pub restored_users: bool,
+    pub restored_orders: bool,
+    pub replaced_existing_orders: bool,
+    pub counts: BackupEntityCounts,
+}
+
 

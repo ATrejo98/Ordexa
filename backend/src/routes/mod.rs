@@ -1,4 +1,5 @@
 mod auth;
+mod backup;
 mod bases;
 mod branding;
 mod companies;
@@ -32,6 +33,7 @@ pub const GLOBAL_JSON_BODY_LIMIT: usize = 4 * 1024 * 1024; // 4 MiB por defecto
 pub const BULK_COMMIT_BODY_LIMIT: usize = 32 * 1024 * 1024; // 32 MiB lotes JSON importación
 pub const MULTIPART_UPLOAD_BODY_LIMIT: usize = 150 * 1024 * 1024; // 150 MiB carga Excel/KML
 pub const BRAND_LOGO_UPLOAD_BODY_LIMIT: usize = 6 * 1024 * 1024; // 6 MiB carga logo + variantes PWA
+pub const BACKUP_STATE_UPLOAD_BODY_LIMIT: usize = 100 * 1024 * 1024; // 100 MiB respaldo portátil ZIP
 
 pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> Router {
     let rate_limiter = Arc::new(LoginRateLimiter::new());
@@ -188,6 +190,17 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/settings/sla", get(settings::get_sla_settings).put(settings::update_sla_settings))
         .route("/api/settings/dashboard", get(settings::get_dashboard_settings).put(settings::update_dashboard_settings))
         .route("/api/settings/operational-reset", post(settings::execute_operational_reset))
+        .route("/api/settings/backup/export", post(backup::export_state_backup))
+        .route(
+            "/api/settings/backup/inspect",
+            post(backup::inspect_state_backup)
+                .layer(DefaultBodyLimit::max(BACKUP_STATE_UPLOAD_BODY_LIMIT)),
+        )
+        .route(
+            "/api/settings/backup/restore",
+            post(backup::restore_state_backup)
+                .layer(DefaultBodyLimit::max(BACKUP_STATE_UPLOAD_BODY_LIMIT)),
+        )
         .route("/api/settings/warranty-rules", get(settings::get_warranty_rules_config))
         .route("/api/settings/warranty-rules/policy", put(settings::update_warranty_policy))
         .route("/api/settings/warranty-rules/schemes", axum::routing::post(settings::create_warranty_scheme_rule))

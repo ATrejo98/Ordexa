@@ -933,6 +933,76 @@ pub async fn delete_warranty_scheme_rule(
 /// solicitudes Fuera de Área, referencias externas, asignaciones diarias e historial de rutas),
 /// conservando íntegramente usuarios, roles, bases, contratistas, técnicos, sectores, catálogos,
 /// mapeos, reglas, logos y las bitácoras globales de auditoría.
+pub(crate) struct GerenteAuthCheckOpts<'a> {
+    pub empty_error_msg: &'a str,
+    pub reject_action_type: &'a str,
+    pub reject_title: &'a str,
+    pub reject_details: &'a str,
+    pub incorrect_error_msg: &'a str,
+}
+
+pub(crate) async fn verify_gerente_password_or_log(
+    pool: &PgPool,
+    auth_user: &AuthenticatedUser,
+    confirm_password: &str,
+    opts: GerenteAuthCheckOpts<'_>,
+) -> Result<(), (StatusCode, String)> {
+    if confirm_password.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, opts.empty_error_msg.to_string()));
+    }
+
+    let user_row = sqlx::query_as::<_, (String, bool)>(
+        "SELECT password_hash, is_active FROM users WHERE id = $1",
+    )
+    .bind(auth_user.user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| crate::errors::db_err("verify_gerente_password user lookup", e))?;
+
+    let Some((password_hash, is_active)) = user_row else {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "La cuenta actual no está disponible para autorizar esta operación.".to_string(),
+        ));
+    };
+
+    if !is_active {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Tu cuenta está desactivada y no puede autorizar esta operación.".to_string(),
+        ));
+    }
+
+    let pw_ok = crate::auth::verify_password_blocking(
+        confirm_password.to_string(),
+        password_hash,
+    )
+    .await?;
+
+    if !pw_ok {
+        crate::audit::log_user_event(
+            pool,
+            Some(auth_user.user_id),
+            Some(auth_user.username.as_str()),
+            Some(auth_user.full_name.as_str()),
+            Some(auth_user.role_name.as_str()),
+            crate::audit::ActivityEvent {
+                module: "GOBERNANZA",
+                action_type: opts.reject_action_type,
+                title: opts.reject_title,
+                details: Some(opts.reject_details),
+                outcome: Some("FAILURE"),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        return Err((StatusCode::FORBIDDEN, opts.incorrect_error_msg.to_string()));
+    }
+
+    Ok(())
+}
+
 pub async fn execute_operational_reset(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(auth_user): Extension<AuthenticatedUser>,
@@ -952,59 +1022,19 @@ pub async fn execute_operational_reset(
 
     let pool = crate::db::require_pool(&pool)?;
 
-    let user_row = sqlx::query_as::<_, (String, bool)>(
-        "SELECT password_hash, is_active FROM users WHERE id = $1",
-    )
-    .bind(auth_user.user_id)
-    .fetch_optional(pool.as_ref())
-    .await
-    .map_err(|e| crate::errors::db_err("operational_reset user lookup", e))?;
-
-    let Some((password_hash, is_active)) = user_row else {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "La cuenta actual no está disponible para autorizar el reinicio.".to_string(),
-        ));
-    };
-
-    if !is_active {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "Tu cuenta está desactivada y no puede ejecutar el reinicio operativo.".to_string(),
-        ));
-    }
-
-    let pw_ok = crate::auth::verify_password_blocking(
-        payload.confirm_password.clone(),
-        password_hash,
+    verify_gerente_password_or_log(
+        pool.as_ref(),
+        &auth_user,
+        &payload.confirm_password,
+        GerenteAuthCheckOpts {
+            empty_error_msg: "Debes ingresar tu contraseña actual para confirmar el reinicio operativo.",
+            reject_action_type: "REINICIO_OPERATIVO_RECHAZADO",
+            reject_title: "Contraseña inválida al intentar Reinicio Operativo",
+            reject_details: "El usuario intentó dejar los datos operativos en cero, pero la contraseña ingresada no coincidió.",
+            incorrect_error_msg: "La contraseña ingresada es incorrecta. El reinicio operativo fue cancelado.",
+        },
     )
     .await?;
-
-    if !pw_ok {
-        crate::audit::log_user_event(
-            pool.as_ref(),
-            Some(auth_user.user_id),
-            Some(auth_user.username.as_str()),
-            Some(auth_user.full_name.as_str()),
-            Some(auth_user.role_name.as_str()),
-            crate::audit::ActivityEvent {
-                module: "GOBERNANZA",
-                action_type: "REINICIO_OPERATIVO_RECHAZADO",
-                title: "Contraseña inválida al intentar Reinicio Operativo",
-                details: Some(
-                    "El usuario intentó dejar los datos operativos en cero, pero la contraseña ingresada no coincidió.",
-                ),
-                outcome: Some("FAILURE"),
-                ..Default::default()
-            },
-        )
-        .await;
-
-        return Err((
-            StatusCode::FORBIDDEN,
-            "La contraseña ingresada es incorrecta. El reinicio operativo fue cancelado.".to_string(),
-        ));
-    }
 
     let mut tx = pool
         .begin()

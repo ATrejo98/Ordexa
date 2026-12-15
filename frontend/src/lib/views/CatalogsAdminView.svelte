@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import BrandingGovernancePanel from '../components/BrandingGovernancePanel.svelte';
   import OperationalResetPanel from '../components/OperationalResetPanel.svelte';
+  import StateBackupPanel from '../components/StateBackupPanel.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
   import SmartFilterDropdown from '../SmartFilterDropdown.svelte';
@@ -4061,9 +4062,12 @@
           <BrandingGovernancePanel />
         {/if}
 
-        <!-- SUBTAB: MANTENIMIENTO / REINICIO OPERATIVO (EXCLUSIVO GERENCIA) -->
+        <!-- SUBTAB: MANTENIMIENTO / RESPALDO PORTÁTIL Y REINICIO OPERATIVO (EXCLUSIVO GERENCIA) -->
         {#if appSession.adminScope === 'governance' && appSession.adminGovSubtab === 'maintenance' && appSession.canManageGovernance}
-          <OperationalResetPanel />
+          <div class="space-y-6">
+            <StateBackupPanel />
+            <OperationalResetPanel />
+          </div>
         {/if}
 
         <!-- SUBTAB: CATÁLOGO DE SITUACIONES MCT (CATÁLOGO MAESTRO) -->

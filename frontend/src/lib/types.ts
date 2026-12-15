@@ -1958,4 +1958,82 @@ export interface OperationalResetResponse {
   message: string;
 }
 
+export interface BackupEntityCounts {
+  bases: number;
+  external_systems: number;
+  system_column_mappings: number;
+  jireh_base_mappings: number;
+  contractors: number;
+  contractor_category_limits: number;
+  contractor_quota_groups: number;
+  technicians: number;
+  jireh_technician_mappings: number;
+  sectors: number;
+  jireh_colonia_sectors: number;
+  colonia_locations: number;
+  geocode_cache: number;
+  operation_subcategories: number;
+  order_type_configs: number;
+  mct_tracking_statuses: number;
+  jantrar_order_statuses: number;
+  external_status_mappings: number;
+  origin_admin_queue_patterns: number;
+  priority_configs: number;
+  warranty_scheme_rules: number;
+  brand_logos: number;
+  roles: number;
+  users: number;
+  user_bases: number;
+  user_systems: number;
+  import_batches: number;
+  work_orders: number;
+  external_order_references: number;
+  work_order_logs: number;
+  outside_ense_requests: number;
+  technician_route_history: number;
+  technician_daily_assignments: number;
+}
+
+export interface BackupManifest {
+  format: string;
+  format_version: number;
+  app_version: string;
+  schema_migrations_max: number;
+  exported_at: string;
+  exported_by_username: string;
+  includes_config_catalogs: boolean;
+  includes_users_roles: boolean;
+  includes_work_orders: boolean;
+  payload_sha256: string;
+  assets_sha256: Record<string, string>;
+  counts: BackupEntityCounts;
+}
+
+export interface BackupTargetCounts {
+  work_orders: number;
+  bases: number;
+  technicians: number;
+  sectors: number;
+  users: number;
+}
+
+export interface BackupInspectResponse {
+  manifest: BackupManifest;
+  current_schema_migrations_max: number;
+  compatible: boolean;
+  compatibility_note: string;
+  target_current_counts: BackupTargetCounts;
+  can_replace_catalogs_cleanly: boolean;
+}
+
+export interface BackupRestoreResponse {
+  success: boolean;
+  message: string;
+  restored_config: boolean;
+  restored_users: boolean;
+  restored_orders: boolean;
+  replaced_existing_orders: boolean;
+  counts: BackupEntityCounts;
+}
+
 

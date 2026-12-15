@@ -109,6 +109,8 @@ import type {
   BrandLogosGalleryResponse,
   OrderVersionsLookupResponse,
   OperationalResetResponse,
+  BackupInspectResponse,
+  BackupRestoreResponse,
 } from './types';
 
 const BASE_URL = '/api';
@@ -291,7 +293,8 @@ function isHeavyUploadUrl(urlStr: string): boolean {
     urlStr.includes('/orders/commit-import') ||
     urlStr.includes('/sectors/import-kml') ||
     urlStr.includes('/sectors/import-docs-kml') ||
-    urlStr.includes('/systems/detect-headers')
+    urlStr.includes('/systems/detect-headers') ||
+    urlStr.includes('/settings/backup/')
   );
 }
 
@@ -2931,6 +2934,84 @@ export async function executeOperationalReset(
     },
     {
       errorFallback: 'Error ejecutando el reinicio operativo del sistema',
+      skipUnauthorizedHandler: true,
+    }
+  );
+  return res.json();
+}
+
+export async function exportStateBackupFile(payload: {
+  includeUsers: boolean;
+  includeOrders: boolean;
+  confirmPassword: string;
+}): Promise<{ blob: Blob; filename: string }> {
+  const res = await executeResilientFetch(
+    `${BASE_URL}/settings/backup/export`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        include_users: payload.includeUsers,
+        include_orders: payload.includeOrders,
+        confirm_password: payload.confirmPassword,
+      }),
+    },
+    {
+      errorFallback: 'Error generando el respaldo portátil de estado',
+      skipUnauthorizedHandler: true,
+    }
+  );
+
+  const disp = res.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || `ordexa-backup-${new Date().toISOString().slice(0, 10)}.ordexa.zip`;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function inspectStateBackupFile(file: File): Promise<BackupInspectResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await executeResilientFetch(
+    `${BASE_URL}/settings/backup/inspect`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    {
+      errorFallback: 'Error validando el archivo de respaldo',
+    }
+  );
+  return res.json();
+}
+
+export async function restoreStateBackupFile(payload: {
+  file: File;
+  restoreConfig: boolean;
+  restoreUsers: boolean;
+  restoreOrders: boolean;
+  replaceExistingOrders: boolean;
+  confirmPassword: string;
+}): Promise<BackupRestoreResponse> {
+  const formData = new FormData();
+  formData.append('file', payload.file);
+  formData.append('restore_config', payload.restoreConfig ? 'true' : 'false');
+  formData.append('restore_users', payload.restoreUsers ? 'true' : 'false');
+  formData.append('restore_orders', payload.restoreOrders ? 'true' : 'false');
+  formData.append(
+    'replace_existing_orders',
+    payload.replaceExistingOrders ? 'true' : 'false'
+  );
+  formData.append('confirm_password', payload.confirmPassword);
+
+  const res = await executeResilientFetch(
+    `${BASE_URL}/settings/backup/restore`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    {
+      errorFallback: 'Error restaurando el respaldo de estado',
       skipUnauthorizedHandler: true,
     }
   );
