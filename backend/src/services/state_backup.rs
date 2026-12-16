@@ -194,6 +194,8 @@ pub struct BackupOrderTypeConfig {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub operation_category: Option<String>,
+    #[serde(default)]
+    pub unified_type_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]

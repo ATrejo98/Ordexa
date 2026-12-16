@@ -1578,12 +1578,24 @@ mod tests {
             return;
         };
 
-        let bases = sqlx::query_scalar::<_, Uuid>("SELECT id FROM bases ORDER BY name ASC LIMIT 2")
+        let tag = Uuid::new_v4().simple().to_string()[..6].to_uppercase();
+        let mut created_bases: Vec<Uuid> = Vec::new();
+        let mut bases = sqlx::query_scalar::<_, Uuid>("SELECT id FROM bases ORDER BY name ASC LIMIT 2")
             .fetch_all(pool.as_ref())
             .await
             .unwrap_or_default();
-        if bases.len() < 2 {
-            return;
+        while bases.len() < 2 {
+            let idx = bases.len() + 1;
+            let bid = sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO bases (code, name, is_active) VALUES ($1, $2, TRUE) RETURNING id",
+            )
+            .bind(format!("UB{}_{}", idx, tag))
+            .bind(format!("Base Test {} {}", idx, tag))
+            .fetch_one(pool.as_ref())
+            .await
+            .expect("insert test base");
+            bases.push(bid);
+            created_bases.push(bid);
         }
         let b1 = bases[0];
         let b2 = bases[1];
@@ -1749,6 +1761,12 @@ mod tests {
             .bind(r_extra_id)
             .execute(pool.as_ref())
             .await;
+        for bid in created_bases {
+            let _ = sqlx::query("DELETE FROM bases WHERE id = $1")
+                .bind(bid)
+                .execute(pool.as_ref())
+                .await;
+        }
 
         assert!(!leaked_target, "list_users no debe exponer usuarios de otras bases");
         assert!(matches!(upd_res, Err((StatusCode::FORBIDDEN, _))), "update_user BOLA debe dar 403");

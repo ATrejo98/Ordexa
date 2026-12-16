@@ -255,6 +255,34 @@
                   dropdownWidthClass="w-36"
                   title="Configurar cantidad de elementos en los Tops del Dashboard"
                 />
+                {#if appSession.canExportDashboardExcel}
+                  <button
+                    type="button"
+                    onclick={() => void store.exportDashboardExcel()}
+                    disabled={store.isExportingExcel}
+                    title="Descargar cuadro estadístico completo en Excel (.xlsx) según los filtros activos"
+                    class={`h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs font-medium transition-colors ${
+                      store.isExportingExcel ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+                    } ${
+                      appSession.isDarkMode
+                        ? 'border-emerald-700/70 bg-emerald-950/50 text-emerald-300 hover:bg-emerald-900/60 hover:border-emerald-500/70'
+                        : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:border-emerald-400'
+                    }`}
+                  >
+                    {#if store.isExportingExcel}
+                      <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                      </svg>
+                      <span>Generando...</span>
+                    {:else}
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                      <span>Exportar Excel</span>
+                    {/if}
+                  </button>
+                {/if}
                 <button
                   type="button"
                   onclick={() => store.loadAllDashboardData()}

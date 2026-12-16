@@ -134,6 +134,7 @@ export interface OrderTypeConfig {
   name: string;
   is_ense_applicable: boolean;
   operation_category?: string | null;
+  unified_type_name?: string | null;
   description: string | null;
   created_at: string;
   updated_at: string;
@@ -1415,6 +1416,7 @@ export interface LastSweepInfo {
 export type ActiveView = 
   | 'dashboard'
   | 'orders'
+  | 'field_visibility'
   | 'import'
   | 'technicians'
   | 'map'
@@ -1693,6 +1695,7 @@ export interface BaseSummary {
 
 export interface RolePermissions {
   can_view_dashboard: boolean;
+  can_export_dashboard_excel?: boolean;
   can_view_dashboard_general?: boolean;
   can_view_dashboard_order_types?: boolean;
   can_view_dashboard_zones?: boolean;
@@ -1701,6 +1704,8 @@ export interface RolePermissions {
   can_view_dashboard_warranties?: boolean;
   can_view_import: boolean;
   can_view_technicians_monitor: boolean;
+  can_view_field_visibility?: boolean;
+  can_export_field_visibility?: boolean;
   can_view_coverage_map: boolean;
   can_edit_coverage_map: boolean;
   can_move_out_of_ense: boolean;
@@ -2035,5 +2040,97 @@ export interface BackupRestoreResponse {
   replaced_existing_orders: boolean;
   counts: BackupEntityCounts;
 }
+
+export interface FieldVisibilityFilterParams {
+  base?: string;
+  bases?: string[];
+  baseMode?: 'include' | 'exclude';
+  orderTypes?: string[];
+  orderTypeMode?: 'include' | 'exclude';
+  technicians?: string[];
+  technicianMode?: 'include' | 'exclude';
+  companies?: string[];
+  companyMode?: 'include' | 'exclude';
+  sectors?: string[];
+  sectorMode?: 'include' | 'exclude';
+  mctStatuses?: string[];
+  mctStatusMode?: 'include' | 'exclude';
+  sourceSystems?: string[];
+  sourceSystemMode?: 'include' | 'exclude';
+  scheduledDate?: string;
+  schedFrom?: string;
+  schedTo?: string;
+  search?: string;
+  tzOffsetMinutes?: number;
+}
+
+export interface FieldVisibilityOrderRow {
+  id: string;
+  customer_code: string;
+  sequential: string | null;
+  customer_name: string | null;
+  order_type: string;
+  operation_category: string | null;
+  unified_type_name: string | null;
+  order_reason: string | null;
+  origin_notes: string | null;
+  base_id: string | null;
+  base_code: string | null;
+  base_name: string | null;
+  colonia: string | null;
+  sector_name: string | null;
+  address_detail: string | null;
+  source_system: string | null;
+  jireh_official_status: string | null;
+  jantrar_status_name: string | null;
+  jantrar_status_color: string | null;
+  order_date: string;
+  scheduled_date: string | null;
+  scheduled_technician_id: string;
+  scheduled_technician_name: string;
+  scheduled_technician_code: string | null;
+  contractor_id: string | null;
+  contractor_name: string;
+  mct_status_code: string | null;
+  mct_status_name: string | null;
+  mct_status_color: string | null;
+  priority_level: number;
+  days_elapsed: number;
+}
+
+export interface FieldVisibilityCompanySummary {
+  contractor_id: string | null;
+  contractor_name: string;
+  technicians_count: number;
+  orders_count: number;
+}
+
+export interface FieldVisibilityTechSummary {
+  technician_id: string;
+  technician_name: string;
+  technician_code: string | null;
+  contractor_id: string | null;
+  contractor_name: string;
+  base_name: string | null;
+  orders_count: number;
+}
+
+export interface FieldVisibilityTypeSummary {
+  order_type: string;
+  unified_type_name: string | null;
+  orders_count: number;
+}
+
+export interface FieldVisibilityResponse {
+  generated_at: string;
+  total_orders: number;
+  total_technicians: number;
+  total_companies: number;
+  orders: FieldVisibilityOrderRow[];
+  companies_summary: FieldVisibilityCompanySummary[];
+  technicians_summary: FieldVisibilityTechSummary[];
+  order_types_summary: FieldVisibilityTypeSummary[];
+}
+
 
 

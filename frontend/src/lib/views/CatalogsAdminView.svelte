@@ -322,7 +322,7 @@
                         <span>Sistemas de Origen y Mapeo Dinámico de Columnas</span>
                       </h2>
                       <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                        Administra las plataformas o sistemas externos que alimentan órdenes a JANTRAR. Vincula las columnas de sus archivos Excel/CSV a los campos estándar canónicos para procesar cualquier formato sin alterar el sistema central.
+                        Administra las plataformas o sistemas externos que alimentan órdenes a ORDEXA. Vincula las columnas de sus archivos Excel/CSV a los campos estándar canónicos para procesar cualquier formato sin alterar el sistema central.
                       </p>
                     </div>
                     {#if appSession.canManageGovernance}
@@ -458,7 +458,7 @@
                           </h2>
                         </div>
                         <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                          Vincula las columnas del reporte de este sistema con los campos estándar canónicos de JANTRAR.
+                          Vincula las columnas del reporte de este sistema con los campos estándar canónicos de ORDEXA.
                         </p>
                       </div>
                     </div>
@@ -585,7 +585,7 @@
                     <table class="w-full text-xs text-left">
                       <thead class={`uppercase text-[10px] tracking-wider font-semibold border-b ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
                         <tr>
-                          <th class="p-3 w-1/3">Campo JANTRAR (Destino)</th>
+                          <th class="p-3 w-1/3">Campo ORDEXA (Destino)</th>
                           <th class="p-3 w-28 text-center">Requisito</th>
                           <th class="p-3 w-2/5">Columna en Excel ({catalogsStore.selectedSystemForMapping.code})</th>
                           <th class="p-3 w-36">Valor por Defecto</th>
@@ -766,14 +766,14 @@
                     <div>
                       <div class="flex items-center gap-2">
                         <h2 class={`text-sm font-bold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
-                          Catálogo Maestro de Bases Operativas (JANTRAR)
+                          Catálogo Maestro de Bases Operativas (ORDEXA)
                         </h2>
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0080FF]/15 text-[#0080FF] border border-[#0080FF]/30">
                           {catalogsStore.bases.length} Registradas
                         </span>
                       </div>
                       <p class={`text-[11px] mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                        Crea y administra las bases operativas oficiales de JANTRAR (SPS, Tegucigalpa, La Ceiba, etc.) para asociar las sucursales de tus sistemas.
+                        Crea y administra las bases operativas o sucursales propias de ORDEXA (p. ej. Sede Norte, Central, Sur) para asociarlas con tus sistemas de origen.
                       </p>
                     </div>
                   </div>
@@ -2037,7 +2037,7 @@
                   <input 
                     type="text" 
                     bind:value={catalogsStore.orderTypeSearch} 
-                    placeholder="Buscar por labor, subclasificación..." 
+                    placeholder="Buscar por labor, tipo unificado, subclasificación..." 
                     class={`w-full pl-8 pr-3 py-1.5 text-xs rounded border transition-colors ${
                       appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500 focus:border-[#0080FF]' : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]'
                     }`}
@@ -2089,6 +2089,12 @@
                 </div>
               </div>
 
+              <datalist id="ordexa-unified-type-options">
+                {#each catalogsStore.unifiedTypeSuggestions as suggestion}
+                  <option value={suggestion}></option>
+                {/each}
+              </datalist>
+
               <!-- TABLA DE LABORES -->
               <div class="max-h-[500px] overflow-y-auto border border-slate-700/60 rounded-md">
                 <table class="w-full text-left text-xs border-collapse">
@@ -2108,13 +2114,16 @@
                       <th class="p-2.5 text-center">Órdenes OT</th>
                       <th class="p-2.5">Filtro Ingestión Operativa</th>
                       <th class="p-2.5">Subclasificación Operativa</th>
+                      <th class="p-2.5" title="Agrupa múltiples nombres de sistemas externos bajo un único tipo consolidado en ORDEXA (ej. Sin Internet)">
+                        Tipo Unificado ORDEXA
+                      </th>
                       <th class="p-2.5 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800/60 text-slate-200' : 'divide-slate-200 text-slate-800'}`}>
                     {#if catalogsStore.filteredOrderTypesForAdmin.length === 0}
                       <tr>
-                        <td colspan="7" class="p-8 text-center text-slate-400">
+                        <td colspan="8" class="p-8 text-center text-slate-400">
                           No se encontraron tipos de orden con los criterios de búsqueda aplicados.
                         </td>
                       </tr>
@@ -2197,6 +2206,46 @@
                               {/if}
                               {#if catalogsStore.updatingCategoryTypeId === ot.id}
                                 <span class="text-[10px] text-sky-400 animate-pulse font-bold">Guardando...</span>
+                              {/if}
+                            </div>
+                          </td>
+                          <td class="p-2.5">
+                            <div class="flex items-center gap-1.5 min-w-[205px]">
+                              <input
+                                type="text"
+                                list="ordexa-unified-type-options"
+                                maxlength="120"
+                                disabled={catalogsStore.updatingUnifiedTypeId === ot.id}
+                                value={catalogsStore.unifiedTypeDrafts[ot.id] ?? ot.unified_type_name ?? ''}
+                                placeholder="Sin agrupar (usa origen)"
+                                oninput={(e) => catalogsStore.setUnifiedTypeDraft(ot.id, (e.currentTarget as HTMLInputElement).value)}
+                                onblur={(e) => void catalogsStore.handleSaveUnifiedType(ot, (e.currentTarget as HTMLInputElement).value)}
+                                onkeydown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    (e.currentTarget as HTMLInputElement).blur();
+                                  }
+                                }}
+                                title="Asigna un nombre consolidado en ORDEXA para agrupar labores equivalentes (Enter o clic fuera para guardar)"
+                                class={`w-44 px-2 py-1 text-xs rounded border transition-colors ${
+                                  appSession.isDarkMode
+                                    ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500 focus:border-[#0080FF]'
+                                    : 'bg-white border-slate-300 text-slate-800 placeholder-slate-400 focus:border-[#0080FF]'
+                                }`}
+                              />
+                              {#if ot.unified_type_name}
+                                <button
+                                  type="button"
+                                  disabled={catalogsStore.updatingUnifiedTypeId === ot.id}
+                                  onclick={() => void catalogsStore.handleSaveUnifiedType(ot, '')}
+                                  title="Quitar agrupación unificada"
+                                  class="px-1.5 py-0.5 rounded text-[11px] font-bold text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              {/if}
+                              {#if catalogsStore.updatingUnifiedTypeId === ot.id}
+                                <span class="text-[10px] text-sky-400 animate-pulse font-bold">...</span>
                               {/if}
                             </div>
                           </td>

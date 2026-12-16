@@ -82,6 +82,7 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/order-types/subcategories/{id}", put(order_types::update_subcategory).delete(order_types::delete_subcategory))
         .route("/api/order-types/{id}", put(order_types::update_order_type).delete(order_types::delete_order_type))
         .route("/api/order-types/{id}/category", put(order_types::update_order_type_category))
+        .route("/api/order-types/{id}/unified-type", put(order_types::update_order_type_unified_type))
         .route("/api/technicians/jireh-mappings", get(technicians::list_jireh_technician_mappings).post(technicians::save_jireh_technician_mapping))
         .route("/api/technicians/jireh-mappings/{id}", delete(technicians::delete_jireh_technician_mapping))
         .route("/api/technicians/realtime-tracking", get(technicians::get_technicians_realtime_tracking))
@@ -135,6 +136,11 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/orders/sweeps-by-system", get(orders::get_sweeps_by_system))
         .route("/api/orders/categories-summary", get(orders::get_order_categories_summary))
         .route("/api/orders/mct-alerts", get(orders::get_mct_alerts))
+        .route("/api/orders/field-visibility", get(orders::get_field_visibility))
+        .route(
+            "/api/orders/field-visibility/export-excel",
+            get(orders::export_field_visibility_excel),
+        )
         .route("/api/orders/batch-priority", post(orders::batch_update_priority))
         .route(
             "/api/orders/exclude-preview",
@@ -187,6 +193,7 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/dashboard/top-subcategory-types", get(dashboard::get_top_subcategory_types))
         .route("/api/dashboard/orders-drilldown", get(dashboard::get_orders_drilldown))
         .route("/api/dashboard/customer-recurrence", get(dashboard::get_dashboard_customer_recurrence))
+        .route("/api/dashboard/export-excel", get(dashboard::export_dashboard_excel))
         .route("/api/settings/sla", get(settings::get_sla_settings).put(settings::update_sla_settings))
         .route("/api/settings/dashboard", get(settings::get_dashboard_settings).put(settings::update_dashboard_settings))
         .route("/api/settings/operational-reset", post(settings::execute_operational_reset))

@@ -518,3 +518,101 @@ pub struct OrderCategorySummary {
     pub anuladas: i64,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct FieldVisibilityQueryParams {
+    pub base: Option<String>,
+    pub bases: Option<String>,
+    pub base_mode: Option<String>,
+    pub order_types: Option<String>,
+    pub order_type_mode: Option<String>,
+    pub technicians: Option<String>,
+    pub technician_mode: Option<String>,
+    pub companies: Option<String>,
+    pub company_mode: Option<String>,
+    pub sectors: Option<String>,
+    pub sector_mode: Option<String>,
+    pub mct_statuses: Option<String>,
+    pub mct_status_mode: Option<String>,
+    pub source_systems: Option<String>,
+    pub source_system_mode: Option<String>,
+    pub scheduled_date: Option<NaiveDate>,
+    pub sched_from: Option<String>,
+    pub sched_to: Option<String>,
+    pub search: Option<String>,
+    pub tz_offset_minutes: Option<i32>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow, Clone)]
+pub struct FieldVisibilityOrderRow {
+    pub id: Uuid,
+    pub customer_code: String,
+    pub sequential: Option<String>,
+    pub customer_name: Option<String>,
+    pub order_type: String,
+    pub operation_category: Option<String>,
+    pub unified_type_name: Option<String>,
+    pub order_reason: Option<String>,
+    pub origin_notes: Option<String>,
+    pub base_id: Option<Uuid>,
+    pub base_code: Option<String>,
+    pub base_name: Option<String>,
+    pub colonia: Option<String>,
+    pub sector_name: Option<String>,
+    pub address_detail: Option<String>,
+    pub source_system: Option<String>,
+    pub jireh_official_status: Option<String>,
+    pub jantrar_status_name: Option<String>,
+    pub jantrar_status_color: Option<String>,
+    pub order_date: NaiveDate,
+    pub scheduled_date: Option<NaiveDate>,
+    pub scheduled_technician_id: Uuid,
+    pub scheduled_technician_name: String,
+    pub scheduled_technician_code: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: String,
+    pub mct_status_code: Option<String>,
+    pub mct_status_name: Option<String>,
+    pub mct_status_color: Option<String>,
+    pub priority_level: i32,
+    pub days_elapsed: i32,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct FieldVisibilityCompanySummary {
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: String,
+    pub technicians_count: i64,
+    pub orders_count: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct FieldVisibilityTechSummary {
+    pub technician_id: Uuid,
+    pub technician_name: String,
+    pub technician_code: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name: String,
+    pub base_name: Option<String>,
+    pub orders_count: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct FieldVisibilityTypeSummary {
+    pub order_type: String,
+    pub unified_type_name: Option<String>,
+    pub orders_count: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct FieldVisibilityResponse {
+    pub generated_at: DateTime<Utc>,
+    pub total_orders: i64,
+    pub total_technicians: i64,
+    pub total_companies: i64,
+    pub orders: Vec<FieldVisibilityOrderRow>,
+    pub companies_summary: Vec<FieldVisibilityCompanySummary>,
+    pub technicians_summary: Vec<FieldVisibilityTechSummary>,
+    pub order_types_summary: Vec<FieldVisibilityTypeSummary>,
+}
+
+

@@ -111,6 +111,8 @@ import type {
   OperationalResetResponse,
   BackupInspectResponse,
   BackupRestoreResponse,
+  FieldVisibilityFilterParams,
+  FieldVisibilityResponse,
 } from './types';
 
 const BASE_URL = '/api';
@@ -294,7 +296,8 @@ function isHeavyUploadUrl(urlStr: string): boolean {
     urlStr.includes('/sectors/import-kml') ||
     urlStr.includes('/sectors/import-docs-kml') ||
     urlStr.includes('/systems/detect-headers') ||
-    urlStr.includes('/settings/backup/')
+    urlStr.includes('/settings/backup/') ||
+    urlStr.includes('/dashboard/export-excel')
   );
 }
 
@@ -623,6 +626,27 @@ export async function updateOrderTypeCategory(
   return res.json();
 }
 
+export async function updateOrderTypeUnifiedType(
+  id: string,
+  unifiedTypeName: string | null
+): Promise<OrderTypeConfig> {
+  const clean = unifiedTypeName?.trim() || null;
+  const res = await fetch(
+    `${BASE_URL}/order-types/${id}/unified-type`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        unified_type_name: clean,
+      }),
+    },
+    'Error al guardar el tipo unificado ORDEXA'
+  );
+  return res.json();
+}
+
 export async function deleteOrderType(id: string): Promise<void> {
   await fetch(`${BASE_URL}/order-types/${id}`, {
     method: 'DELETE',
@@ -808,6 +832,23 @@ export async function fetchDashboardKpis(
     'Error al obtener KPIs del dashboard'
   );
   return res.json();
+}
+
+export async function exportDashboardExcelFile(
+  p: DashboardQueryParams
+): Promise<{ blob: Blob; filename: string }> {
+  const q = buildDashboardQuery(p);
+  const res = await executeResilientFetch(
+    `${BASE_URL}/dashboard/export-excel${q ? `?${q}` : ''}`,
+    { method: 'GET' },
+    { errorFallback: 'Error al generar el reporte estadístico en Excel' }
+  );
+  const disp = res.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/i);
+  const filename =
+    match?.[1] || `ordexa_estadistica_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const blob = await res.blob();
+  return { blob, filename };
 }
 
 export async function fetchDashboardGeneralStats(
@@ -1437,6 +1478,77 @@ export async function fetchOrders(
     'Error al listar órdenes'
   );
   return res.json();
+}
+
+export function buildFieldVisibilityQuery(params: FieldVisibilityFilterParams = {}): string {
+  const query = new URLSearchParams();
+  if (params.base && params.base !== 'TODAS') query.set('base', params.base);
+  if (params.bases && params.bases.length > 0) {
+    query.set('bases', params.bases.join(','));
+    if (params.baseMode) query.set('base_mode', params.baseMode);
+  }
+  if (params.orderTypes && params.orderTypes.length > 0) {
+    query.set('order_types', params.orderTypes.join(','));
+    if (params.orderTypeMode) query.set('order_type_mode', params.orderTypeMode);
+  }
+  if (params.technicians && params.technicians.length > 0) {
+    query.set('technicians', params.technicians.join(','));
+    if (params.technicianMode) query.set('technician_mode', params.technicianMode);
+  }
+  if (params.companies && params.companies.length > 0) {
+    query.set('companies', params.companies.join(','));
+    if (params.companyMode) query.set('company_mode', params.companyMode);
+  }
+  if (params.sectors && params.sectors.length > 0) {
+    query.set('sectors', params.sectors.join(','));
+    if (params.sectorMode) query.set('sector_mode', params.sectorMode);
+  }
+  if (params.mctStatuses && params.mctStatuses.length > 0) {
+    query.set('mct_statuses', params.mctStatuses.join(','));
+    if (params.mctStatusMode) query.set('mct_status_mode', params.mctStatusMode);
+  }
+  if (params.sourceSystems && params.sourceSystems.length > 0) {
+    query.set('source_systems', params.sourceSystems.join(','));
+    if (params.sourceSystemMode) query.set('source_system_mode', params.sourceSystemMode);
+  }
+  if (params.scheduledDate) query.set('scheduled_date', params.scheduledDate);
+  if (params.schedFrom) query.set('sched_from', params.schedFrom);
+  if (params.schedTo) query.set('sched_to', params.schedTo);
+  if (params.search && params.search.trim()) query.set('search', params.search.trim());
+  if (typeof params.tzOffsetMinutes === 'number' && Number.isFinite(params.tzOffsetMinutes)) {
+    query.set('tz_offset_minutes', String(Math.trunc(params.tzOffsetMinutes)));
+  }
+  return query.toString();
+}
+
+export async function fetchFieldVisibility(
+  params: FieldVisibilityFilterParams = {},
+  options?: { signal?: AbortSignal }
+): Promise<FieldVisibilityResponse> {
+  const q = buildFieldVisibilityQuery(params);
+  const res = await fetch(
+    `${BASE_URL}/orders/field-visibility${q ? `?${q}` : ''}`,
+    options?.signal ? { signal: options.signal } : undefined,
+    'Error al consultar asignaciones de Visibilidad en Campo'
+  );
+  return res.json();
+}
+
+export async function exportFieldVisibilityExcelFile(
+  params: FieldVisibilityFilterParams = {}
+): Promise<{ blob: Blob; filename: string }> {
+  const q = buildFieldVisibilityQuery(params);
+  const res = await executeResilientFetch(
+    `${BASE_URL}/orders/field-visibility/export-excel${q ? `?${q}` : ''}`,
+    { method: 'GET' },
+    { errorFallback: 'Error al exportar Visibilidad en Campo a Excel' }
+  );
+  const disp = res.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/i);
+  const filename =
+    match?.[1] || `ordexa_visibilidad_campo_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const blob = await res.blob();
+  return { blob, filename };
 }
 
 

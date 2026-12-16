@@ -152,6 +152,8 @@ pub struct OrderTypeConfig {
     pub is_ense_applicable: bool,
     #[sqlx(default)]
     pub operation_category: Option<String>,
+    #[sqlx(default)]
+    pub unified_type_name: Option<String>,
     pub description: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -195,6 +197,8 @@ pub struct UpdateOrderTypeRequest {
     pub is_ense_applicable: bool,
     pub operation_category: Option<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub unified_type_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,6 +221,11 @@ pub struct BatchDeleteOrderTypesResponse {
 #[derive(Debug, Deserialize)]
 pub struct UpdateOrderTypeCategoryRequest {
     pub category: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateOrderTypeUnifiedTypeRequest {
+    pub unified_type_name: Option<String>,
 }
 
 

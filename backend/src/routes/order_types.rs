@@ -13,6 +13,7 @@ use crate::models::{
     BatchDeleteOrderTypesRequest, BatchDeleteOrderTypesResponse, CreateOperationSubcategoryRequest,
     EnableOrderTypeByNameRequest, OperationSubcategory, OrderTypeConfig,
     UpdateOperationSubcategoryRequest, UpdateOrderTypeCategoryRequest, UpdateOrderTypeRequest,
+    UpdateOrderTypeUnifiedTypeRequest,
 };
 
 pub async fn list_order_types(
@@ -42,6 +43,7 @@ pub async fn list_order_types(
             otc.name, 
             otc.is_ense_applicable, 
             otc.operation_category, 
+            otc.unified_type_name,
             otc.description, 
             otc.created_at, 
             otc.updated_at,
@@ -49,7 +51,7 @@ pub async fn list_order_types(
             COALESCE(SUM(wa.cnt), 0)::BIGINT AS orders_count
         FROM order_type_configs otc
         LEFT JOIN wo_agg wa ON wa.ot_key = UPPER(TRIM(otc.name))
-        GROUP BY otc.id, otc.name, otc.is_ense_applicable, otc.operation_category, otc.description, otc.created_at, otc.updated_at
+        GROUP BY otc.id, otc.name, otc.is_ense_applicable, otc.operation_category, otc.unified_type_name, otc.description, otc.created_at, otc.updated_at
         ORDER BY otc.is_ense_applicable DESC, orders_count DESC, otc.name ASC
         "#,
         wo_scope
@@ -90,20 +92,28 @@ pub async fn update_order_type(
 
     let mut tx = pool.begin().await.map_err(|e| crate::errors::db_err("update_order_type begin tx", e))?;
 
+    let unified_val = payload
+        .unified_type_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let updated = sqlx::query_as::<_, OrderTypeConfig>(
         r#"
         UPDATE order_type_configs
         SET is_ense_applicable = $1,
             operation_category = COALESCE($2, operation_category),
             description = COALESCE($3, description),
+            unified_type_name = COALESCE($4, unified_type_name),
             updated_at = CURRENT_TIMESTAMP
-        WHERE id = $4
-        RETURNING id, name, is_ense_applicable, operation_category, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count
+        WHERE id = $5
+        RETURNING id, name, is_ense_applicable, operation_category, unified_type_name, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count
         "#,
     )
     .bind(payload.is_ense_applicable)
     .bind(payload.operation_category)
     .bind(payload.description)
+    .bind(unified_val)
     .bind(id)
     .fetch_optional(&mut *tx)
     .await
@@ -189,7 +199,7 @@ pub async fn update_order_type_category(
         SET operation_category = $1,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = $2
-        RETURNING id, name, is_ense_applicable, operation_category, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count
+        RETURNING id, name, is_ense_applicable, operation_category, unified_type_name, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count
         "#,
     )
     .bind(cat_val)
@@ -226,6 +236,94 @@ pub async fn update_order_type_category(
     Ok(Json(updated))
 }
 
+pub async fn update_order_type_unified_type(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<UpdateOrderTypeUnifiedTypeRequest>,
+) -> Result<Json<OrderTypeConfig>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_catalog_order_types",
+        "No tienes permiso para homologar tipos de orden en Catálogos Maestros.",
+    )?;
+    require_global_scope(
+        &auth_user,
+        "Solo cuentas con alcance global pueden homologar tipos de orden globales.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+
+    let clean_unified = payload
+        .unified_type_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(val) = clean_unified
+        && val.chars().count() > 120
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "El tipo unificado ORDEXA no puede superar los 120 caracteres.".to_string(),
+        ));
+    }
+
+    let prev_val: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT unified_type_name FROM order_type_configs WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("update_order_type_unified_type lookup", e))?;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("update_order_type_unified_type begin tx", e))?;
+
+    let updated = sqlx::query_as::<_, OrderTypeConfig>(
+        r#"
+        UPDATE order_type_configs
+        SET unified_type_name = $1,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $2
+        RETURNING id, name, is_ense_applicable, operation_category, unified_type_name, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count
+        "#,
+    )
+    .bind(clean_unified)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("update_order_type_unified_type", e))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "Tipo de orden no encontrado".to_string()))?;
+
+    let details = format!(
+        "Se homologó '{}' bajo el tipo unificado ORDEXA {:?}.",
+        updated.name, updated.unified_type_name
+    );
+    crate::audit::log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        crate::audit::ActivityEvent {
+            module: "CATALOGOS",
+            action_type: "TIPO_ORDEN_HOMOLOGADO",
+            title: "Tipo unificado ORDEXA actualizado",
+            details: Some(&details),
+            target_label: Some(&updated.name),
+            before_data: prev_val.map(|v| serde_json::json!({ "unified_type_name": v })),
+            after_data: Some(serde_json::json!({ "unified_type_name": &updated.unified_type_name })),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("update_order_type_unified_type commit", e))?;
+
+    Ok(Json(updated))
+}
+
 pub async fn enable_order_type_by_name(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(auth_user): Extension<AuthenticatedUser>,
@@ -256,7 +354,7 @@ pub async fn enable_order_type_by_name(
         ON CONFLICT (name) DO UPDATE 
         SET is_ense_applicable = EXCLUDED.is_ense_applicable, 
             updated_at = CURRENT_TIMESTAMP
-        RETURNING id, name, is_ense_applicable, operation_category, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count
+        RETURNING id, name, is_ense_applicable, operation_category, unified_type_name, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count
         "#,
     )
     .bind(&clean_name)
@@ -310,7 +408,7 @@ pub async fn delete_order_type(
     let pool = crate::db::require_pool(&pool)?;
 
     let ot = sqlx::query_as::<_, OrderTypeConfig>(
-        "SELECT id, name, is_ense_applicable, operation_category, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count FROM order_type_configs WHERE id = $1"
+        "SELECT id, name, is_ense_applicable, operation_category, unified_type_name, description, created_at, updated_at, NULL::text AS source_systems, NULL::bigint AS orders_count FROM order_type_configs WHERE id = $1"
     )
     .bind(id)
     .fetch_optional(pool.as_ref())

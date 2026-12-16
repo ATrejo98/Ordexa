@@ -469,6 +469,7 @@ impl LoginRateLimiter {
 
 pub const MODULE_PERMISSION_KEYS: &[&str] = &[
     "can_view_dashboard",
+    "can_export_dashboard_excel",
     "can_view_dashboard_general",
     "can_view_dashboard_order_types",
     "can_view_dashboard_zones",
@@ -477,6 +478,8 @@ pub const MODULE_PERMISSION_KEYS: &[&str] = &[
     "can_view_dashboard_warranties",
     "can_view_import",
     "can_view_technicians_monitor",
+    "can_view_field_visibility",
+    "can_export_field_visibility",
     "can_view_coverage_map",
     "can_edit_coverage_map",
     "can_move_out_of_ense",
@@ -559,6 +562,7 @@ fn extract_tab_order(ui_prefs: &serde_json::Value, key: &str, defaults: &[&str])
 pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
     match key {
         "can_view_dashboard"
+        | "can_export_dashboard_excel"
         | "can_view_dashboard_general"
         | "can_view_dashboard_order_types"
         | "can_view_dashboard_zones"
@@ -566,7 +570,9 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
         | "can_view_dashboard_recurrence"
         | "can_view_dashboard_warranties"
         | "can_edit_coverage_map"
-        | "can_move_out_of_ense" => hierarchy_rank >= 50,
+        | "can_move_out_of_ense"
+        | "can_view_field_visibility"
+        | "can_export_field_visibility" => hierarchy_rank >= 50,
         "can_delete_orders" | "can_view_governance" | "can_manage_governance" => {
             hierarchy_rank >= 100
         }
@@ -590,6 +596,10 @@ pub fn normalized_permissions(
         .get("can_view_dashboard")
         .and_then(|v| v.as_bool())
         .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_dashboard"));
+    let field_vis_master = raw
+        .get("can_view_field_visibility")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_field_visibility"));
     let cat_master = raw
         .get("can_view_catalogs_masters")
         .and_then(|v| v.as_bool())
@@ -624,6 +634,22 @@ pub fn normalized_permissions(
             manage_gov
         } else if key == "can_view_governance" {
             view_gov
+        } else if key == "can_export_dashboard_excel" {
+            if !dash_master {
+                false
+            } else {
+                raw.get(key)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+            }
+        } else if key == "can_export_field_visibility" {
+            if !field_vis_master {
+                false
+            } else {
+                raw.get(key)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+            }
         } else if DASHBOARD_TAB_KEYS.contains(&key) {
             if !dash_master {
                 false
@@ -648,6 +674,7 @@ pub fn normalized_permissions(
     // el maestro ya controla acceso; si todas las sub-pestañas están apagadas, reflejar consistencia
     if dash_master && !DASHBOARD_TAB_KEYS.iter().any(|k| map.get(*k).and_then(|v| v.as_bool()).unwrap_or(false)) {
         map.insert("can_view_dashboard".to_string(), serde_json::Value::Bool(false));
+        map.insert("can_export_dashboard_excel".to_string(), serde_json::Value::Bool(false));
     }
     if cat_master && !CATALOG_SUB_KEYS.iter().any(|k| map.get(*k).and_then(|v| v.as_bool()).unwrap_or(false)) {
         map.insert("can_view_catalogs_masters".to_string(), serde_json::Value::Bool(false));
@@ -694,6 +721,26 @@ impl AuthenticatedUser {
         if key == "can_view_governance" {
             if self.has_perm("can_manage_governance") {
                 return true;
+            }
+            return self
+                .permissions
+                .get(key)
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| perm_default(self.hierarchy_rank, key));
+        }
+        if key == "can_export_dashboard_excel" {
+            if !self.has_perm("can_view_dashboard") {
+                return false;
+            }
+            return self
+                .permissions
+                .get(key)
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| perm_default(self.hierarchy_rank, key));
+        }
+        if key == "can_export_field_visibility" {
+            if !self.has_perm("can_view_field_visibility") {
+                return false;
             }
             return self
                 .permissions
@@ -1769,14 +1816,42 @@ mod tests {
         assert!(oficial.has_perm("can_view_coverage_map"));
         assert!(oficial.has_perm("can_view_import"));
         assert!(oficial.has_perm("can_view_technicians_monitor"));
+        assert!(!oficial.has_perm("can_view_field_visibility"));
+        assert!(!oficial.has_perm("can_export_field_visibility"));
+        assert!(!oficial.has_perm("can_export_dashboard_excel"));
 
         let supervisor = sample_auth_user(50, false, vec![]);
         assert!(supervisor.has_perm("can_view_dashboard"));
+        assert!(supervisor.has_perm("can_export_dashboard_excel"));
         assert!(supervisor.has_perm("can_view_dashboard_general"));
         assert!(supervisor.has_perm("can_view_dashboard_warranties"));
         assert!(supervisor.has_perm("can_edit_coverage_map"));
         assert!(supervisor.has_perm("can_move_out_of_ense"));
+        assert!(supervisor.has_perm("can_view_field_visibility"));
+        assert!(supervisor.has_perm("can_export_field_visibility"));
         assert!(!supervisor.has_perm("can_delete_orders"));
+
+        let dash_off_export_on = normalized_permissions(
+            50,
+            &serde_json::json!({
+                "can_view_dashboard": false,
+                "can_export_dashboard_excel": true,
+                "can_view_field_visibility": true,
+                "can_export_field_visibility": false
+            }),
+        );
+        assert_eq!(dash_off_export_on["can_export_dashboard_excel"], false);
+        assert_eq!(dash_off_export_on["can_view_field_visibility"], true);
+        assert_eq!(dash_off_export_on["can_export_field_visibility"], false);
+
+        let vis_off_export_on = normalized_permissions(
+            30,
+            &serde_json::json!({
+                "can_view_field_visibility": false,
+                "can_export_field_visibility": true
+            }),
+        );
+        assert_eq!(vis_off_export_on["can_export_field_visibility"], false);
         assert!(!supervisor.has_perm("can_view_catalogs_masters"));
         assert!(!supervisor.has_perm("can_manage_catalog_technicians"));
         assert!(!supervisor.has_perm("can_view_governance"));

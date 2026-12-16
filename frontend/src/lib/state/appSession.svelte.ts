@@ -40,6 +40,7 @@ import { emitDomainEvent, type ConflictReviewScope, type ConflictReviewState } f
 export const VALID_VIEWS: ActiveView[] = [
   'orders',
   'technicians',
+  'field_visibility',
   'map',
   'dashboard',
   'import',
@@ -343,8 +344,28 @@ export class AppSessionStore {
         this.canViewDashRecurrence ||
         this.canViewDashWarranties)
   );
+  canExportDashboardExcel = $derived(
+    this.canViewDashboard &&
+      this.hasModulePerm(
+        'can_export_dashboard_excel',
+        (this.currentUser?.hierarchy_rank ?? 0) >= 50
+      )
+  );
   canViewImport = $derived(this.hasModulePerm('can_view_import', true));
   canViewTechMonitor = $derived(this.hasModulePerm('can_view_technicians_monitor', true));
+  canViewFieldVisibility = $derived(
+    this.hasModulePerm(
+      'can_view_field_visibility',
+      (this.currentUser?.hierarchy_rank ?? 0) >= 50
+    )
+  );
+  canExportFieldVisibility = $derived(
+    this.canViewFieldVisibility &&
+      this.hasModulePerm(
+        'can_export_field_visibility',
+        (this.currentUser?.hierarchy_rank ?? 0) >= 50
+      )
+  );
   canViewCoverageMap = $derived(this.hasModulePerm('can_view_coverage_map', true));
   canEditCoverageMap = $derived(
     this.hasModulePerm('can_edit_coverage_map', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
@@ -454,6 +475,7 @@ export class AppSessionStore {
     if (view === 'dashboard') return this.canViewDashboard;
     if (view === 'import') return this.canViewImport || this.canMoveOutOfEnse;
     if (view === 'technicians') return this.canViewTechMonitor;
+    if (view === 'field_visibility') return this.canViewFieldVisibility;
     if (view === 'map') return this.canViewCoverageMap;
     if (view === 'catalogs') return this.canViewAnyAdminCatalogs;
     return true;

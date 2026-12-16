@@ -693,10 +693,15 @@ async fn oleada2_auth_session_revocation_must_change_password_bruteforce_and_rol
             .map_err(|e| e.to_string())?;
         tracker.base_ids.extend([b1, b2]);
 
-        let sys1: Uuid = sqlx::query_scalar("SELECT id FROM external_systems WHERE is_active = TRUE ORDER BY code LIMIT 1")
-            .fetch_one(&pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let sys1: Uuid = sqlx::query_scalar(
+            "INSERT INTO external_systems (code, name, description, is_default, is_active) VALUES ($1, $2, 'Sistema Sintético Matriz RBAC', FALSE, TRUE) RETURNING id",
+        )
+        .bind(format!("SYSRBAC{}", tag))
+        .bind(format!("Sistema RBAC {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.system_ids.push(sys1);
 
         // Rol admin intermedio (rank 60, can_manage_roles=t, can_manage_users=t, can_assign_bases=t, SIN can_delete_orders ni can_view_governance)
         let mid_perms = json!({
@@ -1748,10 +1753,19 @@ async fn oleada2_rbac_matrix_isolation_imports_and_catalogs() {
         }
 
         // E4) Seguridad de Importaciones (Preview filtrado, Commit mixto atómico rechazado, contrabando CORTE 422, conteo de batch servidor)
+        let test_inst_type = format!("INST_{}", tag);
+        sqlx::query(
+            "INSERT INTO order_type_configs (name, is_ense_applicable, operation_category) VALUES ($1, TRUE, 'INSTALACION') ON CONFLICT (name) DO NOTHING",
+        )
+        .bind(&test_inst_type)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
         let xlsx_bytes = build_minimal_xlsx(&[
             vec!["CLIENTE", "NOMBRE", "TIPO", "FECHA", "SUCURSAL", "ESTADO"],
-            vec![&format!("{}P1", cust_prefix), "Preview Ok", "INSTALACION", "2026-12-01 08:00:00", &br_a, "PENDIENTE"],
-            vec![&format!("{}P2", cust_prefix), "Preview Base B", "INSTALACION", "2026-12-01 08:00:00", &br_b, "PENDIENTE"],
+            vec![&format!("{}P1", cust_prefix), "Preview Ok", &test_inst_type, "2026-12-01 08:00:00", &br_a, "PENDIENTE"],
+            vec![&format!("{}P2", cust_prefix), "Preview Base B", &test_inst_type, "2026-12-01 08:00:00", &br_b, "PENDIENTE"],
         ]);
         let (ct_mp, mp_body) = build_multipart_excel("file", &format!("{}preview.xlsx", file_prefix), &xlsx_bytes, Some(&sys_a_code));
         let (st_prev, _, prev_b) = http_req(addr, "POST", "/api/orders/preview-import", Some(&tok_a), &[("Content-Type", &ct_mp)], Some(&mp_body)).await;
@@ -1772,7 +1786,7 @@ async fn oleada2_rbac_matrix_isolation_imports_and_catalogs() {
                     "customer_code": format!("{}MIX1", cust_prefix),
                     "sucursal": br_a,
                     "customer_name": "Mix One",
-                    "order_type": "INSTALACION",
+                    "order_type": test_inst_type,
                     "source_system": sys_a_code,
                     "sequential": "000000001"
                 },
@@ -1780,7 +1794,7 @@ async fn oleada2_rbac_matrix_isolation_imports_and_catalogs() {
                     "customer_code": format!("{}MIX2", cust_prefix),
                     "sucursal": br_b,
                     "customer_name": "Mix Two",
-                    "order_type": "INSTALACION",
+                    "order_type": test_inst_type,
                     "source_system": sys_a_code,
                     "sequential": "000000001"
                 }
@@ -1823,7 +1837,7 @@ async fn oleada2_rbac_matrix_isolation_imports_and_catalogs() {
                 "customer_code": format!("{}GOOD1", cust_prefix),
                 "sucursal": br_a,
                 "customer_name": "Good One",
-                "order_type": "INSTALACION",
+                "order_type": test_inst_type,
                 "source_system": sys_a_code,
                 "sequential": "000000001"
             }],
@@ -1845,6 +1859,11 @@ async fn oleada2_rbac_matrix_isolation_imports_and_catalogs() {
         if rec_tot != 1 || rec_new != 1 {
             return Err(format!("import_batches aceptó métricas manipuladas del cliente: total={} new={}", rec_tot, rec_new));
         }
+
+        let _ = sqlx::query("DELETE FROM order_type_configs WHERE name = $1")
+            .bind(&test_inst_type)
+            .execute(&pool)
+            .await;
 
         Ok(())
     }
@@ -2460,9 +2479,23 @@ async fn oleada3_aud_sec_13_error_classification_and_scrubbing() {
         }
 
         // 5) Violación directa de unicidad clasificada por crate::errors::db_err_with_conflict -> 409 sin SQL/constraint
-        let dup_err = sqlx::query(
-            "INSERT INTO bases (code, name, is_active) VALUES ('SPS', 'SAN PEDRO SULA', TRUE)",
+        let dup_code = format!("DUP{}", &tag[..4]);
+        let dup_name = format!("Base Duplicada {}", tag);
+        let dup_bid = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO bases (code, name, is_active) VALUES ($1, $2, TRUE) RETURNING id",
         )
+        .bind(&dup_code)
+        .bind(&dup_name)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.push(dup_bid);
+
+        let dup_err = sqlx::query(
+            "INSERT INTO bases (code, name, is_active) VALUES ($1, $2, TRUE)",
+        )
+        .bind(&dup_code)
+        .bind(&dup_name)
         .execute(&pool)
         .await
         .expect_err("Debe fallar por código/nombre duplicado");
@@ -2511,10 +2544,15 @@ async fn oleada3_aud_sec_14_parameterization_ilike_and_overflow() {
         .map_err(|e| e.to_string())?;
         tracker.user_ids.push(adm_id);
 
-        let base_id: Uuid = sqlx::query_scalar("SELECT id FROM bases WHERE is_active = TRUE LIMIT 1")
-            .fetch_one(&pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let base_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ($1, $2, TRUE) RETURNING id",
+        )
+        .bind(format!("B14{}", &tag[..4]))
+        .bind(format!("Base Sec14 {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.push(base_id);
         let lit_cust = format!("{}PCT%LIT_A", tracker.cust_prefix);
         let norm_cust = format!("{}NORMAL", tracker.cust_prefix);
         sqlx::query(
@@ -8072,6 +8110,80 @@ async fn db_portable_state_backup_and_restore_under_jantrar_app() {
         .await;
 
     if let Err(e) = res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn db_0058_fresh_install_has_zero_jireh_or_branch_residues() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag().to_lowercase();
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL o DATABASE_URL requerido");
+
+    let clean_db = format!("ordexa_clean_{}", tag);
+    let mut clean_u = url::Url::parse(&base_url).expect("URL Postgres válida");
+    clean_u.set_path(&format!("/{}", clean_db));
+
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", clean_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD virgen de prueba");
+
+    let check_res: Result<(), String> = async {
+        let clean_pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(4)
+            .connect(clean_u.as_str())
+            .await
+            .map_err(|e| e.to_string())?;
+
+        crate::db::run_migrations(&clean_pool)
+            .await
+            .map_err(|e| format!("run_migrations en BD virgen: {}", e))?;
+
+        let counts: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+            r#"
+            SELECT
+                (SELECT COUNT(*) FROM external_systems),
+                (SELECT COUNT(*) FROM system_column_mappings),
+                (SELECT COUNT(*) FROM bases),
+                (SELECT COUNT(*) FROM jireh_base_mappings),
+                (SELECT COUNT(*) FROM order_type_configs),
+                (SELECT COUNT(*) FROM contractors),
+                (SELECT COUNT(*) FROM technicians),
+                (SELECT COUNT(*) FROM mct_tracking_statuses WHERE code = 'PENDIENTE_CIERRE_JIREH'),
+                (SELECT COUNT(*) FROM origin_admin_queue_patterns WHERE pattern IN ('MCT CNB', 'MONITOREO CNB', 'COORDINACION ENSE')),
+                (SELECT COUNT(*) FROM roles WHERE company_scope ILIKE '%Cablenet%')
+            "#,
+        )
+        .fetch_one(&clean_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        if counts != (0, 0, 0, 0, 0, 0, 0, 0, 0, 0) {
+            return Err(format!("Instalación nueva conservó residuos inesperados: {:?}", counts));
+        }
+
+        let ger_name: String =
+            sqlx::query_scalar("SELECT name FROM roles WHERE code = 'GERENCIA_ENSE'")
+                .fetch_one(&clean_pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        if ger_name != "Gerencia General" {
+            return Err(format!("Nombre esperado 'Gerencia General', obtuvo '{}'", ger_name));
+        }
+
+        clean_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", clean_db))
+        .execute(&pool)
+        .await;
+
+    if let Err(e) = check_res {
         panic!("{}", e);
     }
 }

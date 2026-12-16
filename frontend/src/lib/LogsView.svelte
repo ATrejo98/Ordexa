@@ -476,7 +476,7 @@
                     </div>
                     <div class="min-w-0">
                       <div class={`font-bold text-[11px] truncate ${isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
-                        {log.actor_full_name || 'Sistema JANTRAR'}
+                        {log.actor_full_name || 'Sistema ORDEXA'}
                       </div>
                       <div class="text-[10px] text-slate-400 flex items-center gap-1 flex-wrap">
                         {#if log.actor_username}

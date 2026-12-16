@@ -1410,7 +1410,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'cobertura_sectores_jantrar.geojson';
+    a.download = 'cobertura_sectores_ordexa.geojson';
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -1694,7 +1694,7 @@
     {#if activeTypeFilterCount > 0}
       <div class="flex items-center gap-1.5 text-[11px]">
         <span class="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold">
-          Filtro Tipos JANTRAR: {activeTypeFilterCount} activo(s)
+          Filtro Tipos ORDEXA: {activeTypeFilterCount} activo(s)
         </span>
         <button
           type="button"
@@ -1782,7 +1782,7 @@
               }`}
             >
               <span>
-                Tipos de OT JANTRAR {activeTypeFilterCount > 0 ? `(${activeTypeFilterCount})` : '(Todos)'}
+                Tipos de OT ORDEXA {activeTypeFilterCount > 0 ? `(${activeTypeFilterCount})` : '(Todos)'}
               </span>
               <span class="text-[10px] opacity-75">{isOrderTypePanelOpen ? '▲' : '▼'}</span>
             </button>

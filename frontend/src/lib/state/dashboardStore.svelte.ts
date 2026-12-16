@@ -1,5 +1,6 @@
 import {
   discardTechnicianRouteHistory,
+  exportDashboardExcelFile,
   fetchAvailableMonths,
   fetchDashboardCategoriesStats,
   fetchDashboardCustomerRecurrence,
@@ -229,6 +230,7 @@ export class DashboardStore {
     anuladas: 0,
   });
   dashboardKpisLoading = $state<boolean>(false);
+  isExportingExcel = $state<boolean>(false);
 
   // === TOPS DE ANALÍTICA ===
   topNeighborhoods = $state<TopNeighborhoodRepair[]>([]);
@@ -1407,6 +1409,52 @@ export class DashboardStore {
       appSession.showNotification(e.message, 'error', 'Error al consultar órdenes de la zona');
     } finally {
       this.drilldownLoading = false;
+    }
+  };
+
+  exportDashboardExcel = async (): Promise<void> => {
+    if (this.isExportingExcel) return;
+    if (!appSession.canViewDashboard || (appSession.currentUser?.hierarchy_rank ?? 0) < 50) {
+      appSession.showNotification(
+        'Solo usuarios con nivel Supervisor o superior pueden exportar el cuadro estadístico en Excel.',
+        'warning',
+        'Permiso Requerido'
+      );
+      return;
+    }
+    this.isExportingExcel = true;
+    try {
+      const dateParams = this.getDashboardDateParams();
+      const { blob, filename } = await exportDashboardExcelFile({
+        bases: appSession.selectedBases.size > 0 ? Array.from(appSession.selectedBases) : undefined,
+        baseMode: appSession.selectedBases.size > 0 ? appSession.baseFilterMode : undefined,
+        ...dateParams,
+      });
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      appSession.showNotification(
+        `Reporte ${filename} descargado correctamente.`,
+        'success',
+        'Excel Estadístico Generado'
+      );
+    } catch (e: any) {
+      if (!isIgnorableSessionOrAbortError(e)) {
+        appSession.showNotification(
+          e?.message || 'Error al generar el reporte Excel del Dashboard',
+          'error',
+          'Error de Exportación'
+        );
+      }
+    } finally {
+      this.isExportingExcel = false;
     }
   };
 }

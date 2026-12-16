@@ -284,7 +284,7 @@ async fn load_config_and_catalogs_tx(
     .map_err(|e| crate::errors::db_err("export operation_subcategories", e))?;
 
     let order_type_configs = sqlx::query_as::<_, BackupOrderTypeConfig>(
-        "SELECT id, name, is_ense_applicable, description, created_at, updated_at, operation_category FROM order_type_configs ORDER BY name ASC",
+        "SELECT id, name, is_ense_applicable, description, created_at, updated_at, operation_category, unified_type_name FROM order_type_configs ORDER BY name ASC",
     )
     .fetch_all(&mut **tx)
     .await
@@ -1791,7 +1791,7 @@ async fn restore_remaining_catalogs_tx(
 
     for chunk in parsed.state.order_type_configs.chunks(250) {
         let mut qb: QueryBuilder<'_, Postgres> = QueryBuilder::new(
-            "INSERT INTO order_type_configs (id, name, is_ense_applicable, description, created_at, updated_at, operation_category) ",
+            "INSERT INTO order_type_configs (id, name, is_ense_applicable, description, created_at, updated_at, operation_category, unified_type_name) ",
         );
         qb.push_values(chunk, |mut b, ot| {
             b.push_bind(ot.id)
@@ -1800,7 +1800,8 @@ async fn restore_remaining_catalogs_tx(
                 .push_bind(&ot.description)
                 .push_bind(ot.created_at)
                 .push_bind(ot.updated_at)
-                .push_bind(&ot.operation_category);
+                .push_bind(&ot.operation_category)
+                .push_bind(&ot.unified_type_name);
         });
         qb.build()
             .execute(&mut **tx)

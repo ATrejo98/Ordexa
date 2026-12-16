@@ -170,6 +170,7 @@
         <h1 class={`text-[13px] leading-tight font-semibold truncate ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
           {#if appSession.activeView === 'orders'} Centro de Control de Trabajo
           {:else if appSession.activeView === 'technicians'} Centro de Control · Monitoreo de Técnicos
+          {:else if appSession.activeView === 'field_visibility'} Centro de Control · Visibilidad en Campo
           {:else if appSession.activeView === 'dashboard'} Dashboard Estadístico
           {:else if appSession.activeView === 'map'} Centro de Control · Mapa de Cobertura
           {:else if appSession.activeView === 'import'} Ingestión y Solicitudes

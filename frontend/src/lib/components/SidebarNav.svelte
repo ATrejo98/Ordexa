@@ -278,7 +278,7 @@
               if (appSession.isSidebarCollapsed) {
                 appSession.activeView = 'orders';
                 if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
-              } else if (appSession.activeView !== 'orders' && appSession.activeView !== 'technicians' && appSession.activeView !== 'map') {
+              } else if (appSession.activeView !== 'orders' && appSession.activeView !== 'technicians' && appSession.activeView !== 'field_visibility' && appSession.activeView !== 'map') {
                 appSession.activeView = 'orders';
                 appSession.isControlCenterExpanded = true;
                 if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
@@ -290,7 +290,7 @@
             class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
               appSession.isSidebarCollapsed && appSession.activeView === 'orders'
                 ? 'bg-[#0080FF] text-white font-semibold'
-                : (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'map')
+                : (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')
                   ? appSession.isDarkMode
                     ? 'text-white font-semibold hover:bg-white/[0.06]'
                     : 'text-slate-900 font-semibold hover:bg-slate-100'
@@ -300,7 +300,7 @@
             }`}
           >
             <div class="flex items-center gap-3 min-w-0">
-              <svg class={`w-4 h-4 flex-shrink-0 ${(appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'map') ? 'text-[#0080FF]' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
+              <svg class={`w-4 h-4 flex-shrink-0 ${(appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map') ? 'text-[#0080FF]' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
               {#if !appSession.isSidebarCollapsed}
                 <span class="truncate text-left">Centro de Control de Trabajo</span>
               {/if}
@@ -374,6 +374,38 @@
                 </button>
               {/if}
 
+              {#if appSession.canViewFieldVisibility}
+                <button
+                  type="button"
+                  data-testid="sidebar-field-visibility"
+                  onclick={() => { appSession.activeView = 'field_visibility'; }}
+                  title="Visibilidad en Campo (OT asignadas a técnicos y empresas)"
+                  class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                    appSession.activeView === 'field_visibility'
+                      ? 'bg-[#0080FF] text-white font-semibold'
+                      : appSession.isDarkMode
+                        ? 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    </svg>
+                    <span class="truncate">Visibilidad en Campo</span>
+                  </div>
+                  {#if ordersStore.countProgramadas > 0}
+                    <span
+                      data-sidebar-active-badge={appSession.activeView === 'field_visibility' ? 'true' : undefined}
+                      class={`text-[10px] px-2 py-0.5 rounded-full font-semibold tabular-nums leading-none ${appSession.activeView === 'field_visibility' ? 'bg-white/20 text-white' : 'bg-sky-500/15 text-sky-400'}`}
+                    >
+                      {ordersStore.countProgramadas}
+                    </span>
+                  {/if}
+                </button>
+              {/if}
+
               {#if appSession.canViewCoverageMap}
                 <button
                   type="button"
@@ -404,7 +436,7 @@
                 </button>
               {/if}
             </div>
-          {:else if appSession.isSidebarCollapsed && (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'map')}
+          {:else if appSession.isSidebarCollapsed && (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')}
             {#if appSession.canViewTechMonitor}
               <button
                 type="button"
@@ -422,6 +454,23 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.5 10h15" />
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.5 10v1.25a3.5 3.5 0 007 0V10" />
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.5 20.5a6.5 6.5 0 0113 0" />
+                </svg>
+              </button>
+            {/if}
+            {#if appSession.canViewFieldVisibility}
+              <button
+                type="button"
+                onclick={() => { appSession.activeView = 'field_visibility'; }}
+                title="Visibilidad en Campo"
+                class={`w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-colors cursor-pointer ${
+                  appSession.activeView === 'field_visibility'
+                    ? 'bg-[#0080FF] text-white font-semibold'
+                    : appSession.isDarkMode ? 'text-slate-300 hover:bg-white/[0.06] hover:text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                 </svg>
               </button>
             {/if}

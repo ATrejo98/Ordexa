@@ -1275,14 +1275,24 @@ pub async fn get_dashboard_customer_recurrence(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Query(params): Query<DashboardCustomerRecurrenceQueryParams>,
 ) -> Result<Json<DashboardCustomerRecurrenceResponse>, (StatusCode, String)> {
-    const EARLY_WINDOW_DAYS: i64 = 2;
-
     require_any_perm(
         &auth_user,
         &["can_view_dashboard_recurrence", "can_view_dashboard_warranties"],
         "No tienes permiso para acceder a Reincidencia o Garantías del Dashboard.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
+    compute_customer_recurrence_analytics(pool, &auth_user, &params, None)
+        .await
+        .map(Json)
+}
+
+pub(super) async fn compute_customer_recurrence_analytics(
+    pool: &PgPool,
+    auth_user: &AuthenticatedUser,
+    params: &DashboardCustomerRecurrenceQueryParams,
+    audit_limit_override: Option<usize>,
+) -> Result<DashboardCustomerRecurrenceResponse, (StatusCode, String)> {
+    const EARLY_WINDOW_DAYS: i64 = 2;
 
     let (period_start, period_end) = resolve_optional_period_bounds(
         params.date_from.as_deref(),
@@ -1357,7 +1367,7 @@ pub async fn get_dashboard_customer_recurrence(
         params.bases.as_deref(),
         params.base_mode.as_deref(),
         params.base.as_deref(),
-        &auth_user,
+        auth_user,
     );
     let ense_clause = crate::db::build_ense_catalog_clause(
         actor_catalog.non_ense_order_types.clone(),
@@ -1761,7 +1771,7 @@ pub async fn get_dashboard_customer_recurrence(
             params.bases.as_deref(),
             params.base_mode.as_deref(),
             params.base.as_deref(),
-            &auth_user,
+            auth_user,
         );
         let actor_date_clause = build_date_clause(
             &mut actor_binds,
@@ -1931,10 +1941,11 @@ pub async fn get_dashboard_customer_recurrence(
     let mut hidden_suspects_count: i64 = 0;
     let mut hidden_dismissed_count: i64 = 0;
 
+    let audit_limit = audit_limit_override.unwrap_or(limit);
     let mut trans_heap = BoundedTopK::<TransitionWinner>::new(limit);
     let mut cust_heap = BoundedTopK::<CustomerWinner>::new(limit);
     let mut case_heap = BoundedTopK::<CaseWinner>::new(limit);
-    let mut audit_heap = BoundedTopK::<AuditItemWinner>::new(limit);
+    let mut audit_heap = BoundedTopK::<AuditItemWinner>::new(audit_limit);
 
     // Reusable per-customer scratch buffers
     let mut warranty_matches: Vec<Option<CompactWarrantyMatch>> = Vec::new();
@@ -2768,7 +2779,7 @@ pub async fn get_dashboard_customer_recurrence(
         (catalog_warranties_total - rejected_no_aplica_count) + hidden_warranties_count;
     let net_confirmed_warranties = catalog_confirmed_count + hidden_warranties_count;
 
-    Ok(Json(DashboardCustomerRecurrenceResponse {
+    Ok(DashboardCustomerRecurrenceResponse {
         include_canceled,
         early_addition_only,
         early_addition_days,
@@ -2804,5 +2815,5 @@ pub async fn get_dashboard_customer_recurrence(
             contractor_impacts,
             tech_impacts,
         },
-    }))
+    })
 }

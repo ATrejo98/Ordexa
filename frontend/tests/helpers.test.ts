@@ -49,6 +49,15 @@ import {
   computeTechProgress,
   sortTechniciansForMonitoring,
 } from '../src/lib/techMonitoringUtils.ts';
+import {
+  formatLocalDownloadTimestamp,
+  getLocalDateSlug,
+  getLocalIsoDateOffset,
+  groupFieldVisibilityByCompanyAndTech,
+  sanitizeSlugForFilename,
+  sortFieldVisibilityOrders,
+  wrapTextToLines,
+} from '../src/lib/fieldVisibilityUtils.ts';
 
 test('lazyLoader deduplicates inflight loads, caches resolved components, and allows retry after error', async () => {
   resetLazyComponentCache();
@@ -366,4 +375,98 @@ test('canConfirmOperationalReset enforces 15-second security wait and non-empty 
   assert.equal(canConfirmOperationalReset(0, '', false), false);
   assert.equal(canConfirmOperationalReset(0, 'ClaveSegura#1', true), false);
   assert.equal(canConfirmOperationalReset(0, 'ClaveSegura#1', false), true);
+});
+
+test('fieldVisibilityUtils sorts, groups by company/technician, and wraps labels cleanly', () => {
+  const baseRow = {
+    sequential: '001',
+    customer_name: 'Cliente Demo',
+    operation_category: 'INSTALACION',
+    unified_type_name: 'Instalación',
+    order_reason: null,
+    origin_notes: null,
+    base_id: null,
+    base_code: 'SN',
+    base_name: 'Sede Norte',
+    colonia: 'Centro',
+    sector_name: 'Sector 1',
+    address_detail: null,
+    source_system: 'CRM',
+    jireh_official_status: 'ABIERTA',
+    jantrar_status_name: 'ABIERTA',
+    jantrar_status_color: null,
+    order_date: '2026-12-15',
+    scheduled_date: '2026-12-16',
+    scheduled_technician_code: null,
+    mct_status_code: null,
+    mct_status_name: null,
+    mct_status_color: null,
+    priority_level: 3,
+  };
+
+  const r1: any = {
+    ...baseRow,
+    id: 'o1',
+    customer_code: 'C001',
+    order_type: 'REPARACION',
+    scheduled_technician_id: 't2',
+    scheduled_technician_name: 'Luis Soto',
+    contractor_id: 'c2',
+    contractor_name: 'Beta Telecom',
+    days_elapsed: 5,
+  };
+  const r2: any = {
+    ...baseRow,
+    id: 'o2',
+    customer_code: 'C002',
+    order_type: 'INSTALACION',
+    scheduled_technician_id: 't1',
+    scheduled_technician_name: 'Ana Ruiz',
+    contractor_id: null,
+    contractor_name: 'Empresa Propia',
+    days_elapsed: 1,
+  };
+  const r3: any = {
+    ...baseRow,
+    id: 'o3',
+    customer_code: 'C003',
+    order_type: 'INSTALACION',
+    scheduled_technician_id: 't1',
+    scheduled_technician_name: 'Ana Ruiz',
+    contractor_id: null,
+    contractor_name: 'Empresa Propia',
+    days_elapsed: 2,
+  };
+
+  const sortedByComp = sortFieldVisibilityOrders([r2, r1, r3], 'company_tech');
+  assert.deepEqual(
+    sortedByComp.map((o) => o.id),
+    ['o1', 'o2', 'o3']
+  );
+
+  const sortedByDays = sortFieldVisibilityOrders([r2, r1, r3], 'days_desc');
+  assert.deepEqual(
+    sortedByDays.map((o) => o.id),
+    ['o1', 'o3', 'o2']
+  );
+
+  const groups = groupFieldVisibilityByCompanyAndTech([r1, r2, r3]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].contractorName, 'Empresa Propia');
+  assert.equal(groups[0].totalOrders, 2);
+  assert.equal(groups[0].technicians[0].orders.length, 2);
+
+  assert.equal(sanitizeSlugForFilename('Empresa S.A. #1 (Norte)!'), 'empresa_s_a_1_norte');
+  assert.equal(getLocalIsoDateOffset(1, new Date(2026, 11, 16, 10, 0, 0)), '2026-12-17');
+  assert.equal(getLocalDateSlug(new Date(2026, 11, 16, 21, 30, 0)), '20261216');
+  assert.equal(formatLocalDownloadTimestamp(new Date(2026, 11, 16, 8, 5, 0)), '16/12/2026 08:05');
+
+  const lines = wrapTextToLines(
+    'Instalación Residencial Fibra Óptica Zona Norte Sector Dos',
+    120,
+    (s) => s.length * 7,
+    2
+  );
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1].endsWith('…'));
 });

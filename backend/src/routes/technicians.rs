@@ -45,7 +45,8 @@ pub async fn list_technicians(
                 COUNT(*)::BIGINT AS total_cnt
             FROM work_orders wo
             LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
-            WHERE wo.scheduled_technician_id IS NOT NULL {wo_sys_scope}
+            WHERE wo.scheduled_technician_id IS NOT NULL
+              AND NOT wo.is_excluded_from_ense {wo_sys_scope}
             GROUP BY wo.scheduled_technician_id
         ),
         jireh_agg AS (
@@ -63,6 +64,7 @@ pub async fn list_technicians(
             FROM work_orders wo
             LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
             WHERE wo.resolved_jireh_tech_id IS NOT NULL
+              AND NOT wo.is_excluded_from_ense
               AND (wo.scheduled_technician_id IS NULL OR wo.scheduled_technician_id <> wo.resolved_jireh_tech_id)
               {wo_sys_scope}
             GROUP BY wo.resolved_jireh_tech_id

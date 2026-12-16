@@ -1,8 +1,11 @@
+mod excel_export;
 mod general;
+mod heatmap_png;
 mod productivity;
 mod recurrence;
 mod zones;
 
+pub use excel_export::export_dashboard_excel;
 pub use general::{
     get_available_months, get_dashboard_categories_stats, get_dashboard_general_stats,
     get_dashboard_kpis, get_orders_drilldown, get_top_neighborhoods_repairs,

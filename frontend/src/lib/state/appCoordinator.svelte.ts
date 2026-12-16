@@ -15,6 +15,7 @@ import { catalogsStore } from './catalogsStore.svelte';
 import { dashboardStore } from './dashboardStore.svelte';
 import {
   diffOrderSnapshots,
+  emitDomainEvent,
   onDomainEvent,
   summarizeOrderSnapshot,
   type ConflictReviewScope,
@@ -443,6 +444,10 @@ export class AppCoordinator {
       appSession.ordersStale = false;
       appSession.dashboardStale = true;
       void ordersStore.loadOrders();
+    } else if (appSession.activeView === 'field_visibility') {
+      appSession.ordersStale = true;
+      appSession.dashboardStale = true;
+      emitDomainEvent('fieldVisibility:reload');
     } else if (appSession.activeView === 'dashboard') {
       appSession.dashboardStale = false;
       appSession.ordersStale = true;

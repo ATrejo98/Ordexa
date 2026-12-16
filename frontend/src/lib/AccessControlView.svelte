@@ -93,8 +93,11 @@
     ownerOnly?: boolean;
   }> = [
     { key: 'can_view_dashboard', label: 'Dashboard Estadístico', short: 'Dashboard', desc: 'Acceso general y pestañas estadísticas configurables', group: 'ops' },
+    { key: 'can_export_dashboard_excel', label: 'Exportar Excel Estadístico', short: 'Excel Estadístico', desc: 'Descargar libro Excel completo del Dashboard según permisos y filtros', group: 'ops' },
     { key: 'can_view_import', label: 'Ingestión de Órdenes', short: 'Ingestión', desc: 'Cargar y previsualizar archivos Excel', group: 'ops' },
     { key: 'can_view_technicians_monitor', label: 'Monitoreo de Técnicos', short: 'Monitoreo', desc: 'Disponibilidad y carga en vivo', group: 'ops' },
+    { key: 'can_view_field_visibility', label: 'Visibilidad en Campo (OT Asignadas)', short: 'Visibilidad Campo', desc: 'Visualización plana de OTs en campo por técnico y empresa', group: 'ops' },
+    { key: 'can_export_field_visibility', label: 'Exportar Visibilidad en Campo (PNG / Excel)', short: 'Exportar Visibilidad', desc: 'Descargar imágenes PNG y Excel de asignaciones en campo', group: 'ops' },
     { key: 'can_view_coverage_map', label: 'Ver Mapa de Cobertura', short: 'Ver Mapa', desc: 'Consultar sectores y colonias', group: 'ops' },
     { key: 'can_edit_coverage_map', label: 'Modificar Mapa de Cobertura', short: 'Editar Mapa', desc: 'Dibujar polígonos, pines KML/colonias', group: 'ops' },
     { key: 'can_move_out_of_ense', label: 'Mover Fuera de Área', short: 'Fuera de Área', desc: 'Trasladar o reincorporar órdenes del área operativa', group: 'ops' },
@@ -106,7 +109,7 @@
   ];
 
   const OPERATIVE_ONLY_DEFS = MODULAR_PERMISSION_DEFS.filter(
-    d => d.group === 'ops' && d.key !== 'can_view_dashboard'
+    d => d.group === 'ops' && d.key !== 'can_view_dashboard' && d.key !== 'can_export_dashboard_excel'
   );
   const ADMIN_EXTRA_DEFS = MODULAR_PERMISSION_DEFS.filter(
     d => d.group === 'admin' && d.key !== 'can_view_catalogs_masters'
@@ -118,6 +121,7 @@
     const isOwner = rank >= 100;
     return {
       can_view_dashboard: dashOn,
+      can_export_dashboard_excel: dashOn,
       can_view_dashboard_general: dashOn,
       can_view_dashboard_order_types: dashOn,
       can_view_dashboard_zones: dashOn,
@@ -126,6 +130,8 @@
       can_view_dashboard_warranties: dashOn,
       can_view_import: true,
       can_view_technicians_monitor: true,
+      can_view_field_visibility: rank >= 50,
+      can_export_field_visibility: rank >= 50,
       can_view_coverage_map: true,
       can_edit_coverage_map: rank >= 50,
       can_move_out_of_ense: rank >= 50,
@@ -147,10 +153,12 @@
     const boolOr = (k: keyof RolePermissions, fallback: boolean) =>
       typeof raw[k] === 'boolean' ? Boolean(raw[k]) : fallback;
     const dashMaster = boolOr('can_view_dashboard', def.can_view_dashboard);
+    const fieldVisMaster = boolOr('can_view_field_visibility', Boolean(def.can_view_field_visibility));
     const catMaster = boolOr('can_view_catalogs_masters', def.can_view_catalogs_masters);
     const isOwner = lvl.hierarchy_rank >= 100;
     return {
       can_view_dashboard: dashMaster,
+      can_export_dashboard_excel: dashMaster && boolOr('can_export_dashboard_excel', Boolean(def.can_export_dashboard_excel)),
       can_view_dashboard_general: dashMaster && boolOr('can_view_dashboard_general', dashMaster),
       can_view_dashboard_order_types: dashMaster && boolOr('can_view_dashboard_order_types', dashMaster),
       can_view_dashboard_zones: dashMaster && boolOr('can_view_dashboard_zones', dashMaster),
@@ -159,6 +167,8 @@
       can_view_dashboard_warranties: dashMaster && boolOr('can_view_dashboard_warranties', dashMaster),
       can_view_import: boolOr('can_view_import', def.can_view_import),
       can_view_technicians_monitor: boolOr('can_view_technicians_monitor', def.can_view_technicians_monitor),
+      can_view_field_visibility: fieldVisMaster,
+      can_export_field_visibility: fieldVisMaster && boolOr('can_export_field_visibility', Boolean(def.can_export_field_visibility)),
       can_view_coverage_map: boolOr('can_view_coverage_map', def.can_view_coverage_map),
       can_edit_coverage_map: boolOr('can_edit_coverage_map', def.can_edit_coverage_map),
       can_move_out_of_ense: boolOr('can_move_out_of_ense', def.can_move_out_of_ense),
@@ -202,9 +212,17 @@
           (next as any)[k] = Boolean(currentUser.permissions?.[k] ?? true);
         }
       }
+      if (masterKey === 'can_view_dashboard') {
+        next.can_export_dashboard_excel = checked
+          ? Boolean(next.can_export_dashboard_excel ?? (Number(levelRank) >= 50 && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? true)))
+          : false;
+      }
     } else {
       (next as any)[subKey] = checked;
       (next as any)[masterKey] = subKeys.some(sk => Boolean((next as any)[sk]));
+      if (masterKey === 'can_view_dashboard' && !next.can_view_dashboard) {
+        next.can_export_dashboard_excel = false;
+      }
     }
     levelPerms = next;
   }
@@ -223,8 +241,8 @@
   let editingLevel = $state<AccessLevel | null>(null);
   let levelName = $state<string>('');
   let levelCode = $state<string>('');
-  let levelDepartment = $state<string>('ENSE');
-  let levelCompanyScope = $state<string>('Cablenet / ENSE');
+  let levelDepartment = $state<string>('Operaciones');
+  let levelCompanyScope = $state<string>('Operación / General');
   let levelRank = $state<number>(40);
   let levelColor = $state<string>('#0EA5E9');
   let levelDesc = $state<string>('');
@@ -388,8 +406,8 @@
     editingLevel = null;
     levelName = '';
     levelCode = '';
-    levelDepartment = 'ENSE';
-    levelCompanyScope = 'Cablenet / ENSE';
+    levelDepartment = 'Operaciones';
+    levelCompanyScope = 'Operación / General';
     levelRank = Math.min(40, Math.max(10, currentUser.hierarchy_rank - 10));
     levelColor = '#0EA5E9';
     levelDesc = '';
@@ -435,12 +453,14 @@
     const sanitizedPerms: RolePermissions = {
       ...levelPerms,
       can_view_dashboard: dashMaster,
+      can_export_dashboard_excel: dashMaster && Boolean(levelPerms.can_export_dashboard_excel),
       can_view_dashboard_general: dashMaster && Boolean(levelPerms.can_view_dashboard_general),
       can_view_dashboard_order_types: dashMaster && Boolean(levelPerms.can_view_dashboard_order_types),
       can_view_dashboard_zones: dashMaster && Boolean(levelPerms.can_view_dashboard_zones),
       can_view_dashboard_technicians: dashMaster && Boolean(levelPerms.can_view_dashboard_technicians),
       can_view_dashboard_recurrence: dashMaster && Boolean(levelPerms.can_view_dashboard_recurrence),
       can_view_dashboard_warranties: dashMaster && Boolean(levelPerms.can_view_dashboard_warranties),
+      can_export_field_visibility: Boolean(levelPerms.can_view_field_visibility) && Boolean(levelPerms.can_export_field_visibility),
       can_view_catalogs_masters: catMaster,
       can_manage_catalog_technicians: catMaster && Boolean(levelPerms.can_manage_catalog_technicians),
       can_manage_catalog_companies: catMaster && Boolean(levelPerms.can_manage_catalog_companies),
@@ -457,8 +477,8 @@
         await updateAccessLevel(editingLevel.id, {
           name: levelName.trim(),
           code: editingLevel.is_system ? undefined : levelCode.trim() || undefined,
-          department: levelDepartment.trim() || 'ENSE',
-          company_scope: levelCompanyScope.trim() || 'Cablenet / ENSE',
+          department: levelDepartment.trim() || 'Operaciones',
+          company_scope: levelCompanyScope.trim() || 'Operación / General',
           hierarchy_rank: numericRank,
           color_hex: levelColor,
           description: levelDesc.trim() || null,
@@ -474,8 +494,8 @@
         await createAccessLevel({
           name: levelName.trim(),
           code: levelCode.trim() || undefined,
-          department: levelDepartment.trim() || 'ENSE',
-          company_scope: levelCompanyScope.trim() || 'Cablenet / ENSE',
+          department: levelDepartment.trim() || 'Operaciones',
+          company_scope: levelCompanyScope.trim() || 'Operación / General',
           hierarchy_rank: numericRank,
           color_hex: levelColor,
           description: levelDesc.trim() || null,
@@ -1579,6 +1599,8 @@
                         [def.key]: checked,
                         ...(def.key === 'can_edit_coverage_map' && checked ? { can_view_coverage_map: true } : {}),
                         ...(def.key === 'can_view_coverage_map' && !checked ? { can_edit_coverage_map: false } : {}),
+                        ...(def.key === 'can_export_field_visibility' && checked ? { can_view_field_visibility: true } : {}),
+                        ...(def.key === 'can_view_field_visibility' && !checked ? { can_export_field_visibility: false } : {}),
                       };
                     }}
                     class="mt-0.5 accent-[#0080FF]"
@@ -1646,6 +1668,42 @@
                 </label>
               {/each}
             </div>
+
+            {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_export_dashboard_excel')].filter(Boolean) as exportDef}
+              {#if exportDef}
+                {@const exportCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? (currentUser.hierarchy_rank >= 50))}
+                <div class="pl-4 pt-1">
+                  <label
+                    class={`px-2.5 py-1.5 rounded border flex items-start gap-2 transition-colors ${
+                      levelPerms.can_export_dashboard_excel && levelPerms.can_view_dashboard
+                        ? isDarkMode
+                          ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-100'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : isDarkMode
+                          ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                    } ${!levelPerms.can_view_dashboard || !exportCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(levelPerms.can_export_dashboard_excel) && Boolean(levelPerms.can_view_dashboard)}
+                      disabled={!levelPerms.can_view_dashboard || !exportCaller || Boolean(editingLevel?.is_system)}
+                      onchange={(ev) => {
+                        levelPerms = {
+                          ...levelPerms,
+                          can_export_dashboard_excel: (ev.currentTarget as HTMLInputElement).checked,
+                        };
+                      }}
+                      class="mt-0.5 accent-emerald-500"
+                    />
+                    <div class="min-w-0 leading-tight">
+                      <div class="font-semibold text-[11px]">{exportDef.label}</div>
+                      <div class="text-[9px] text-slate-400">{exportDef.desc}</div>
+                    </div>
+                  </label>
+                </div>
+              {/if}
+            {/each}
           </div>
 
           <!-- 3. Catálogos Maestros (Acceso y Creación por Sub-Catálogo) -->
@@ -1851,7 +1909,7 @@
               id="u-email"
               type="email"
               bind:value={uEmail}
-              placeholder="usuario@cablenet.hn"
+              placeholder="usuario@empresa.com"
               class={`w-full px-3 py-2 rounded-lg border outline-none ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
               }`}
@@ -1864,7 +1922,7 @@
               id="u-phone"
               type="text"
               bind:value={uPhone}
-              placeholder="+504 ..."
+              placeholder="+00 0000-0000"
               class={`w-full px-3 py-2 rounded-lg border outline-none ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
               }`}
@@ -1896,7 +1954,7 @@
               id="u-jobtitle"
               type="text"
               bind:value={uJobTitle}
-              placeholder="Ej. Oficial MCT SPS"
+              placeholder="Ej. Operador de Despacho"
               class={`w-full px-3 py-2 rounded-lg border outline-none ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
               }`}
@@ -1909,7 +1967,7 @@
               id="u-dept"
               type="text"
               bind:value={uDepartment}
-              placeholder="Operaciones / MCT"
+              placeholder="Operaciones / Centro de Control"
               class={`w-full px-3 py-2 rounded-lg border outline-none ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
               }`}
@@ -2037,7 +2095,7 @@
               Alcance de Sistemas Externos (Multisistema)
             </div>
             <p class="text-[11px] text-slate-400 mt-0.5">
-              Define de qué sistemas integrados (p. ej. JIREH, Multicables, etc.) puede consultar o importar órdenes este usuario.
+              Define de qué sistemas integrados (p. ej. CRM, ERP o sistema de tickets) puede consultar o importar órdenes este usuario.
             </p>
           </div>
 

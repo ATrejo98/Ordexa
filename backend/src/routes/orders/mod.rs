@@ -1,5 +1,6 @@
 mod dispatch;
 mod exclusions;
+mod field_visibility;
 mod imports;
 mod logs;
 mod queries;
@@ -15,6 +16,7 @@ pub use exclusions::{
     create_outside_ense_requests, delete_all_excluded_orders, delete_order,
     list_outside_ense_requests, reject_outside_ense_request, request_exclude_preview_orders,
 };
+pub use field_visibility::{export_field_visibility_excel, get_field_visibility};
 pub use imports::{
     batch_exclude_preview_orders, commit_import_orders, get_last_sweep, get_sweeps_by_system,
     import_orders, preview_import_orders,

@@ -65,6 +65,7 @@ import {
   updateJantrarStatus,
   updateOrderType,
   updateOrderTypeCategory,
+  updateOrderTypeUnifiedType,
   updatePriorityConfig,
   updateSector,
   updateSlaSettings,
@@ -345,6 +346,8 @@ export class CatalogsStore {
 
   // === ORDER TYPES, SUBCATEGORIES, SLA, PRIORITIES & WARRANTY RULES ===
   updatingCategoryTypeId = $state<string | null>(null);
+  updatingUnifiedTypeId = $state<string | null>(null);
+  unifiedTypeDrafts = $state<Record<string, string>>({});
   orderTypeSearch = $state<string>('');
   updatingTypeId = $state<string | null>(null);
   orderTypeSystemFilter = $state<Set<string>>(new Set());
@@ -588,14 +591,24 @@ export class CatalogsStore {
       )
     ).sort()
   );
+  unifiedTypeSuggestions = $derived<string[]>(
+    Array.from(
+      new Set(
+        this.orderTypes
+          .map((ot) => (ot.unified_type_name || '').trim())
+          .filter(Boolean)
+      )
+    ).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }))
+  );
   filteredOrderTypesForAdmin = $derived(
     this.orderTypes.filter((ot) => {
       if (this.orderTypeSearch.trim()) {
         const q = this.orderTypeSearch.toLowerCase();
         const matchName = ot.name.toLowerCase().includes(q);
         const matchCat = (ot.operation_category || '').toLowerCase().includes(q);
+        const matchUnified = (ot.unified_type_name || '').toLowerCase().includes(q);
         const matchSys = (ot.source_systems || '').toLowerCase().includes(q);
-        if (!matchName && !matchCat && !matchSys) return false;
+        if (!matchName && !matchCat && !matchUnified && !matchSys) return false;
       }
       const sysTags = (ot.source_systems || 'JIREH')
         .split(',')
@@ -651,10 +664,16 @@ export class CatalogsStore {
   );
   technicianOptions = $derived<FilterOption[]>([
     { id: 'UNASSIGNED', label: 'Sin Asignar', sublabel: 'Pendiente' },
+    {
+      id: 'CON_ORIGEN_SIN_JANTRAR',
+      label: 'Con técnico en sistema (Sin ORDEXA)',
+      sublabel: 'Por asignar',
+      color: '#F59E0B',
+    },
     ...this.technicians.map((t) => ({
       id: t.id,
       label: t.full_name,
-      sublabel: t.code || undefined,
+      sublabel: `${t.active_orders_count ?? 0} OT`,
     })),
   ]);
   companyOptions = $derived<FilterOption[]>(
@@ -2416,6 +2435,47 @@ export class CatalogsStore {
       appSession.showNotification(e.message, 'error', 'Error al actualizar subclasificación');
     } finally {
       this.updatingCategoryTypeId = null;
+    }
+  };
+
+  setUnifiedTypeDraft = (id: string, value: string): void => {
+    this.unifiedTypeDrafts = { ...this.unifiedTypeDrafts, [id]: value };
+  };
+
+  handleSaveUnifiedType = async (ot: OrderTypeConfig, rawValue: string): Promise<void> => {
+    const cleanNext = rawValue.trim() || null;
+    const currentVal = ot.unified_type_name?.trim() || null;
+    if (cleanNext === currentVal) {
+      if (ot.id in this.unifiedTypeDrafts) {
+        const nextDrafts = { ...this.unifiedTypeDrafts };
+        delete nextDrafts[ot.id];
+        this.unifiedTypeDrafts = nextDrafts;
+      }
+      return;
+    }
+    this.updatingUnifiedTypeId = ot.id;
+    try {
+      const updated = await updateOrderTypeUnifiedType(ot.id, cleanNext);
+      this.orderTypes = this.orderTypes.map((t) =>
+        t.id === ot.id
+          ? { ...updated, source_systems: t.source_systems, orders_count: t.orders_count }
+          : t
+      );
+      const nextDrafts = { ...this.unifiedTypeDrafts };
+      delete nextDrafts[ot.id];
+      this.unifiedTypeDrafts = nextDrafts;
+      appSession.showNotification(
+        cleanNext
+          ? `"${ot.name}" homologado bajo "${cleanNext}" en ORDEXA.`
+          : `Se limpió la agrupación unificada para "${ot.name}".`,
+        'success',
+        'Tipo Unificado ORDEXA'
+      );
+      emitDomainEvent('dashboard:reload');
+    } catch (e: any) {
+      appSession.showNotification(e.message, 'error', 'Error al guardar tipo unificado');
+    } finally {
+      this.updatingUnifiedTypeId = null;
     }
   };
 

@@ -66,7 +66,7 @@ pub fn get_standard_target_fields() -> Vec<TargetFieldDefinition> {
             description: "Nombre de la sucursal, ciudad o base donde se ejecutará el trabajo".to_string(),
             category: "ubicacion".to_string(),
             is_required: true,
-            example_hint: "Ej: SAN PEDRO SULA, CHOLOMA, TEGUCIGALPA".to_string(),
+            example_hint: "Ej: SEDE NORTE, SEDE CENTRAL, SEDE SUR".to_string(),
         },
         TargetFieldDefinition {
             key: "sequential".to_string(),

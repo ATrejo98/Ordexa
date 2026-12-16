@@ -27,6 +27,7 @@
   appCoordinator.init();
 
   const loadOrdersControlView = () => import('./lib/views/OrdersControlView.svelte');
+  const loadFieldVisibilityView = () => import('./lib/views/FieldVisibilityView.svelte');
   const loadDashboardAnalyticsView = () => import('./lib/views/DashboardAnalyticsView.svelte');
   const loadImportWorkflowView = () => import('./lib/views/ImportWorkflowView.svelte');
   const loadCatalogsAdminView = () => import('./lib/views/CatalogsAdminView.svelte');
@@ -73,7 +74,11 @@
     const view = appSession.activeView;
     if (view !== lastAutoExpandedView) {
       lastAutoExpandedView = view;
-      const inControlCenter = view === 'orders' || view === 'technicians' || view === 'map';
+      const inControlCenter =
+        view === 'orders' ||
+        view === 'technicians' ||
+        view === 'field_visibility' ||
+        view === 'map';
       appSession.isControlCenterExpanded = inControlCenter;
       appSession.isAdminExpanded = view === 'catalogs';
     }
@@ -468,7 +473,7 @@
     <TopHeaderBar bind:themeMenuRef bind:accountMenuRef bind:alertsBellRef />
 
     <!-- ÁREA DE CONTENIDO -->
-    <div class={`flex-1 ${appSession.activeView === 'orders' || appSession.activeView === 'map' ? 'overflow-hidden p-3 flex flex-col' : 'overflow-auto p-5'}`}>
+    <div class={`flex-1 ${appSession.activeView === 'orders' || appSession.activeView === 'map' || appSession.activeView === 'field_visibility' ? 'overflow-hidden p-3 flex flex-col' : 'overflow-auto p-5'}`}>
       
       {#if appSession.errorMsg}
         <div class={`mb-3 flex-shrink-0 rounded-lg p-3 flex items-start gap-3 border ${appSession.isDarkMode ? 'bg-rose-950/40 border-rose-600/40 text-rose-200' : 'bg-rose-50 border-rose-300 text-rose-900'}`}>
@@ -486,6 +491,17 @@
           chunkKey="orders-control"
           loader={loadOrdersControlView}
           label="Centro de Control de Trabajo"
+          isDarkMode={appSession.isDarkMode}
+          sessionGeneration={appSession.sessionGeneration}
+          componentProps={{}}
+        />
+      {/if}
+
+      {#if appSession.activeView === 'field_visibility' && appSession.canViewFieldVisibility}
+        <LazyView
+          chunkKey="field-visibility"
+          loader={loadFieldVisibilityView}
+          label="Visibilidad en Campo"
           isDarkMode={appSession.isDarkMode}
           sessionGeneration={appSession.sessionGeneration}
           componentProps={{}}
