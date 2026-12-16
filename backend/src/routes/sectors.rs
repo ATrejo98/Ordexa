@@ -2058,7 +2058,7 @@ pub async fn get_map_overview(
             sec.id AS sector_id,
             sec.name AS sector_name,
             sec.color_hex AS sector_color,
-            (({pin_scope_cond}) AND ({pin_base_cond})) AS include_pin
+            COALESCE(({pin_scope_cond}) AND ({pin_base_cond}), FALSE) AS include_pin
         FROM colonia_locations cl
         LEFT JOIN bases cb ON cb.id = cl.base_id
         LEFT JOIN jireh_colonia_sectors jcs ON UPPER(TRIM(jcs.colonia_name)) = UPPER(TRIM(cl.colonia_name))

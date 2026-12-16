@@ -38,7 +38,11 @@ fn request_is_https_proxied(request: &Request<Body>) -> bool {
         .unwrap_or(false)
 }
 
-fn apply_common_security_headers(headers: &mut HeaderMap, is_https_proxied: bool) {
+fn apply_common_security_headers(
+    headers: &mut HeaderMap,
+    is_https_proxied: bool,
+    referrer_policy: &'static str,
+) {
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -46,7 +50,7 @@ fn apply_common_security_headers(headers: &mut HeaderMap, is_https_proxied: bool
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::HeaderName::from_static("referrer-policy"),
-        HeaderValue::from_static("no-referrer"),
+        HeaderValue::from_static(referrer_policy),
     );
     headers.insert(
         header::HeaderName::from_static("permissions-policy"),
@@ -61,7 +65,7 @@ fn apply_common_security_headers(headers: &mut HeaderMap, is_https_proxied: bool
 }
 
 fn apply_api_security_headers(headers: &mut HeaderMap, is_https_proxied: bool) {
-    apply_common_security_headers(headers, is_https_proxied);
+    apply_common_security_headers(headers, is_https_proxied, "no-referrer");
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
@@ -107,7 +111,8 @@ async fn spa_fallback_guard_and_headers_middleware(
     let is_hashed_asset = is_ok && !is_html && path.starts_with("/assets/");
 
     let headers = response.headers_mut();
-    apply_common_security_headers(headers, is_https_proxied);
+    // La SPA necesita enviar al menos el origen a servidores externos de mapas (OSM tile policy).
+    apply_common_security_headers(headers, is_https_proxied, "strict-origin-when-cross-origin");
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(SPA_CONTENT_SECURITY_POLICY),
@@ -357,7 +362,14 @@ mod tests {
             api_res.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(),
             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
         );
-        assert_eq!(api_res.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+        assert_eq!(
+            api_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+        assert_eq!(
+            api_res.headers().get("referrer-policy").unwrap(),
+            "no-referrer"
+        );
 
         // 2) Rutas /api inexistentes NO deben caer al index.html de la SPA
         let api_404 = client.get(format!("{}/api/ruta-inexistente", base)).send().await.unwrap();
@@ -367,10 +379,14 @@ mod tests {
             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
         );
 
-        // 3) Raíz y fallback SPA entregan index.html con CSP propia y sin cache permanente
+        // 3) Raíz y fallback SPA entregan index.html con CSP propia, sin cache permanente y Referrer-Policy compatible con OSM
         let root_res = client.get(format!("{}/", base)).send().await.unwrap();
         assert_eq!(root_res.status(), StatusCode::OK);
         assert_eq!(root_res.headers().get(header::CACHE_CONTROL).unwrap(), "no-cache");
+        assert_eq!(
+            root_res.headers().get("referrer-policy").unwrap(),
+            "strict-origin-when-cross-origin"
+        );
         assert!(
             root_res
                 .headers()

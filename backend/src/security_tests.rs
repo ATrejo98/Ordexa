@@ -4980,6 +4980,7 @@ async fn map_order_type_filters_auto_sectorization_and_point_locator() {
     let col_in_a = format!("COL_MAPA_IN_{}", tag);
     let col_far_a = format!("COL_MAPA_FAR_{}", tag);
     let col_other_b = format!("COL_MAPA_B_{}", tag);
+    let col_null_base = format!("COL_MAPA_NULL_{}", tag);
     let ot_rep = format!("AVERIA_MAP_{}", tag);
     let ot_inst = format!("INSTAL_MAP_{}", tag);
     let cust_prefix = format!("MP{}", tag);
@@ -5050,15 +5051,16 @@ async fn map_order_type_filters_auto_sectorization_and_point_locator() {
         .await
         .map_err(|e| e.to_string())?;
 
-        // Pines geolocalizados previos a crear el sector poligonal
+        // Pines geolocalizados previos a crear el sector poligonal (incluyendo un pin sin base asignada para validar no-NULL en include_pin)
         sqlx::query(
-            "INSERT INTO colonia_locations (colonia_name, base_id, latitude, longitude, source) VALUES ($1, $2, 15.5050, -87.9720, 'MANUAL'), ($3, $2, 15.5250, -87.9720, 'MANUAL'), ($4, $5, 15.5060, -87.9710, 'MANUAL')",
+            "INSERT INTO colonia_locations (colonia_name, base_id, latitude, longitude, source) VALUES ($1, $2, 15.5050, -87.9720, 'MANUAL'), ($3, $2, 15.5250, -87.9720, 'MANUAL'), ($4, $5, 15.5060, -87.9710, 'MANUAL'), ($6, NULL, 15.5350, -87.9750, 'NOMINATIM')",
         )
         .bind(&col_in_a)
         .bind(base_a)
         .bind(&col_far_a)
         .bind(&col_other_b)
         .bind(base_b)
+        .bind(&col_null_base)
         .execute(&pool)
         .await
         .map_err(|e| e.to_string())?;
@@ -5159,6 +5161,18 @@ async fn map_order_type_filters_auto_sectorization_and_point_locator() {
         if sec_entry["total_orders"].as_i64() != Some(1) {
             return Err(format!("Filtro operation_categories=REPARACION debió dejar 1 OT en sector: {}", sec_entry));
         }
+        let pins = ov_json["colonia_pins"]
+            .as_array()
+            .ok_or("colonia_pins faltante en map/overview")?;
+        if pins
+            .iter()
+            .any(|p| p["colonia_name"].as_str() == Some(col_null_base.as_str()))
+        {
+            return Err(format!(
+                "Usuario restringido por base no debe ver pin sin base asignada: {}",
+                ov_json
+            ));
+        }
 
         // 3) GET /api/map/locate-point -> detecta sector, calcula distancias y aisla por base
         let (st_loc_unauth, _, _) = http_req(addr, "GET", "/api/map/locate-point?lat=15.5050&lng=-87.9720", None, &[], None).await;
@@ -5218,11 +5232,11 @@ async fn map_order_type_filters_auto_sectorization_and_point_locator() {
         .execute(&pool)
         .await;
     let _ = sqlx::query("DELETE FROM jireh_colonia_sectors WHERE UPPER(TRIM(colonia_name)) = ANY($1)")
-        .bind(vec![col_in_a.clone(), col_far_a.clone(), col_other_b.clone()])
+        .bind(vec![col_in_a.clone(), col_far_a.clone(), col_other_b.clone(), col_null_base.clone()])
         .execute(&pool)
         .await;
     let _ = sqlx::query("DELETE FROM colonia_locations WHERE UPPER(TRIM(colonia_name)) = ANY($1)")
-        .bind(vec![col_in_a, col_far_a, col_other_b])
+        .bind(vec![col_in_a, col_far_a, col_other_b, col_null_base])
         .execute(&pool)
         .await;
     let _ = sqlx::query("DELETE FROM sectors WHERE name = $1")
