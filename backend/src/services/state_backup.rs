@@ -103,7 +103,7 @@ pub struct BackupTechnician {
     pub id: Uuid,
     pub code: Option<String>,
     pub full_name: String,
-    pub base_id: Uuid,
+    pub base_id: Option<Uuid>,
     pub contractor_id: Option<Uuid>,
     pub phone: Option<String>,
     pub is_active: bool,

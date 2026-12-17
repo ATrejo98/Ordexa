@@ -86,7 +86,7 @@ pub async fn list_technicians(
             t.created_at,
             t.updated_at
         FROM technicians t
-        JOIN bases b ON b.id = t.base_id
+        LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
         LEFT JOIN sched_agg sa ON sa.tech_id = t.id
         LEFT JOIN jireh_agg ja ON ja.tech_id = t.id
@@ -116,10 +116,17 @@ pub async fn create_technician(
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
-    if !auth_user.can_access_base(Some(payload.base_id)) {
+    if let Some(bid) = payload.base_id {
+        if !auth_user.can_access_base(Some(bid)) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "No tienes acceso a la base seleccionada para registrar este técnico.".to_string(),
+            ));
+        }
+    } else if !auth_user.all_bases {
         return Err((
             StatusCode::FORBIDDEN,
-            "No tienes acceso a la base seleccionada para registrar este técnico.".to_string(),
+            "Debes asignar una base operativa dentro de tu alcance para registrar este técnico.".to_string(),
         ));
     }
 
@@ -188,7 +195,7 @@ pub async fn create_technician(
             0::int8 AS total_orders_count,
             i.created_at, i.updated_at
         FROM inserted i
-        JOIN bases b ON b.id = i.base_id
+        LEFT JOIN bases b ON b.id = i.base_id
         LEFT JOIN contractors c ON c.id = i.contractor_id
         "#,
     )
@@ -206,7 +213,7 @@ pub async fn create_technician(
         "Se registró el técnico '{}' (DNI {}) en base '{}'.",
         new_tech.full_name,
         new_tech.code.as_deref().unwrap_or("N/A"),
-        new_tech.base_name.as_deref().unwrap_or("Sin Base")
+        new_tech.base_name.as_deref().unwrap_or("Sin Base Asignada")
     );
     crate::audit::log_actor_event_tx(
         &mut tx,
@@ -216,7 +223,7 @@ pub async fn create_technician(
             action_type: "TECNICO_CREADO",
             title: "Técnico registrado",
             details: Some(&details),
-            base_id: Some(new_tech.base_id),
+            base_id: new_tech.base_id,
             target_label: Some(&new_tech.full_name),
             after_data: Some(serde_json::json!({
                 "id": new_tech.id,
@@ -247,7 +254,7 @@ pub async fn delete_technician(
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
-    let tech_meta = sqlx::query_as::<_, (Option<String>, String, Uuid)>(
+    let tech_meta = sqlx::query_as::<_, (Option<String>, String, Option<Uuid>)>(
         "SELECT code, full_name, base_id FROM technicians WHERE id = $1"
     )
     .bind(id)
@@ -257,7 +264,7 @@ pub async fn delete_technician(
 
     if !auth_user.all_bases
         && let Some((_, _, bid)) = &tech_meta
-            && !auth_user.can_access_base(Some(*bid)) {
+            && !auth_user.can_access_base(*bid) {
                 return Err((StatusCode::FORBIDDEN, "No tienes acceso a la base de este técnico.".to_string()));
             }
 
@@ -319,7 +326,7 @@ pub async fn delete_technician(
                 action_type: "TECNICO_ELIMINADO",
                 title: "Técnico eliminado",
                 details: Some(&details),
-                base_id: Some(base_id),
+                base_id,
                 target_label: Some(&full_name),
                 before_data: Some(serde_json::json!({
                     "id": id,
@@ -351,7 +358,7 @@ pub async fn update_technician(
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
-    let before_tech = sqlx::query_as::<_, (Option<String>, String, Uuid, Option<Uuid>, Option<String>)>(
+    let before_tech = sqlx::query_as::<_, (Option<String>, String, Option<Uuid>, Option<Uuid>, Option<String>)>(
         "SELECT code, full_name, base_id, contractor_id, default_category_code FROM technicians WHERE id = $1"
     )
     .bind(id)
@@ -360,9 +367,16 @@ pub async fn update_technician(
     .map_err(|e| crate::errors::db_err("update_technician lookup", e))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
 
+    let clear_base = payload.clear_base.unwrap_or(false) && payload.base_id.is_none();
     if !auth_user.all_bases {
-        if !auth_user.can_access_base(Some(before_tech.2)) {
+        if !auth_user.can_access_base(before_tech.2) {
             return Err((StatusCode::FORBIDDEN, "No tienes acceso a la base de este técnico.".to_string()));
+        }
+        if clear_base {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Solo los usuarios con acceso a todas las bases pueden desvincular un técnico de su base.".to_string(),
+            ));
         }
         if let Some(new_bid) = payload.base_id
             && !auth_user.can_access_base(Some(new_bid)) {
@@ -434,11 +448,11 @@ pub async fn update_technician(
             SET code = $1, 
                 full_name = $2, 
                 contractor_id = $3,
-                base_id = COALESCE($4, base_id),
-                phone = COALESCE($5, phone),
-                default_category_code = $6,
+                base_id = CASE WHEN $4 THEN NULL ELSE COALESCE($5, base_id) END,
+                phone = COALESCE($6, phone),
+                default_category_code = $7,
                 updated_at = NOW()
-            WHERE id = $7
+            WHERE id = $8
             RETURNING id, code, full_name, base_id, contractor_id, phone, default_category_code, is_active, created_at, updated_at
         )
         SELECT 
@@ -476,7 +490,7 @@ pub async fn update_technician(
             ) AS total_orders_count,
             u.created_at, u.updated_at
         FROM updated u
-        JOIN bases b ON b.id = u.base_id
+        LEFT JOIN bases b ON b.id = u.base_id
         LEFT JOIN contractors c ON c.id = u.contractor_id
         "#,
         wo_scope, wo_scope, wo_scope
@@ -485,6 +499,7 @@ pub async fn update_technician(
         .bind(&dni)
         .bind(&name)
         .bind(contractor_id)
+        .bind(clear_base)
         .bind(payload.base_id)
         .bind(payload.phone)
         .bind(default_cat)
@@ -502,7 +517,7 @@ pub async fn update_technician(
             action_type: "TECNICO_EDITADO",
             title: "Técnico actualizado",
             details: Some(&details),
-            base_id: Some(updated_tech.base_id),
+            base_id: updated_tech.base_id,
             target_label: Some(&updated_tech.full_name),
             before_data: Some(serde_json::json!({
                 "code": &before_tech.0,
@@ -524,6 +539,127 @@ pub async fn update_technician(
     .await?;
 
     tx.commit().await.map_err(|e| crate::errors::db_err("update_technician commit", e))?;
+
+    Ok(Json(updated_tech))
+}
+
+pub async fn unlink_technician_base(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Technician>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_catalog_technicians",
+        "No tienes permiso para desvincular técnicos en Catálogos Maestros.",
+    )?;
+    if !auth_user.all_bases {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Solo los usuarios con acceso a todas las bases pueden desvincular un técnico de su base.".to_string(),
+        ));
+    }
+    let pool = crate::db::require_pool(&pool)?;
+
+    let before_tech = sqlx::query_as::<_, (Option<String>, String, Option<Uuid>)>(
+        "SELECT code, full_name, base_id FROM technicians WHERE id = $1"
+    )
+    .bind(id)
+    .fetch_optional(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("unlink_technician_base lookup", e))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
+
+    let mut tx = pool.begin().await.map_err(|e| crate::errors::db_err("unlink_technician_base begin tx", e))?;
+
+    let wo_scope = format!(
+        "{} {}",
+        auth_user.sql_base_scope_clause("wo.base_id"),
+        auth_user.sql_system_scope_clause("wo.source_system")
+    );
+    let unlink_sql = format!(
+        r#"
+        WITH updated AS (
+            UPDATE technicians
+            SET base_id = NULL,
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING id, code, full_name, base_id, contractor_id, phone, default_category_code, is_active, created_at, updated_at
+        )
+        SELECT
+            u.id, u.code, u.full_name, u.base_id, b.name AS base_name,
+            u.contractor_id, c.name AS contractor_name, u.phone, u.is_active,
+            u.default_category_code,
+            COALESCE(
+                (SELECT COUNT(*)
+                 FROM work_orders wo
+                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
+                 WHERE (wo.scheduled_technician_id = u.id
+                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
+                   AND UPPER(COALESCE(wo.jireh_official_status, '')) NOT IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO')
+                   AND (ms.is_final IS FALSE OR ms.is_final IS NULL)
+                   {}),
+                0
+            ) AS active_orders_count,
+            COALESCE(
+                (SELECT COUNT(*)
+                 FROM work_orders wo
+                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
+                 WHERE (wo.scheduled_technician_id = u.id
+                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
+                   AND (UPPER(COALESCE(wo.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO') OR ms.code = 'CERRADA_CONFIRMADA')
+                   {}),
+                0
+            ) AS completed_orders_count,
+            COALESCE(
+                (SELECT COUNT(*)
+                 FROM work_orders wo
+                 WHERE (wo.scheduled_technician_id = u.id
+                    OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
+                   {}),
+                0
+            ) AS total_orders_count,
+            u.created_at, u.updated_at
+        FROM updated u
+        LEFT JOIN bases b ON b.id = u.base_id
+        LEFT JOIN contractors c ON c.id = u.contractor_id
+        "#,
+        wo_scope, wo_scope, wo_scope
+    );
+
+    let updated_tech = sqlx::query_as::<_, Technician>(&unlink_sql)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("unlink_technician_base update", e))?;
+
+    let details = format!(
+        "Se desvinculó al técnico '{}' (DNI {}) de su base operativa.",
+        updated_tech.full_name,
+        updated_tech.code.as_deref().unwrap_or("N/A")
+    );
+    crate::audit::log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        crate::audit::ActivityEvent {
+            module: "CATALOGOS",
+            action_type: "TECNICO_BASE_DESVINCULADA",
+            title: "Técnico desvinculado de base",
+            details: Some(&details),
+            base_id: before_tech.2,
+            target_label: Some(&updated_tech.full_name),
+            before_data: Some(serde_json::json!({
+                "base_id": before_tech.2,
+            })),
+            after_data: Some(serde_json::json!({
+                "base_id": serde_json::Value::Null,
+            })),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    tx.commit().await.map_err(|e| crate::errors::db_err("unlink_technician_base commit", e))?;
 
     Ok(Json(updated_tech))
 }
@@ -557,8 +693,11 @@ pub async fn list_jireh_technician_mappings(
             SELECT
                 wo.jireh_official_tech AS jireh_tech_name,
                 COUNT(*)::int8 AS orders_count,
-                STRING_AGG(DISTINCT COALESCE(wo.source_system, 'JIREH'), ', ') AS source_systems
+                STRING_AGG(DISTINCT COALESCE(wo.source_system, 'JIREH'), ', ') AS source_systems,
+                STRING_AGG(DISTINCT wo_b.id::text, ',') FILTER (WHERE wo_b.id IS NOT NULL) AS origin_base_ids,
+                STRING_AGG(DISTINCT COALESCE(NULLIF(TRIM(wo_b.code), ''), wo_b.name), ', ') FILTER (WHERE wo_b.id IS NOT NULL) AS origin_base_names
             FROM work_orders wo
+            LEFT JOIN bases wo_b ON wo_b.id = wo.base_id
             WHERE wo.jireh_official_tech IS NOT NULL
               AND TRIM(wo.jireh_official_tech) != ''
               {}
@@ -571,10 +710,16 @@ pub async fn list_jireh_technician_mappings(
             jtm.technician_id,
             t.full_name AS technician_name,
             c.name AS contractor_name,
+            t.base_id,
+            b.name AS base_name,
+            b.code AS base_code,
+            wo_agg.origin_base_ids,
+            wo_agg.origin_base_names,
             wo_agg.source_systems
         FROM wo_agg
         LEFT JOIN jireh_technician_mappings jtm ON jtm.jireh_tech_name = wo_agg.jireh_tech_name
         LEFT JOIN technicians t ON t.id = jtm.technician_id
+        LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
         WHERE NOT ({})
         ORDER BY (jtm.id IS NULL) DESC, wo_agg.orders_count DESC, wo_agg.jireh_tech_name ASC
@@ -605,7 +750,7 @@ pub async fn save_jireh_technician_mapping(
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
-    let tech_meta = sqlx::query_as::<_, (Uuid, String)>(
+    let tech_meta = sqlx::query_as::<_, (Option<Uuid>, String)>(
         "SELECT base_id, full_name FROM technicians WHERE id = $1"
     )
     .bind(payload.technician_id)
@@ -614,7 +759,7 @@ pub async fn save_jireh_technician_mapping(
     .map_err(|e| crate::errors::db_err("save_jireh_technician_mapping lookup", e))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
 
-    if !auth_user.all_bases && !auth_user.can_access_base(Some(tech_meta.0)) {
+    if !auth_user.all_bases && !auth_user.can_access_base(tech_meta.0) {
         return Err((StatusCode::FORBIDDEN, "No tienes acceso a la base de este técnico.".to_string()));
     }
 
@@ -649,7 +794,7 @@ pub async fn save_jireh_technician_mapping(
             action_type: "TECNICO_HOMOLOGADO",
             title: "Técnico externo homologado",
             details: Some(&details),
-            base_id: Some(tech_meta.0),
+            base_id: tech_meta.0,
             target_label: Some(jireh_tech_name),
             after_data: Some(serde_json::json!({
                 "mapping_id": mapping.id,
@@ -847,12 +992,12 @@ pub async fn get_technicians_realtime_tracking(
                 t.phone,
                 t.is_active,
                 t.base_id,
-                b.name AS base_name,
+                COALESCE(b.name, 'Sin Base Asignada') AS base_name,
                 b.code AS base_code,
                 t.contractor_id,
                 COALESCE(c.name, 'Empresa Propia') AS contractor_name
             FROM technicians t
-            JOIN bases b ON b.id = t.base_id
+            LEFT JOIN bases b ON b.id = t.base_id
             LEFT JOIN contractors c ON c.id = t.contractor_id
             WHERE t.is_active = TRUE
               AND ($3::text IS NULL OR (t.full_name ILIKE $3 OR t.code ILIKE $3))
@@ -1100,13 +1245,13 @@ pub async fn get_technician_orders(
     let pool = crate::db::require_pool(&pool)?;
 
     if !auth_user.all_bases {
-        let tech_bid = sqlx::query_scalar::<_, Uuid>("SELECT base_id FROM technicians WHERE id = $1")
+        let tech_bid = sqlx::query_scalar::<_, Option<Uuid>>("SELECT base_id FROM technicians WHERE id = $1")
             .bind(id)
             .fetch_optional(pool.as_ref())
             .await
             .map_err(|e| crate::errors::db_err("get_technician_orders check base", e))?
             .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
-        if !auth_user.can_access_base(Some(tech_bid)) {
+        if !auth_user.can_access_base(tech_bid) {
             return Err((StatusCode::FORBIDDEN, "No tienes acceso a las órdenes de esta base.".to_string()));
         }
     }
@@ -1287,7 +1432,7 @@ struct TechAvailMetaRow {
     technician_id: Uuid,
     full_name: String,
     code: Option<String>,
-    base_id: Uuid,
+    base_id: Option<Uuid>,
     base_name: String,
     contractor_id: Option<Uuid>,
     contractor_name: Option<String>,
@@ -1334,7 +1479,7 @@ async fn query_technicians_daily_availability(
             t.full_name,
             t.code,
             t.base_id,
-            b.name AS base_name,
+            COALESCE(b.name, 'Sin Base Asignada') AS base_name,
             t.contractor_id,
             c.name AS contractor_name,
             COALESCE(c.allow_mixed_categories, TRUE) AS allow_mixed_categories,
@@ -1343,7 +1488,7 @@ async fn query_technicians_daily_availability(
             t.default_category_code,
             COALESCE(c.warranty_category_codes, '{{}}') AS warranty_category_codes
         FROM technicians t
-        JOIN bases b ON b.id = t.base_id
+        LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
         WHERE t.is_active = TRUE
           AND ($1::uuid IS NULL OR t.id = $1)
@@ -1727,13 +1872,13 @@ pub async fn set_technician_daily_role(
     let pool = crate::db::require_pool(&pool)?;
 
     if !auth_user.all_bases {
-        let tech_bid = sqlx::query_scalar::<_, Uuid>("SELECT base_id FROM technicians WHERE id = $1")
+        let tech_bid = sqlx::query_scalar::<_, Option<Uuid>>("SELECT base_id FROM technicians WHERE id = $1")
             .bind(id)
             .fetch_optional(pool.as_ref())
             .await
             .map_err(|e| crate::errors::db_err("get_technician_orders check base", e))?
             .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado".to_string()))?;
-        if !auth_user.can_access_base(Some(tech_bid)) {
+        if !auth_user.can_access_base(tech_bid) {
             return Err((StatusCode::FORBIDDEN, "No tienes acceso a la base de este técnico.".to_string()));
         }
     }
@@ -1743,7 +1888,7 @@ pub async fn set_technician_daily_role(
         .pop()
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado".to_string()))?;
 
-    if !auth_user.can_access_base(Some(current.base_id)) {
+    if !auth_user.can_access_base(current.base_id) {
         return Err((StatusCode::FORBIDDEN, "No tienes acceso a la base de este técnico.".to_string()));
     }
 
@@ -1834,7 +1979,7 @@ pub async fn set_technician_daily_role(
             action_type: "TECNICO_ROL_DIARIO",
             title: &title,
             details: Some(&details),
-            base_id: Some(current.base_id),
+            base_id: current.base_id,
             target_label: Some(&current.full_name),
             ..Default::default()
         },

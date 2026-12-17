@@ -7,7 +7,7 @@ pub struct Technician {
     pub id: Uuid,
     pub code: Option<String>,
     pub full_name: String,
-    pub base_id: Uuid,
+    pub base_id: Option<Uuid>,
     pub base_name: Option<String>,
     pub contractor_id: Option<Uuid>,
     pub contractor_name: Option<String>,
@@ -29,7 +29,7 @@ pub struct Technician {
 pub struct CreateTechnicianRequest {
     pub code: Option<String>,
     pub full_name: String,
-    pub base_id: Uuid,
+    pub base_id: Option<Uuid>,
     pub contractor_id: Option<Uuid>,
     pub phone: Option<String>,
     pub default_category_code: Option<String>,
@@ -41,6 +41,8 @@ pub struct UpdateTechnicianRequest {
     pub full_name: String,
     pub contractor_id: Option<Uuid>,
     pub base_id: Option<Uuid>,
+    #[serde(default)]
+    pub clear_base: Option<bool>,
     pub phone: Option<String>,
     pub default_category_code: Option<String>,
 }
@@ -111,7 +113,7 @@ pub struct TechnicianDailyAvailability {
     pub technician_id: Uuid,
     pub full_name: String,
     pub code: Option<String>,
-    pub base_id: Uuid,
+    pub base_id: Option<Uuid>,
     pub base_name: String,
     pub contractor_id: Option<Uuid>,
     pub contractor_name: Option<String>,
@@ -173,7 +175,7 @@ pub struct TechnicianOpsCardRow {
     pub full_name: String,
     pub phone: Option<String>,
     pub is_active: bool,
-    pub base_id: Uuid,
+    pub base_id: Option<Uuid>,
     pub base_name: String,
     pub base_code: Option<String>,
     pub contractor_id: Option<Uuid>,
@@ -192,7 +194,7 @@ pub struct TechnicianOpsCard {
     pub full_name: String,
     pub phone: Option<String>,
     pub is_active: bool,
-    pub base_id: Uuid,
+    pub base_id: Option<Uuid>,
     pub base_name: String,
     pub base_code: Option<String>,
     pub contractor_id: Option<Uuid>,
@@ -306,6 +308,16 @@ pub struct JirehTechnicianMappingView {
     pub technician_id: Option<Uuid>,
     pub technician_name: Option<String>,
     pub contractor_name: Option<String>,
+    #[sqlx(default)]
+    pub base_id: Option<Uuid>,
+    #[sqlx(default)]
+    pub base_name: Option<String>,
+    #[sqlx(default)]
+    pub base_code: Option<String>,
+    #[sqlx(default)]
+    pub origin_base_ids: Option<String>,
+    #[sqlx(default)]
+    pub origin_base_names: Option<String>,
     #[sqlx(default)]
     pub source_systems: Option<String>,
 }

@@ -752,7 +752,7 @@ export interface TechnicianDailyAvailability {
   technician_id: string;
   full_name: string;
   code: string | null;
-  base_id: string;
+  base_id: string | null;
   base_name: string;
   contractor_id: string | null;
   contractor_name: string | null;
@@ -781,7 +781,7 @@ export interface Technician {
   id: string;
   code: string | null;
   full_name: string;
-  base_id: string;
+  base_id: string | null;
   base_name: string | null;
   contractor_id: string | null;
   contractor_name: string | null;
@@ -823,7 +823,7 @@ export interface TechnicianOpsCard {
   full_name: string;
   phone: string | null;
   is_active: boolean;
-  base_id: string;
+  base_id: string | null;
   base_name: string;
   base_code: string | null;
   contractor_id: string | null;
@@ -1110,6 +1110,11 @@ export interface JirehTechnicianMappingView {
   technician_id?: string | null;
   technician_name?: string | null;
   contractor_name?: string | null;
+  base_id?: string | null;
+  base_name?: string | null;
+  base_code?: string | null;
+  origin_base_ids?: string | null;
+  origin_base_names?: string | null;
   source_systems?: string | null;
 }
 

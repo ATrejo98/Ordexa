@@ -1180,7 +1180,7 @@ export async function fetchTechnicians(): Promise<Technician[]> {
 export async function createTechnician(data: {
   full_name: string;
   code?: string;
-  base_id: string;
+  base_id?: string | null;
   contractor_id?: string;
   phone?: string;
   default_category_code?: string | null;
@@ -1215,7 +1215,8 @@ export async function updateTechnician(
     full_name: string;
     code: string;
     contractor_id: string;
-    base_id?: string;
+    base_id?: string | null;
+    clear_base?: boolean;
     phone?: string;
     default_category_code?: string | null;
   }
@@ -1228,6 +1229,18 @@ export async function updateTechnician(
     body: JSON.stringify(data),
   },
     'Error al actualizar técnico'
+  );
+
+  return res.json();
+}
+
+export async function unlinkTechnicianBase(id: string): Promise<Technician> {
+  const res = await fetch(
+    `${BASE_URL}/technicians/${id}/unlink-base`,
+    {
+      method: 'POST',
+    },
+    'Error al desvincular técnico de su base'
   );
 
   return res.json();

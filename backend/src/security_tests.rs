@@ -8187,3 +8187,340 @@ async fn db_0058_fresh_install_has_zero_jireh_or_branch_residues() {
         panic!("{}", e);
     }
 }
+
+#[tokio::test]
+async fn test_technician_base_unlink_and_mapping_bases() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+    let global_uname = format!("UNLINKGLOB{}", tag);
+    let scoped_uname = format!("UNLINSCOP{}", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: format!("UNLINKCUST{}", tag),
+        usernames: vec![global_uname.clone(), scoped_uname.clone()],
+        ..Default::default()
+    };
+
+    let test_res: Result<(), String> = async {
+        let base_a_code = format!("UA{}", &tag[..4]);
+        let base_b_code = format!("UB{}", &tag[..4]);
+        let base_a_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(&base_a_code)
+        .bind(format!("BASE UNLINK A {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let base_b_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(&base_b_code)
+        .bind(format!("BASE UNLINK B {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.extend([base_a_id, base_b_id]);
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ($1, TRUE) RETURNING id",
+        )
+        .bind(format!("EMP UNLINK {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.contractor_ids.push(contractor_id);
+
+        let ger_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let sup_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'SUPERVISOR_MCT' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+        let pw_hash = hash_password("ClaveUnlink2026!").map_err(|e| e.to_string())?;
+        let global_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Global Unlink', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&global_uname)
+        .bind(&pw_hash)
+        .bind(ger_role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let scoped_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, base_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Scoped Unlink', $2, $3, $4, FALSE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&scoped_uname)
+        .bind(&pw_hash)
+        .bind(sup_role_id)
+        .bind(base_a_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.extend([global_uid, scoped_uid]);
+
+        sqlx::query("INSERT INTO user_bases (user_id, base_id) VALUES ($1, $2)")
+            .bind(scoped_uid)
+            .bind(base_a_id)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let (global_tok, _) = create_user_session(&pool, global_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        let (scoped_tok, _) = create_user_session(&pool, scoped_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        // 1) Crear técnico en Base A
+        let (st_create, _, body_create) = http_req(
+            addr,
+            "POST",
+            "/api/technicians",
+            Some(&global_tok),
+            &[],
+            Some(
+                json!({
+                    "full_name": format!("TEC UNLINK {}", tag),
+                    "code": format!("DNI{}", tag),
+                    "base_id": base_a_id,
+                    "contractor_id": contractor_id,
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_create != StatusCode::OK {
+            return Err(format!("create_technician falló {}: {}", st_create, body_create));
+        }
+        let tech_json: Value = serde_json::from_str(&body_create).map_err(|e| e.to_string())?;
+        let tech_id = Uuid::parse_str(tech_json["id"].as_str().unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+        tracker.tech_ids.push(tech_id);
+
+        // Orden de prueba para verificar base en homologación y bloqueo de programación sin base
+        let ext_tech_name = format!("EXT TECH {}", tag);
+        let (wo_id, wo_version): (Uuid, i32) = sqlx::query_as(
+            "INSERT INTO work_orders (customer_code, order_type, jireh_official_status, jireh_official_tech, base_id, source_system) VALUES ($1, 'INSTALACION', 'PENDIENTE', $2, $3, 'JIREH_SPS') RETURNING id, version",
+        )
+        .bind(format!("{}01", tracker.cust_prefix))
+        .bind(&ext_tech_name)
+        .bind(base_b_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.wo_ids.push(wo_id);
+
+        // Homologar técnico externo -> técnico oficial
+        let (st_map, _, body_map) = http_req(
+            addr,
+            "POST",
+            "/api/technicians/jireh-mappings",
+            Some(&global_tok),
+            &[],
+            Some(
+                json!({
+                    "jireh_tech_name": ext_tech_name,
+                    "technician_id": tech_id,
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_map != StatusCode::OK {
+            return Err(format!("save_jireh_technician_mapping falló {}: {}", st_map, body_map));
+        }
+
+        // Verificar que jireh-mappings incluye base del técnico y bases de origen de OTs
+        let (st_list_map, _, body_list_map) = http_req(
+            addr,
+            "GET",
+            "/api/technicians/jireh-mappings",
+            Some(&global_tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_list_map != StatusCode::OK {
+            return Err(format!("list_jireh_technician_mappings falló {}", st_list_map));
+        }
+        let mappings: Vec<Value> = serde_json::from_str(&body_list_map).map_err(|e| e.to_string())?;
+        let found = mappings
+            .iter()
+            .find(|m| m["jireh_tech_name"].as_str() == Some(ext_tech_name.as_str()))
+            .ok_or_else(|| "No apareció el mapeo creado en jireh-mappings".to_string())?;
+        if found["base_id"].as_str() != Some(&base_a_id.to_string())
+            || found["base_code"].as_str() != Some(&base_a_code)
+            || !found["origin_base_names"].as_str().unwrap_or("").contains(&base_b_code)
+        {
+            return Err(format!("Metadatos de base incompletos en jireh-mappings: {}", found));
+        }
+
+        // 2) No se puede eliminar Base A mientras tenga técnico asignado
+        let (st_del_blocked, _, _) = http_req(
+            addr,
+            "DELETE",
+            &format!("/api/bases/{}", base_a_id),
+            Some(&global_tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_del_blocked != StatusCode::BAD_REQUEST {
+            return Err(format!("Eliminar base con técnico debía dar 400, obtuvo {}", st_del_blocked));
+        }
+
+        // 3) Usuario restringido a Base A NO puede desvincular técnico de su base (403)
+        let (st_scoped_unlink, _, _) = http_req(
+            addr,
+            "POST",
+            &format!("/api/technicians/{}/unlink-base", tech_id),
+            Some(&scoped_tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_scoped_unlink != StatusCode::FORBIDDEN {
+            return Err(format!("Usuario no global debía recibir 403 al desvincular base, obtuvo {}", st_scoped_unlink));
+        }
+
+        // 4) Admin global desvincula técnico de Base A -> base_id null -> Base A ya se puede eliminar
+        let (st_unlink, _, body_unlink) = http_req(
+            addr,
+            "POST",
+            &format!("/api/technicians/{}/unlink-base", tech_id),
+            Some(&global_tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_unlink != StatusCode::OK {
+            return Err(format!("unlink_technician_base falló {}: {}", st_unlink, body_unlink));
+        }
+        let unlinked_json: Value = serde_json::from_str(&body_unlink).map_err(|e| e.to_string())?;
+        if !unlinked_json["base_id"].is_null() {
+            return Err(format!("Se esperaba base_id null tras desvincular: {}", unlinked_json));
+        }
+
+        // Mover usuario de prueba fuera de Base A antes de eliminar Base A
+        sqlx::query("DELETE FROM user_bases WHERE user_id = $1")
+            .bind(scoped_uid)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("UPDATE users SET base_id = $2 WHERE id = $1")
+            .bind(scoped_uid)
+            .bind(base_b_id)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let (st_del_ok, _, body_del_ok) = http_req(
+            addr,
+            "DELETE",
+            &format!("/api/bases/{}", base_a_id),
+            Some(&global_tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_del_ok != StatusCode::NO_CONTENT {
+            return Err(format!("Base A debía poderse eliminar tras desvincular técnico ({}): {}", st_del_ok, body_del_ok));
+        }
+
+        // 5) Programar una OT a un técnico desvinculado de base debe rechazarse con 400
+        let (st_sched, _, body_sched) = http_req(
+            addr,
+            "POST",
+            "/api/orders/batch-schedule",
+            Some(&global_tok),
+            &[],
+            Some(
+                json!({
+                    "order_ids": [wo_id],
+                    "scheduled_date": "2026-12-20",
+                    "scheduled_technician_id": tech_id,
+                    "notes": "Prueba técnico sin base",
+                    "expected_versions": { wo_id.to_string(): wo_version },
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_sched != StatusCode::BAD_REQUEST {
+            return Err(format!("Programar técnico sin base debía dar 400, obtuvo {} ({})", st_sched, body_sched));
+        }
+
+        // 6) Reasignar técnico a Base B via PUT update_technician y luego limpiar via clear_base=true
+        let (st_reassign, _, body_reassign) = http_req(
+            addr,
+            "PUT",
+            &format!("/api/technicians/{}", tech_id),
+            Some(&global_tok),
+            &[],
+            Some(
+                json!({
+                    "full_name": format!("TEC UNLINK {}", tag),
+                    "code": format!("DNI{}", tag),
+                    "contractor_id": contractor_id,
+                    "base_id": base_b_id,
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_reassign != StatusCode::OK {
+            return Err(format!("Reasignar base por PUT falló {}: {}", st_reassign, body_reassign));
+        }
+        let reassigned: Value = serde_json::from_str(&body_reassign).map_err(|e| e.to_string())?;
+        if reassigned["base_id"].as_str() != Some(&base_b_id.to_string()) {
+            return Err(format!("Base B no se guardó en PUT: {}", reassigned));
+        }
+
+        let (st_clear, _, body_clear) = http_req(
+            addr,
+            "PUT",
+            &format!("/api/technicians/{}", tech_id),
+            Some(&global_tok),
+            &[],
+            Some(
+                json!({
+                    "full_name": format!("TEC UNLINK {}", tag),
+                    "code": format!("DNI{}", tag),
+                    "contractor_id": contractor_id,
+                    "base_id": serde_json::Value::Null,
+                    "clear_base": true,
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_clear != StatusCode::OK {
+            return Err(format!("clear_base=true en PUT falló {}: {}", st_clear, body_clear));
+        }
+        let cleared: Value = serde_json::from_str(&body_clear).map_err(|e| e.to_string())?;
+        if !cleared["base_id"].is_null() {
+            return Err(format!("clear_base=true debía dejar base_id null: {}", cleared));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}

@@ -128,6 +128,7 @@
       selected = next;
     } else {
       selected = new Set<string>();
+      mode = 'include';
     }
     onchange?.();
   }

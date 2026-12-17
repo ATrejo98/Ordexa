@@ -949,9 +949,20 @@
                             {b.code}
                           </span>
                           <div class="flex items-center gap-1.5 text-slate-400 text-[10px]">
-                            <span title="Técnicos de campo asignados" class={(b.technicians_count || 0) > 0 ? 'text-emerald-400 font-semibold' : ''}>
-                              <strong class="font-mono">{b.technicians_count ?? 0}</strong> téc
-                            </span>
+                            {#if (b.technicians_count || 0) > 0 && appSession.canManageCatTechs}
+                              <button
+                                type="button"
+                                onclick={() => catalogsStore.goToTechniciansForBase(b.id)}
+                                title="Ver y gestionar técnicos asignados a esta base"
+                                class="text-emerald-400 font-semibold hover:underline cursor-pointer"
+                              >
+                                <strong class="font-mono">{b.technicians_count ?? 0}</strong> téc
+                              </button>
+                            {:else}
+                              <span title="Técnicos de campo asignados">
+                                <strong class="font-mono">{b.technicians_count ?? 0}</strong> téc
+                              </span>
+                            {/if}
                             <span>•</span>
                             <span title="Sectores territoriales vinculados" class={(b.sectors_count || 0) > 0 ? 'text-sky-300 font-semibold' : ''}>
                               <strong class="font-mono">{b.sectors_count ?? 0}</strong> sec
@@ -987,7 +998,20 @@
                               <span class="text-white">{b.name}</span>
                             </td>
                             <td class="p-2.5 font-mono text-sky-400 font-bold">{b.code}</td>
-                            <td class="p-2.5 text-center font-mono font-bold text-emerald-400">{b.technicians_count ?? 0}</td>
+                            <td class="p-2.5 text-center font-mono font-bold text-emerald-400">
+                              {#if (b.technicians_count || 0) > 0 && appSession.canManageCatTechs}
+                                <button
+                                  type="button"
+                                  onclick={() => catalogsStore.goToTechniciansForBase(b.id)}
+                                  class="hover:underline cursor-pointer"
+                                  title="Ver técnicos de esta base"
+                                >
+                                  {b.technicians_count ?? 0}
+                                </button>
+                              {:else}
+                                {b.technicians_count ?? 0}
+                              {/if}
+                            </td>
                             <td class="p-2.5 text-center font-mono font-bold text-sky-300">{b.sectors_count ?? 0}</td>
                             <td class="p-2.5 text-center font-mono font-bold text-[#0080FF]">{b.orders_count ?? 0}</td>
                             <td class="p-2.5 text-right">
@@ -1266,13 +1290,17 @@
                     </select>
                   </div>
                   <div>
-                    <label for="new-tech-base" class="block text-[11px] text-slate-400 mb-1">Base Operativa <span class="text-rose-400">*</span>:</label>
+                    <label for="new-tech-base" class="block text-[11px] text-slate-400 mb-1">
+                      Base Operativa {#if !appSession.currentUser?.all_bases}<span class="text-rose-400">*</span>{/if}:
+                    </label>
                     <select 
                       id="new-tech-base"
                       bind:value={catalogsStore.newTechBaseId}
                       class={`w-full p-2 rounded border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'}`}
                     >
-                      <option value="">-- Seleccionar Base --</option>
+                      <option value="">
+                        {appSession.currentUser?.all_bases ? '-- Sin Base Asignada (Opcional) --' : '-- Seleccionar Base --'}
+                      </option>
                       {#each catalogsStore.bases as b}
                         <option value={b.id}>{b.name} ({b.code})</option>
                       {/each}
@@ -1295,7 +1323,7 @@
                   <div class="flex items-end">
                     <button 
                       type="button"
-                      disabled={catalogsStore.isSavingTech || !catalogsStore.newTechName.trim() || !catalogsStore.newTechCode.trim() || !catalogsStore.newTechCompanyId}
+                      disabled={catalogsStore.isSavingTech || !catalogsStore.newTechName.trim() || !catalogsStore.newTechCode.trim() || !catalogsStore.newTechCompanyId || (!catalogsStore.newTechBaseId && !appSession.currentUser?.all_bases)}
                       onclick={catalogsStore.handleCreateTechnician}
                       class="w-full py-2 bg-[#0080FF] hover:bg-[#0070E0] text-white font-bold rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
@@ -1307,14 +1335,60 @@
 
               <!-- LISTADO DE TÉCNICOS -->
               <div class={`border rounded-lg p-5 shadow-sm transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
-                <div class="flex items-center justify-between mb-3 pb-3 border-b border-slate-700/60">
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-3 pb-3 border-b border-slate-700/60">
                   <div>
                     <h2 class={`text-base font-bold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
-                      Catálogo de Técnicos de Campo ({catalogsStore.technicians.length})
+                      Catálogo de Técnicos de Campo ({catalogsStore.filteredTechniciansForAdmin.length}{#if catalogsStore.filteredTechniciansForAdmin.length !== catalogsStore.technicians.length}{' '}de {catalogsStore.technicians.length}{/if})
                     </h2>
                     <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                       Personal técnico interno y cuadrillas contratistas disponibles para asignación de órdenes.
                     </p>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="relative">
+                      <input
+                        type="text"
+                        bind:value={catalogsStore.techCatalogSearch}
+                        placeholder="Buscar técnico, DNI o base..."
+                        class={`pl-8 pr-3 py-1.5 text-xs rounded-lg border transition-colors w-48 ${
+                          appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 placeholder-slate-400'
+                        }`}
+                      />
+                      <svg class="w-4 h-4 text-slate-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    </div>
+
+                    <SmartFilterDropdown
+                      label="Base"
+                      items={catalogsStore.techBaseFilterOptions}
+                      bind:selected={catalogsStore.techCatalogBaseFilter}
+                      bind:mode={catalogsStore.techCatalogBaseMode}
+                      isDarkMode={appSession.isDarkMode}
+                      dropdownWidthClass="w-56"
+                      placeholder="Buscar base..."
+                      title="Filtrar técnicos por base operativa asignada (Incluir / Excluir)"
+                    />
+
+                    <SmartFilterDropdown
+                      label="Empresa"
+                      items={catalogsStore.companyOptions}
+                      bind:selected={catalogsStore.techCatalogCompanyFilter}
+                      bind:mode={catalogsStore.techCatalogCompanyMode}
+                      isDarkMode={appSession.isDarkMode}
+                      dropdownWidthClass="w-56"
+                      placeholder="Buscar empresa..."
+                      title="Filtrar técnicos por empresa o contratista (Incluir / Excluir)"
+                    />
+
+                    {#if catalogsStore.techCatalogSearch || catalogsStore.techCatalogBaseFilter.size > 0 || catalogsStore.techCatalogBaseMode !== 'include' || catalogsStore.techCatalogCompanyFilter.size > 0 || catalogsStore.techCatalogCompanyMode !== 'include'}
+                      <button
+                        type="button"
+                        onclick={() => catalogsStore.resetTechCatalogFilters()}
+                        class="text-xs text-rose-400 hover:text-rose-300 px-2 py-1 font-medium cursor-pointer"
+                      >
+                        Limpiar
+                      </button>
+                    {/if}
                   </div>
                 </div>
 
@@ -1323,16 +1397,40 @@
                     <p class="font-medium text-sm">No hay técnicos registrados en el catálogo.</p>
                     <p class="text-xs mt-1">Usa el formulario superior para registrar el personal técnico con su DNI y Empresa correspondiente.</p>
                   </div>
+                {:else if catalogsStore.filteredTechniciansForAdmin.length === 0}
+                  <EmptyState
+                    isDarkMode={appSession.isDarkMode}
+                    paddingClass="p-8"
+                    messageClass="font-medium text-sm"
+                    message="No se encontraron técnicos con los filtros aplicados."
+                  />
                 {:else}
                   <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                    {#each catalogsStore.technicians as t}
+                    {#each catalogsStore.filteredTechniciansForAdmin as t}
                       <div class={`p-3 rounded-md border flex items-center justify-between ${
                         appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
                       }`}>
                         <div class="overflow-hidden">
                           <div class="font-bold text-xs truncate text-[#0080FF]">{t.full_name}</div>
-                          <div class="text-[10px] text-slate-300 font-medium truncate mt-0.5">
-                            {t.contractor_name || 'Sin Empresa'}
+                          <div class={`text-[10px] font-medium truncate mt-0.5 flex items-center gap-1.5 flex-wrap ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                            <span>{t.contractor_name || 'Sin Empresa'}</span>
+                            {#if t.base_id && t.base_name}
+                              <span class={`px-1.5 py-0.2 rounded border font-semibold ${
+                                appSession.isDarkMode
+                                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                  : 'bg-sky-50 text-sky-700 border-sky-300'
+                              }`}>
+                                {t.base_name}
+                              </span>
+                            {:else}
+                              <span class={`px-1.5 py-0.2 rounded border font-semibold ${
+                                appSession.isDarkMode
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  : 'bg-amber-50 text-amber-700 border-amber-300'
+                              }`}>
+                                Sin Base Asignada
+                              </span>
+                            {/if}
                           </div>
                           <div class="text-[10px] text-slate-400 font-mono mt-0.5 flex items-center gap-1.5 flex-wrap">
                             <span class="text-amber-400 font-bold">DNI: {t.code || 'SIN DNI'}</span>
@@ -1343,7 +1441,7 @@
                             {/if}
                           </div>
                         </div>
-                        <div class="flex items-center gap-2 flex-shrink-0">
+                        <div class="flex items-center gap-1.5 flex-shrink-0">
                           <div class="text-right">
                             <span class={`font-mono text-xs px-2 py-0.5 rounded font-bold inline-block ${
                               (t.total_orders_count ?? 0) > 0 ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'bg-slate-800 text-slate-400'
@@ -1354,10 +1452,20 @@
                               <span class="text-emerald-400 font-semibold">{t.active_orders_count ?? 0} act</span> • <span class="text-slate-300">{t.completed_orders_count ?? 0} fin</span>
                             </div>
                           </div>
+                          {#if t.base_id && appSession.currentUser?.all_bases}
+                            <button
+                              type="button"
+                              onclick={() => catalogsStore.handleUnlinkTechnicianBase(t)}
+                              class="p-1 rounded text-amber-400 hover:bg-amber-500/10 hover:text-amber-300 transition-colors cursor-pointer"
+                              title={`Desvincular de la base ${t.base_name || ''}`}
+                            >
+                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1M4 4l16 16"/></svg>
+                            </button>
+                          {/if}
                           <button 
                             type="button"
                             onclick={() => catalogsStore.openEditTechnician(t)}
-                            class="p-1 rounded text-sky-400 hover:bg-sky-500/10 hover:text-sky-300 transition-colors"
+                            class="p-1 rounded text-sky-400 hover:bg-sky-500/10 hover:text-sky-300 transition-colors cursor-pointer"
                             title="Editar datos del técnico"
                           >
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
@@ -1365,7 +1473,7 @@
                           <button 
                             type="button"
                             onclick={() => catalogsStore.handleDeleteTechnician(t)}
-                            class="p-1 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors"
+                            class="p-1 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors cursor-pointer"
                             title="Eliminar técnico del catálogo"
                           >
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
@@ -1543,6 +1651,18 @@
                       <svg class="w-4 h-4 text-slate-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
                     </div>
 
+                    <!-- Filtro por Base -->
+                    <SmartFilterDropdown
+                      label="Base"
+                      items={catalogsStore.techBaseFilterOptions}
+                      bind:selected={catalogsStore.techMappingBaseFilter}
+                      bind:mode={catalogsStore.techMappingBaseMode}
+                      isDarkMode={appSession.isDarkMode}
+                      dropdownWidthClass="w-56"
+                      placeholder="Buscar base..."
+                      title="Filtrar vinculaciones por base operativa (Incluir / Excluir)"
+                    />
+
                     <!-- Filtro por Sistema -->
                     <SmartFilterDropdown
                       label="Sistema"
@@ -1567,16 +1687,10 @@
                       title="Filtrar por estado de vinculación (Incluir / Excluir)"
                     />
 
-                    {#if catalogsStore.jirehTechSearch || catalogsStore.techMappingSystemFilter.size > 0 || catalogsStore.techMappingStatusFilter.size > 0}
+                    {#if catalogsStore.jirehTechSearch || catalogsStore.techMappingBaseFilter.size > 0 || catalogsStore.techMappingSystemFilter.size > 0 || catalogsStore.techMappingStatusFilter.size > 0}
                       <button 
                         type="button" 
-                        onclick={() => {
-                          catalogsStore.jirehTechSearch = '';
-                          catalogsStore.techMappingSystemFilter = new Set();
-                          catalogsStore.techMappingSystemMode = 'include';
-                          catalogsStore.techMappingStatusFilter = new Set();
-                          catalogsStore.techMappingStatusMode = 'include';
-                        }} 
+                        onclick={catalogsStore.resetTechMappingFilters}
                         class="text-xs text-rose-400 hover:text-rose-300 px-2 py-1 font-medium cursor-pointer"
                       >
                         Limpiar
@@ -1661,7 +1775,14 @@
                                 {:else}
                                   <span class="w-2 h-2 rounded-full bg-amber-400 flex-shrink-0" title="Sin vincular"></span>
                                 {/if}
-                                <span class="text-slate-200">{m.jireh_tech_name}</span>
+                                <div>
+                                  <span class={appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}>{m.jireh_tech_name}</span>
+                                  {#if m.origin_base_names}
+                                    <div class="text-[10px] font-sans font-medium text-slate-400 mt-0.5">
+                                      Base OTs: <span class="font-mono text-sky-400">{m.origin_base_names}</span>
+                                    </div>
+                                  {/if}
+                                </div>
                               </div>
                             </td>
 
@@ -1687,13 +1808,34 @@
                             <td class="p-2.5">
                               {#if m.mapping_id}
                                 <div class="flex items-center gap-2 flex-wrap">
-                                  <span class="px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 flex items-center gap-1.5">
+                                  <span class={`px-2.5 py-1 rounded-md text-xs font-semibold border flex items-center gap-1.5 ${
+                                    appSession.isDarkMode
+                                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                  }`}>
                                     <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                                     {m.technician_name}
                                     {#if m.contractor_name}
-                                      <span class="text-[10px] text-emerald-400/80 font-normal">({m.contractor_name})</span>
+                                      <span class={`text-[10px] font-normal ${appSession.isDarkMode ? 'text-emerald-400/80' : 'text-emerald-700'}`}>({m.contractor_name})</span>
                                     {/if}
                                   </span>
+                                  {#if m.base_id && m.base_name}
+                                    <span class={`px-2 py-0.5 rounded-md text-[11px] font-semibold border font-mono whitespace-nowrap ${
+                                      appSession.isDarkMode
+                                        ? 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                                        : 'bg-sky-50 border-sky-300 text-sky-700'
+                                    }`} title="Base operativa asignada al técnico oficial">
+                                      {m.base_name}{m.base_code ? ` (${m.base_code})` : ''}
+                                    </span>
+                                  {:else}
+                                    <span class={`px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${
+                                      appSession.isDarkMode
+                                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                        : 'bg-amber-50 border-amber-300 text-amber-700'
+                                    }`} title="Técnico desvinculado de base operativa">
+                                      Sin Base Asignada
+                                    </span>
+                                  {/if}
                                 </div>
                               {:else}
                                 <div class="flex items-center gap-2">
@@ -1713,7 +1855,7 @@
                                         : '-- Seleccionar Técnico de Catálogo --'}
                                     </option>
                                     {#each catalogsStore.availableTechniciansForMapping as tech}
-                                      <option value={tech.id}>{tech.full_name} ({tech.contractor_name || 'Sin Empresa'})</option>
+                                      <option value={tech.id}>{tech.full_name} ({tech.contractor_name || 'Sin Empresa'} • {tech.base_name || 'Sin Base'})</option>
                                     {/each}
                                   </select>
                                 </div>
@@ -4579,13 +4721,17 @@
         </div>
 
         <div>
-          <label for="edit-tech-base" class="block text-[11px] text-slate-300 mb-1 font-medium">Base Operativa Asignada <span class="text-rose-400">*</span>:</label>
+          <label for="edit-tech-base" class="block text-[11px] text-slate-300 mb-1 font-medium">
+            Base Operativa Asignada {#if !appSession.currentUser?.all_bases}<span class="text-rose-400">*</span>{/if}:
+          </label>
           <select 
             id="edit-tech-base"
             bind:value={catalogsStore.editTechBaseId}
             class="w-full p-2.5 rounded-xl border border-slate-700 bg-[#060a14] text-white focus:border-sky-500 focus:outline-none transition"
           >
-            <option value="">-- Seleccionar Base (Obligatorio) --</option>
+            <option value="">
+              {appSession.currentUser?.all_bases ? '-- Sin Base Asignada (Desvincular) --' : '-- Seleccionar Base (Obligatorio) --'}
+            </option>
             {#each catalogsStore.bases as b}
               <option value={b.id}>{b.name} ({b.code})</option>
             {/each}
@@ -4621,7 +4767,7 @@
         <button
           type="button"
           onclick={catalogsStore.handleUpdateTechnician}
-          disabled={catalogsStore.isUpdatingTech || !catalogsStore.editTechName.trim() || !catalogsStore.editTechDni.trim() || !catalogsStore.editTechCompanyId || !catalogsStore.editTechBaseId}
+          disabled={catalogsStore.isUpdatingTech || !catalogsStore.editTechName.trim() || !catalogsStore.editTechDni.trim() || !catalogsStore.editTechCompanyId || (!catalogsStore.editTechBaseId && !appSession.currentUser?.all_bases)}
           class="px-5 py-2.5 rounded-xl text-xs font-bold transition-all bg-[#0080FF] hover:bg-[#0070E0] text-white shadow-lg shadow-sky-900/50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95"
         >
           {catalogsStore.isUpdatingTech ? 'Guardando...' : 'Guardar Cambios'}

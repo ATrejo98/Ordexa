@@ -594,19 +594,31 @@ pub async fn batch_schedule_orders(
         ));
     }
 
-    let tech = sqlx::query!(
+    let tech_row = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
         "SELECT id, full_name, base_id FROM technicians WHERE id = $1 AND is_active = TRUE",
-        payload.scheduled_technician_id
     )
+    .bind(payload.scheduled_technician_id)
     .fetch_optional(pool.as_ref())
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico seleccionado no encontrado o inactivo".to_string()))?;
 
-    if !auth_user.can_access_base(Some(tech.base_id)) {
+    let tech_full_name = tech_row.1;
+    let tech_base_id = tech_row.2;
+
+    if !auth_user.can_access_base(tech_base_id) {
         return Err((
             StatusCode::FORBIDDEN,
             "No puedes asignar órdenes a un técnico de una base fuera de tu alcance.".to_string(),
+        ));
+    }
+    if tech_base_id.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "El técnico '{}' está desvinculado de toda base operativa. Asígnale una base en Catálogos antes de programarlo.",
+                tech_full_name
+            ),
         ));
     }
 
@@ -743,9 +755,9 @@ pub async fn batch_schedule_orders(
             order_id,
             auth_user.user_id,
             if validation.used_exception {
-                format!("Programado por Excepción MCT a {} para {}", tech.full_name, payload.scheduled_date)
+                format!("Programado por Excepción MCT a {} para {}", tech_full_name, payload.scheduled_date)
             } else {
-                format!("Programado a técnico: {} para {}", tech.full_name, payload.scheduled_date)
+                format!("Programado a técnico: {} para {}", tech_full_name, payload.scheduled_date)
             },
             effective_notes
         )
@@ -763,7 +775,7 @@ pub async fn batch_schedule_orders(
 
     Ok(Json(BatchScheduleResponse {
         updated_count,
-        technician_name: tech.full_name,
+        technician_name: tech_full_name,
         scheduled_date: payload.scheduled_date,
     }))
 }
@@ -939,21 +951,33 @@ pub async fn update_order_mct_status(
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
 
     if let Some(tid) = payload.scheduled_technician_id {
-        let tech_row = sqlx::query!("SELECT base_id, is_active FROM technicians WHERE id = $1", tid)
-            .fetch_optional(pool.as_ref())
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
-        if !tech_row.is_active {
+        let tech_row = sqlx::query_as::<_, (Option<Uuid>, bool, String)>(
+            "SELECT base_id, is_active, full_name FROM technicians WHERE id = $1",
+        )
+        .bind(tid)
+        .fetch_optional(pool.as_ref())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
+        if !tech_row.1 {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "El técnico seleccionado se encuentra inactivo.".to_string(),
             ));
         }
-        if !auth_user.can_access_base(Some(tech_row.base_id)) {
+        if !auth_user.can_access_base(tech_row.0) {
             return Err((
                 StatusCode::FORBIDDEN,
                 "No puedes asignar un técnico de una base fuera de tu alcance.".to_string(),
+            ));
+        }
+        if tech_row.0.is_none() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "El técnico '{}' está desvinculado de toda base operativa. Asígnale una base en Catálogos antes de asignarle órdenes.",
+                    tech_row.2
+                ),
             ));
         }
     }

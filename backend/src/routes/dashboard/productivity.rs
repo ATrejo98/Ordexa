@@ -204,11 +204,11 @@ pub async fn get_dashboard_technicians_productivity(
             t.full_name,
             t.contractor_id,
             COALESCE(c.name, 'Empresa Propia') AS contractor_name,
-            b.name AS base_name,
+            COALESCE(b.name, 'Sin Base Asignada') AS base_name,
             COALESCE(c.allow_mixed_categories, TRUE) AS allow_mixed_categories,
             c.default_daily_limit
         FROM technicians t
-        JOIN bases b ON b.id = t.base_id
+        LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
         WHERE t.is_active = TRUE
           {}
@@ -738,13 +738,13 @@ pub async fn get_technician_day_orders(
     let pool = crate::db::require_pool(&pool)?;
 
     if !auth_user.all_bases {
-        let tech_bid = sqlx::query_scalar::<_, Uuid>("SELECT base_id FROM technicians WHERE id = $1")
+        let tech_bid = sqlx::query_scalar::<_, Option<Uuid>>("SELECT base_id FROM technicians WHERE id = $1")
             .bind(params.technician_id)
             .fetch_optional(pool.as_ref())
             .await
             .map_err(|e| crate::errors::db_err("get_technician_day_orders lookup", e))?
             .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
-        if !auth_user.can_access_base(Some(tech_bid)) {
+        if !auth_user.can_access_base(tech_bid) {
             return Err((StatusCode::FORBIDDEN, "No tienes acceso a la base de este técnico.".to_string()));
         }
     }
@@ -969,7 +969,7 @@ pub async fn discard_technician_route_history(
 
     #[derive(sqlx::FromRow)]
     struct RouteOwnershipRow {
-        tech_base_id: Uuid,
+        tech_base_id: Option<Uuid>,
         wo_base_id: Option<Uuid>,
         wo_source_system: Option<String>,
     }
@@ -989,7 +989,7 @@ pub async fn discard_technician_route_history(
     .map_err(|e| crate::errors::db_err("discard_technician_route_history lookup", e))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Registro de ruta no encontrado".to_string()))?;
 
-    if !auth_user.can_access_base(Some(owner.tech_base_id))
+    if !auth_user.can_access_base(owner.tech_base_id)
         || !auth_user.can_access_base(owner.wo_base_id)
         || !auth_user.can_access_system_code(owner.wo_source_system.as_deref())
     {
@@ -1087,13 +1087,13 @@ pub async fn justify_technician_day_shortage(
     let pool = crate::db::require_pool(&pool)?;
 
     if !auth_user.all_bases {
-        let tech_bid = sqlx::query_scalar::<_, Uuid>("SELECT base_id FROM technicians WHERE id = $1")
+        let tech_bid = sqlx::query_scalar::<_, Option<Uuid>>("SELECT base_id FROM technicians WHERE id = $1")
             .bind(payload.technician_id)
             .fetch_optional(pool.as_ref())
             .await
             .map_err(|e| crate::errors::db_err("justify_technician_day_shortage lookup tech", e))?
             .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado".to_string()))?;
-        if !auth_user.can_access_base(Some(tech_bid)) {
+        if !auth_user.can_access_base(tech_bid) {
             return Err((StatusCode::FORBIDDEN, "No tienes acceso a la base de este técnico.".to_string()));
         }
     }

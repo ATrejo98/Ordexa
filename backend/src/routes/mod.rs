@@ -89,6 +89,7 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/technicians/daily-availability", get(technicians::get_technicians_daily_availability))
         .route("/api/technicians", get(technicians::list_technicians).post(technicians::create_technician))
         .route("/api/technicians/{id}", delete(technicians::delete_technician).put(technicians::update_technician))
+        .route("/api/technicians/{id}/unlink-base", post(technicians::unlink_technician_base))
         .route("/api/technicians/{id}/daily-role", put(technicians::set_technician_daily_role))
         .route("/api/technicians/{id}/orders", get(technicians::get_technician_orders))
         .route("/api/sectors", get(sectors::list_sectors).post(sectors::create_sector))

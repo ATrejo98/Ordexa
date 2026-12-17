@@ -470,3 +470,32 @@ test('fieldVisibilityUtils sorts, groups by company/technician, and wraps labels
   assert.equal(lines.length, 2);
   assert.ok(lines[1].endsWith('…'));
 });
+
+test('svelte.config enforces runes mode and CatalogsAdminView compiles without legacy invalidation bugs', async () => {
+  const fs = await import('node:fs');
+  const svelteConfig = (await import('../svelte.config.js')).default as {
+    compilerOptions?: { runes?: boolean };
+  };
+  assert.equal(svelteConfig.compilerOptions?.runes, true);
+
+  const { compile } = await import('svelte/compiler');
+  const cavSrc = fs.readFileSync(
+    new URL('../src/lib/views/CatalogsAdminView.svelte', import.meta.url),
+    'utf8'
+  );
+  const compiled = compile(cavSrc, {
+    generate: 'client',
+    runes: svelteConfig.compilerOptions?.runes,
+  });
+  assert.equal(compiled.js.code.includes('svelte/internal/flags/legacy'), false);
+  assert.equal(compiled.js.code.includes('invalidate_inner_signals'), false);
+
+  assert.equal(
+    matchesSmartFilter(new Set(['SIN_BASE']), 'include', 'SIN_BASE', false),
+    true
+  );
+  assert.equal(
+    matchesSmartFilter(new Set(['SIN_BASE']), 'exclude', 'SIN_BASE', false),
+    false
+  );
+});

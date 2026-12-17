@@ -288,7 +288,7 @@ pub async fn delete_base(
     if technicians_count > 0 {
         return Err((
             StatusCode::BAD_REQUEST,
-            format!("No se puede eliminar la base '{}' porque tiene {} técnico(s) de campo asignado(s). Reasigna a los técnicos a otra base en 'Catálogos Maestros > 3. Técnicos de Campo' antes de eliminarla.", base_label, technicians_count)
+            format!("No se puede eliminar la base '{}' porque tiene {} técnico(s) de campo asignado(s). Desvincúlalos de esta base o reasígnalos a otra en 'Catálogos Maestros > Técnicos de Campo' antes de eliminarla.", base_label, technicians_count)
         ));
     }
 

@@ -59,6 +59,7 @@ import {
   saveSystemMappings,
   setTechnicianDailyRole,
   unlinkJirehBaseMapping,
+  unlinkTechnicianBase,
   updateBase,
   updateCompanyRules,
   updateDashboardSettings,
@@ -336,9 +337,17 @@ export class CatalogsStore {
   editTechDefaultCategory = $state<string>('');
   isUpdatingTech = $state<boolean>(false);
 
+  techCatalogSearch = $state<string>('');
+  techCatalogBaseFilter = $state<Set<string>>(new Set());
+  techCatalogBaseMode = $state<'include' | 'exclude'>('include');
+  techCatalogCompanyFilter = $state<Set<string>>(new Set());
+  techCatalogCompanyMode = $state<'include' | 'exclude'>('include');
+
   jirehMappingsLoading = $state<boolean>(false);
   jirehTechSearch = $state<string>('');
   selectedTechForMapping = $state<Record<string, string>>({});
+  techMappingBaseFilter = $state<Set<string>>(new Set());
+  techMappingBaseMode = $state<'include' | 'exclude'>('include');
   techMappingSystemFilter = $state<Set<string>>(new Set());
   techMappingSystemMode = $state<'include' | 'exclude'>('include');
   techMappingStatusFilter = $state<Set<string>>(new Set());
@@ -557,15 +566,49 @@ export class CatalogsStore {
   availableTechniciansForMapping = $derived(
     this.technicians.filter((t) => !this.linkedCatalogTechIds.has(t.id))
   );
+  filteredTechniciansForAdmin = $derived(
+    this.technicians.filter((t) => {
+      const q = this.techCatalogSearch.trim().toLowerCase();
+      if (q) {
+        const matchName = t.full_name.toLowerCase().includes(q);
+        const matchCode = (t.code || '').toLowerCase().includes(q);
+        const matchComp = (t.contractor_name || '').toLowerCase().includes(q);
+        const matchBase = (t.base_name || 'Sin Base Asignada').toLowerCase().includes(q);
+        if (!matchName && !matchCode && !matchComp && !matchBase) return false;
+      }
+      if (!matchesSmartFilter(this.techCatalogBaseFilter, this.techCatalogBaseMode, t.base_id || 'SIN_BASE', false)) {
+        return false;
+      }
+      if (!matchesSmartFilter(this.techCatalogCompanyFilter, this.techCatalogCompanyMode, t.contractor_id || 'SIN_EMPRESA', false)) {
+        return false;
+      }
+      return true;
+    })
+  );
   filteredJirehMappings = $derived(
     this.jirehMappings.filter((m) => {
-      const q = this.jirehTechSearch.toLowerCase();
+      const q = this.jirehTechSearch.trim().toLowerCase();
       const matchesSearch =
         !q ||
         m.jireh_tech_name.toLowerCase().includes(q) ||
         Boolean(m.technician_name && m.technician_name.toLowerCase().includes(q)) ||
-        Boolean(m.contractor_name && m.contractor_name.toLowerCase().includes(q));
+        Boolean(m.contractor_name && m.contractor_name.toLowerCase().includes(q)) ||
+        Boolean(m.base_name && m.base_name.toLowerCase().includes(q)) ||
+        Boolean(m.base_code && m.base_code.toLowerCase().includes(q)) ||
+        Boolean(m.origin_base_names && m.origin_base_names.toLowerCase().includes(q));
       if (!matchesSearch) return false;
+      const baseCandidates = m.technician_id
+        ? [m.base_id || 'SIN_BASE']
+        : (() => {
+            const originIds = (m.origin_base_ids || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            return originIds.length > 0 ? originIds : ['SIN_BASE'];
+          })();
+      if (!matchesSmartFilter(this.techMappingBaseFilter, this.techMappingBaseMode, baseCandidates, false)) {
+        return false;
+      }
       const sysTags = (m.source_systems || 'JIREH')
         .split(',')
         .map((s) => s.trim())
@@ -703,6 +746,10 @@ export class CatalogsStore {
   baseIdFilterOptions = $derived<FilterOption[]>(
     this.bases.map((b) => ({ id: b.id, label: b.name, sublabel: b.code }))
   );
+  techBaseFilterOptions = $derived<FilterOption[]>([
+    { id: 'SIN_BASE', label: 'Sin Base Asignada', sublabel: 'Desvinculado', color: '#F59E0B' },
+    ...this.bases.map((b) => ({ id: b.id, label: b.name, sublabel: b.code })),
+  ]);
   subcategoryFilterOptions = $derived<FilterOption[]>(
     this.subcategories.map((sub) => ({ id: sub.code, label: sub.name, color: sub.color }))
   );
@@ -795,7 +842,38 @@ export class CatalogsStore {
     this.editingSubcategory = null;
     this.isSystemModalOpen = false;
     this.isMapBaseModalOpen = false;
+    this.resetTechCatalogFilters();
+    this.resetTechMappingFilters();
   }
+
+  resetTechCatalogFilters = (): void => {
+    this.techCatalogSearch = '';
+    this.techCatalogBaseFilter = new Set();
+    this.techCatalogBaseMode = 'include';
+    this.techCatalogCompanyFilter = new Set();
+    this.techCatalogCompanyMode = 'include';
+  };
+
+  resetTechMappingFilters = (): void => {
+    this.jirehTechSearch = '';
+    this.techMappingBaseFilter = new Set();
+    this.techMappingBaseMode = 'include';
+    this.techMappingSystemFilter = new Set();
+    this.techMappingSystemMode = 'include';
+    this.techMappingStatusFilter = new Set();
+    this.techMappingStatusMode = 'include';
+  };
+
+  goToTechniciansForBase = (baseId: string): void => {
+    if (!appSession.canManageCatTechs) return;
+    appSession.activeView = 'catalogs';
+    appSession.adminScope = 'masters';
+    appSession.adminMasterSubtab = 'technicians';
+    appSession.adminCatalogSubtab = 'technicians';
+    this.resetTechCatalogFilters();
+    this.techCatalogBaseFilter = new Set([baseId]);
+    this.techCatalogBaseMode = 'include';
+  };
 
   getCategoryLabel(cat?: string | null): string {
     return getCategoryLabelBySubcategories(cat, this.subcategories);
@@ -1840,10 +1918,13 @@ export class CatalogsStore {
       );
       return;
     }
-    const defaultBase =
-      this.newTechBaseId || this.bases.find((b) => b.code === 'SPS')?.id || this.bases[0]?.id;
-    if (!defaultBase) {
-      appSession.showNotification('No se encontró base operativa disponible.', 'error', 'Error de Base');
+    const selectedBaseId = this.newTechBaseId ? this.newTechBaseId : null;
+    if (!selectedBaseId && !appSession.currentUser?.all_bases) {
+      appSession.showNotification(
+        'Debes seleccionar una Base Operativa dentro de tu alcance.',
+        'warning',
+        'Validación'
+      );
       return;
     }
     this.isSavingTech = true;
@@ -1851,7 +1932,7 @@ export class CatalogsStore {
       await createTechnician({
         full_name: this.newTechName.trim().toUpperCase(),
         code: this.newTechCode.trim().toUpperCase(),
-        base_id: defaultBase,
+        base_id: selectedBaseId,
         contractor_id: this.newTechCompanyId,
         default_category_code: this.newTechDefaultCategory || null,
       });
@@ -1862,6 +1943,7 @@ export class CatalogsStore {
       this.newTechDefaultCategory = '';
       await this.loadTechnicians();
       await this.loadBases();
+      await this.loadJirehMappings();
       appSession.showNotification(
         `Técnico "${createdTech}" registrado exitosamente.`,
         'success',
@@ -1879,7 +1961,7 @@ export class CatalogsStore {
     this.editTechName = tech.full_name;
     this.editTechDni = tech.code || '';
     this.editTechCompanyId = tech.contractor_id || this.companies[0]?.id || '';
-    this.editTechBaseId = tech.base_id || this.bases[0]?.id || '';
+    this.editTechBaseId = tech.base_id || '';
     this.editTechDefaultCategory = tech.default_category_code || '';
   };
 
@@ -1911,7 +1993,7 @@ export class CatalogsStore {
       );
       return;
     }
-    if (!this.editTechBaseId) {
+    if (!this.editTechBaseId && !appSession.currentUser?.all_bases) {
       appSession.showNotification(
         'Debes asignar una Base Operativa obligatoriamente.',
         'warning',
@@ -1926,7 +2008,8 @@ export class CatalogsStore {
         full_name: this.editTechName.trim().toUpperCase(),
         code: this.editTechDni.trim().toUpperCase(),
         contractor_id: this.editTechCompanyId,
-        base_id: this.editTechBaseId,
+        base_id: this.editTechBaseId || null,
+        clear_base: !this.editTechBaseId,
         default_category_code: this.editTechDefaultCategory || '',
       });
       const updatedName = this.editTechName.trim().toUpperCase();
@@ -1938,6 +2021,7 @@ export class CatalogsStore {
       this.closeEditTechnician();
       await this.loadTechnicians();
       await this.loadBases();
+      await this.loadJirehMappings();
       emitDomainEvent('orders:reload');
       await this.loadMctDailyAvailability(this.mctAvailabilityDate, 'strip');
     } catch (e: any) {
@@ -1947,6 +2031,35 @@ export class CatalogsStore {
     }
   };
 
+  handleUnlinkTechnicianBase = (tech: Technician): void => {
+    if (!tech.base_id) return;
+    if (!appSession.currentUser?.all_bases) {
+      appSession.showNotification(
+        'Solo los administradores con acceso a todas las bases pueden desvincular un técnico de su base.',
+        'warning',
+        'Permiso Requerido'
+      );
+      return;
+    }
+    appSession.requestDeleteConfirmation(
+      '¿Desvincular Técnico de Base?',
+      `¿Confirmas desvincular al técnico "${tech.full_name}" de la base "${tech.base_name || 'actual'}"? El técnico permanecerá en el catálogo sin base asignada hasta que decidas reasignarlo o eliminarlo.`,
+      async () => {
+        await unlinkTechnicianBase(tech.id);
+        await this.loadTechnicians();
+        await this.loadBases();
+        await this.loadJirehMappings();
+        emitDomainEvent('orders:reload');
+        await this.loadMctDailyAvailability(this.mctAvailabilityDate, 'strip');
+        appSession.showNotification(
+          `Técnico "${tech.full_name}" desvinculado de su base operativa.`,
+          'info',
+          'Base Desvinculada'
+        );
+      }
+    );
+  };
+
   handleDeleteTechnician = (tech: Technician): void => {
     appSession.requestDeleteConfirmation(
       '¿Eliminar Técnico de Campo?',
@@ -1954,6 +2067,8 @@ export class CatalogsStore {
       async () => {
         await deleteTechnician(tech.id);
         await this.loadTechnicians();
+        await this.loadBases();
+        await this.loadJirehMappings();
         emitDomainEvent('orders:reload');
         appSession.showNotification(
           `Técnico "${tech.full_name}" eliminado del catálogo.`,

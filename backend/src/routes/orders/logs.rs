@@ -64,21 +64,33 @@ pub async fn add_order_log(
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
 
     if let Some(tid) = payload.scheduled_technician_id {
-        let tech_row = sqlx::query!("SELECT id, base_id, is_active FROM technicians WHERE id = $1", tid)
-            .fetch_optional(pool.as_ref())
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico seleccionado no encontrado.".to_string()))?;
-        if !tech_row.is_active {
+        let tech_row = sqlx::query_as::<_, (Uuid, Option<Uuid>, bool, String)>(
+            "SELECT id, base_id, is_active, full_name FROM technicians WHERE id = $1",
+        )
+        .bind(tid)
+        .fetch_optional(pool.as_ref())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico seleccionado no encontrado.".to_string()))?;
+        if !tech_row.2 {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "El técnico seleccionado está inactivo y no puede ser asignado.".to_string(),
             ));
         }
-        if !auth_user.can_access_base(Some(tech_row.base_id)) {
+        if !auth_user.can_access_base(tech_row.1) {
             return Err((
                 StatusCode::FORBIDDEN,
                 "No puedes asignar órdenes a un técnico de una base fuera de tu alcance.".to_string(),
+            ));
+        }
+        if tech_row.1.is_none() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "El técnico '{}' está desvinculado de toda base operativa. Asígnale una base en Catálogos antes de asignarle órdenes.",
+                    tech_row.3
+                ),
             ));
         }
     }

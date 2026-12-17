@@ -1510,12 +1510,15 @@ async fn restore_remaining_catalogs_tx(
 
     // 3. Técnicos y homologaciones
     for t in &parsed.state.technicians {
-        let bid = remap.bases.get(&t.base_id).copied().ok_or_else(|| {
-            (
-                StatusCode::BAD_REQUEST,
-                format!("Técnico '{}' referencia una base inexistente.", t.full_name),
-            )
-        })?;
+        let bid: Option<Uuid> = match t.base_id {
+            Some(old_bid) => Some(remap.bases.get(&old_bid).copied().ok_or_else(|| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    format!("Técnico '{}' referencia una base inexistente.", t.full_name),
+                )
+            })?),
+            None => None,
+        };
         let cid = IdRemap::map_opt(&remap.contractors, t.contractor_id);
         let target_id: Uuid = if is_clean_replace {
             sqlx::query_scalar(
@@ -1543,7 +1546,7 @@ async fn restore_remaining_catalogs_tx(
                     .await
                     .map_err(|e| crate::errors::db_err("restore find tech by code", e))?
             } else {
-                sqlx::query_scalar("SELECT id FROM technicians WHERE id = $1 OR (UPPER(TRIM(full_name)) = UPPER(TRIM($2)) AND base_id = $3) LIMIT 1")
+                sqlx::query_scalar("SELECT id FROM technicians WHERE id = $1 OR (UPPER(TRIM(full_name)) = UPPER(TRIM($2)) AND base_id IS NOT DISTINCT FROM $3) LIMIT 1")
                     .bind(t.id)
                     .bind(&t.full_name)
                     .bind(bid)

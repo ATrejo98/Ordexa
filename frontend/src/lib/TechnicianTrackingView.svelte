@@ -444,7 +444,7 @@
     }
     if (selectedBases.size > 0) {
       const allowedIds = new Set(scopedMasterBases.map(b => b.id));
-      list = list.filter(av => allowedIds.has(av.base_id));
+      list = list.filter(av => av.base_id !== null && allowedIds.has(av.base_id));
     }
     if (selectedLocalBases.size > 0) {
       list = list.filter((av) => matchesSmartFilter(selectedLocalBases, localBaseFilterMode, av.base_id, false));
