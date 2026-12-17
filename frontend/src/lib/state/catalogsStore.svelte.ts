@@ -83,6 +83,7 @@ import { formatIsoDate as formatDate } from '../dateFormat';
 import { matchesSmartFilter } from '../filterUtils';
 import type { FilterOption } from '../SmartFilterDropdown.svelte';
 import {
+  buildTechnicianFilterOptions,
   getCategoryColorBySubcategories,
   getCategoryLabelBySubcategories,
   resolvePriorityMeta,
@@ -705,20 +706,13 @@ export class CatalogsStore {
       .filter((ot) => ot.is_ense_applicable)
       .map((ot) => ({ id: ot.name, label: ot.name }))
   );
-  technicianOptions = $derived<FilterOption[]>([
-    { id: 'UNASSIGNED', label: 'Sin Asignar', sublabel: 'Pendiente' },
-    {
-      id: 'CON_ORIGEN_SIN_JANTRAR',
-      label: 'Con técnico en sistema (Sin ORDEXA)',
-      sublabel: 'Por asignar',
-      color: '#F59E0B',
-    },
-    ...this.technicians.map((t) => ({
-      id: t.id,
-      label: t.full_name,
-      sublabel: `${t.active_orders_count ?? 0} OT`,
-    })),
-  ]);
+  technicianOptions = $derived<FilterOption[]>(
+    buildTechnicianFilterOptions(this.technicians, 'systems')
+  );
+
+  scheduledTechnicianOptions = $derived<FilterOption[]>(
+    buildTechnicianFilterOptions(this.technicians, 'ordexa')
+  );
   companyOptions = $derived<FilterOption[]>(
     this.companies.map((c) => ({ id: c.id, label: c.name }))
   );

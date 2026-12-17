@@ -248,10 +248,12 @@ pub(super) fn build_tech_completion_status_sql(admin_pred_sql: &str, include_jt_
     };
     format!(
         r#"CASE
-    WHEN wo.resolved_tab <> 'EJECUTADA' THEN NULL
+    WHEN wo.resolved_tab NOT IN ('ABIERTA', 'EJECUTADA') THEN NULL
     WHEN wo.scheduled_technician_id IS NULL THEN NULL
-    WHEN NULLIF(TRIM(wo.jireh_official_tech), '') IS NULL THEN 'NO_ORIGIN_TECH'
-    WHEN ({admin_pred_sql}) THEN 'ADMIN_ORIGIN'
+    WHEN NULLIF(TRIM(wo.jireh_official_tech), '') IS NULL THEN
+        CASE WHEN wo.resolved_tab = 'EJECUTADA' THEN 'NO_ORIGIN_TECH' ELSE NULL END
+    WHEN ({admin_pred_sql}) THEN
+        CASE WHEN wo.resolved_tab = 'EJECUTADA' THEN 'ADMIN_ORIGIN' ELSE NULL END
     WHEN (
         {jt_expr} IS NOT NULL
         AND {jt_expr} = wo.scheduled_technician_id
@@ -261,7 +263,8 @@ pub(super) fn build_tech_completion_status_sql(admin_pred_sql: &str, include_jt_
     WHEN {jt_expr} IS NOT NULL
          AND {jt_expr} <> wo.scheduled_technician_id
     THEN 'MISMATCH'
-    ELSE 'UNLINKED'
+    ELSE
+        CASE WHEN wo.resolved_tab = 'EJECUTADA' THEN 'UNLINKED' ELSE NULL END
 END"#
     )
 }
@@ -278,6 +281,21 @@ pub(super) const TECH_MISMATCH_FILTER_SQL: &str = r#"NOT wo.is_excluded_from_ens
             AND UPPER(TRIM(wo.jireh_official_tech)) = UPPER(TRIM(COALESCE(t.full_name, '')))
         )
     )"#;
+
+/// Filtro SQL para discrepancias activas en `OT con técnicos`: técnico de origen homologado
+/// (no administrativo) distinto al asignado internamente en ORDEXA.
+pub(super) fn build_scheduled_tech_mismatch_filter_sql(admin_pred_sql: &str) -> String {
+    format!(
+        r#"NOT wo.is_excluded_from_ense
+    AND wo.resolved_tab = 'ABIERTA'
+    AND wo.scheduled_technician_id IS NOT NULL
+    AND NULLIF(TRIM(wo.jireh_official_tech), '') IS NOT NULL
+    AND NOT ({admin_pred_sql})
+    AND wo.resolved_jireh_tech_id IS NOT NULL
+    AND wo.resolved_jireh_tech_id <> wo.scheduled_technician_id
+    AND UPPER(TRIM(wo.jireh_official_tech)) <> UPPER(TRIM(COALESCE(t.full_name, '')))"#
+    )
+}
 
 pub(super) fn require_expected_version(
     expected_version: Option<i32>,

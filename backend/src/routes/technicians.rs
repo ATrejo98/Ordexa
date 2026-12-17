@@ -21,6 +21,72 @@ use crate::models::{
     WorkOrder,
 };
 
+fn build_technician_wo_scope(auth_user: &AuthenticatedUser) -> String {
+    format!(
+        "{} {}",
+        auth_user.sql_base_scope_clause("wo.base_id"),
+        auth_user.sql_system_scope_clause("wo.source_system")
+    )
+}
+
+/// Construye el `SELECT` de retorno tras actualizar un técnico reutilizando las subconsultas de conteo.
+fn build_updated_technician_sql(updated_cte_sql: &str, auth_user: &AuthenticatedUser) -> String {
+    let wo_scope = build_technician_wo_scope(auth_user);
+    format!(
+        r#"
+        WITH updated AS (
+            {updated_cte_sql}
+        )
+        SELECT 
+            u.id, u.code, u.full_name, u.base_id, b.name AS base_name,
+            u.contractor_id, c.name AS contractor_name, u.phone, u.is_active,
+            u.default_category_code,
+            COALESCE(
+                (SELECT COUNT(*) 
+                 FROM work_orders wo 
+                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
+                 WHERE (wo.scheduled_technician_id = u.id 
+                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
+                   AND UPPER(COALESCE(wo.jireh_official_status, '')) NOT IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO')
+                   AND (ms.is_final IS FALSE OR ms.is_final IS NULL)
+                   {wo_scope}),
+                0
+            ) AS active_orders_count,
+            COALESCE(
+                (SELECT COUNT(*)
+                 FROM work_orders wo
+                 WHERE wo.scheduled_technician_id = u.id
+                   AND NOT wo.is_excluded_from_ense
+                   AND wo.resolved_tab = 'ABIERTA'
+                   {wo_scope}),
+                0
+            ) AS scheduled_active_orders_count,
+            COALESCE(
+                (SELECT COUNT(*) 
+                 FROM work_orders wo 
+                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
+                 WHERE (wo.scheduled_technician_id = u.id 
+                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
+                   AND (UPPER(COALESCE(wo.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO') OR ms.code = 'CERRADA_CONFIRMADA')
+                   {wo_scope}),
+                0
+            ) AS completed_orders_count,
+            COALESCE(
+                (SELECT COUNT(*) 
+                 FROM work_orders wo 
+                 WHERE (wo.scheduled_technician_id = u.id 
+                    OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
+                   {wo_scope}),
+                0
+            ) AS total_orders_count,
+            u.created_at, u.updated_at
+        FROM updated u
+        LEFT JOIN bases b ON b.id = u.base_id
+        LEFT JOIN contractors c ON c.id = u.contractor_id
+        "#
+    )
+}
+
 pub async fn list_technicians(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(auth_user): Extension<AuthenticatedUser>,
@@ -28,7 +94,7 @@ pub async fn list_technicians(
     let pool = crate::db::require_pool(&pool)?;
 
     let tech_scope = auth_user.sql_base_scope_clause("t.base_id");
-    let wo_sys_scope = auth_user.sql_system_scope_clause("wo.source_system");
+    let wo_scope = build_technician_wo_scope(&auth_user);
     let query_str = format!(
         r#"
         WITH sched_agg AS (
@@ -39,6 +105,9 @@ pub async fn list_technicians(
                       AND COALESCE(ms.is_final, FALSE) = FALSE
                 )::BIGINT AS active_cnt,
                 COUNT(*) FILTER (
+                    WHERE wo.resolved_tab = 'ABIERTA'
+                )::BIGINT AS scheduled_active_cnt,
+                COUNT(*) FILTER (
                     WHERE wo.resolved_tab = 'EJECUTADA'
                        OR ms.code = 'CERRADA_CONFIRMADA'
                 )::BIGINT AS completed_cnt,
@@ -46,7 +115,7 @@ pub async fn list_technicians(
             FROM work_orders wo
             LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
             WHERE wo.scheduled_technician_id IS NOT NULL
-              AND NOT wo.is_excluded_from_ense {wo_sys_scope}
+              AND NOT wo.is_excluded_from_ense {wo_scope}
             GROUP BY wo.scheduled_technician_id
         ),
         jireh_agg AS (
@@ -66,7 +135,7 @@ pub async fn list_technicians(
             WHERE wo.resolved_jireh_tech_id IS NOT NULL
               AND NOT wo.is_excluded_from_ense
               AND (wo.scheduled_technician_id IS NULL OR wo.scheduled_technician_id <> wo.resolved_jireh_tech_id)
-              {wo_sys_scope}
+              {wo_scope}
             GROUP BY wo.resolved_jireh_tech_id
         )
         SELECT 
@@ -81,6 +150,7 @@ pub async fn list_technicians(
             t.is_active,
             t.default_category_code,
             (COALESCE(sa.active_cnt, 0) + COALESCE(ja.active_cnt, 0))::BIGINT AS active_orders_count,
+            COALESCE(sa.scheduled_active_cnt, 0)::BIGINT AS scheduled_active_orders_count,
             (COALESCE(sa.completed_cnt, 0) + COALESCE(ja.completed_cnt, 0))::BIGINT AS completed_orders_count,
             (COALESCE(sa.total_cnt, 0) + COALESCE(ja.total_cnt, 0))::BIGINT AS total_orders_count,
             t.created_at,
@@ -191,6 +261,7 @@ pub async fn create_technician(
             i.contractor_id, c.name AS contractor_name, i.phone, i.is_active,
             i.default_category_code,
             0::int8 AS active_orders_count,
+            0::int8 AS scheduled_active_orders_count,
             0::int8 AS completed_orders_count,
             0::int8 AS total_orders_count,
             i.created_at, i.updated_at
@@ -436,14 +507,8 @@ pub async fn update_technician(
     let mut tx = pool.begin().await.map_err(|e| crate::errors::db_err("update_technician begin tx", e))?;
 
     // Actualizar técnico
-    let wo_scope = format!(
-        "{} {}",
-        auth_user.sql_base_scope_clause("wo.base_id"),
-        auth_user.sql_system_scope_clause("wo.source_system")
-    );
-    let update_tech_sql = format!(
+    let update_tech_sql = build_updated_technician_sql(
         r#"
-        WITH updated AS (
             UPDATE technicians 
             SET code = $1, 
                 full_name = $2, 
@@ -454,46 +519,8 @@ pub async fn update_technician(
                 updated_at = NOW()
             WHERE id = $8
             RETURNING id, code, full_name, base_id, contractor_id, phone, default_category_code, is_active, created_at, updated_at
-        )
-        SELECT 
-            u.id, u.code, u.full_name, u.base_id, b.name AS base_name,
-            u.contractor_id, c.name AS contractor_name, u.phone, u.is_active,
-            u.default_category_code,
-            COALESCE(
-                (SELECT COUNT(*) 
-                 FROM work_orders wo 
-                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
-                 WHERE (wo.scheduled_technician_id = u.id 
-                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
-                   AND UPPER(COALESCE(wo.jireh_official_status, '')) NOT IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO')
-                   AND (ms.is_final IS FALSE OR ms.is_final IS NULL)
-                   {}),
-                0
-            ) AS active_orders_count,
-            COALESCE(
-                (SELECT COUNT(*) 
-                 FROM work_orders wo 
-                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
-                 WHERE (wo.scheduled_technician_id = u.id 
-                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
-                   AND (UPPER(COALESCE(wo.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO') OR ms.code = 'CERRADA_CONFIRMADA')
-                   {}),
-                0
-            ) AS completed_orders_count,
-            COALESCE(
-                (SELECT COUNT(*) 
-                 FROM work_orders wo 
-                 WHERE (wo.scheduled_technician_id = u.id 
-                    OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
-                   {}),
-                0
-            ) AS total_orders_count,
-            u.created_at, u.updated_at
-        FROM updated u
-        LEFT JOIN bases b ON b.id = u.base_id
-        LEFT JOIN contractors c ON c.id = u.contractor_id
         "#,
-        wo_scope, wo_scope, wo_scope
+        &auth_user,
     );
     let updated_tech = sqlx::query_as::<_, Technician>(&update_tech_sql)
         .bind(&dni)
@@ -572,59 +599,15 @@ pub async fn unlink_technician_base(
 
     let mut tx = pool.begin().await.map_err(|e| crate::errors::db_err("unlink_technician_base begin tx", e))?;
 
-    let wo_scope = format!(
-        "{} {}",
-        auth_user.sql_base_scope_clause("wo.base_id"),
-        auth_user.sql_system_scope_clause("wo.source_system")
-    );
-    let unlink_sql = format!(
+    let unlink_sql = build_updated_technician_sql(
         r#"
-        WITH updated AS (
             UPDATE technicians
             SET base_id = NULL,
                 updated_at = NOW()
             WHERE id = $1
             RETURNING id, code, full_name, base_id, contractor_id, phone, default_category_code, is_active, created_at, updated_at
-        )
-        SELECT
-            u.id, u.code, u.full_name, u.base_id, b.name AS base_name,
-            u.contractor_id, c.name AS contractor_name, u.phone, u.is_active,
-            u.default_category_code,
-            COALESCE(
-                (SELECT COUNT(*)
-                 FROM work_orders wo
-                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
-                 WHERE (wo.scheduled_technician_id = u.id
-                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
-                   AND UPPER(COALESCE(wo.jireh_official_status, '')) NOT IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO')
-                   AND (ms.is_final IS FALSE OR ms.is_final IS NULL)
-                   {}),
-                0
-            ) AS active_orders_count,
-            COALESCE(
-                (SELECT COUNT(*)
-                 FROM work_orders wo
-                 LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
-                 WHERE (wo.scheduled_technician_id = u.id
-                        OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
-                   AND (UPPER(COALESCE(wo.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO') OR ms.code = 'CERRADA_CONFIRMADA')
-                   {}),
-                0
-            ) AS completed_orders_count,
-            COALESCE(
-                (SELECT COUNT(*)
-                 FROM work_orders wo
-                 WHERE (wo.scheduled_technician_id = u.id
-                    OR wo.jireh_official_tech IN (SELECT jtm.jireh_tech_name FROM jireh_technician_mappings jtm WHERE jtm.technician_id = u.id))
-                   {}),
-                0
-            ) AS total_orders_count,
-            u.created_at, u.updated_at
-        FROM updated u
-        LEFT JOIN bases b ON b.id = u.base_id
-        LEFT JOIN contractors c ON c.id = u.contractor_id
         "#,
-        wo_scope, wo_scope, wo_scope
+        &auth_user,
     );
 
     let updated_tech = sqlx::query_as::<_, Technician>(&unlink_sql)

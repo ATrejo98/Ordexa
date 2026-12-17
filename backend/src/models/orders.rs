@@ -186,6 +186,8 @@ pub struct PaginatedOrders {
     #[serde(default)]
     pub count_tech_mismatch: i64,
     #[serde(default)]
+    pub count_scheduled_tech_mismatch: i64,
+    #[serde(default)]
     pub unlinked_bases_count: i64,
     #[serde(default)]
     pub unlinked_orders_count: i64,

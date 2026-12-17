@@ -17,6 +17,9 @@ pub struct Technician {
     pub default_category_code: Option<String>,
     #[sqlx(default)]
     pub active_orders_count: i64,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub scheduled_active_orders_count: i64,
     #[sqlx(default)]
     pub completed_orders_count: i64,
     #[sqlx(default)]

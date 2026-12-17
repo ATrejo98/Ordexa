@@ -353,10 +353,17 @@ impl<'a> OrdersFilterContext<'a> {
         if !self.has_tech_audit {
             return String::new();
         }
-        let needs_admin_pred = self.tech_audit_items.iter().any(|item| matches!(
-            item.trim().to_ascii_lowercase().as_str(),
-            "confirmed_mismatch" | "match" | "admin_origin" | "unlinked" | "no_origin_tech"
-        ));
+        let is_scheduled_tab = matches!(self.tab, "programadas" | "con_tecnico");
+        let needs_admin_pred = self.tech_audit_items.iter().any(|item| {
+            matches!(
+                item.trim().to_ascii_lowercase().as_str(),
+                "confirmed_mismatch" | "match" | "admin_origin" | "unlinked" | "no_origin_tech"
+            ) || (is_scheduled_tab
+                && matches!(
+                    item.trim().to_ascii_lowercase().as_str(),
+                    "mismatch" | "discrepancia"
+                ))
+        });
         let admin_pred = if needs_admin_pred {
             crate::db::build_admin_origin_predicate_sql(
                 &self.admin_patterns,
@@ -371,7 +378,13 @@ impl<'a> OrdersFilterContext<'a> {
             .tech_audit_items
             .iter()
             .filter_map(|item| match item.trim().to_ascii_lowercase().as_str() {
-                "mismatch" | "discrepancia" => Some(format!("({})", TECH_MISMATCH_FILTER_SQL)),
+                "mismatch" | "discrepancia" => {
+                    if is_scheduled_tab {
+                        Some(format!("({})", build_scheduled_tech_mismatch_filter_sql(&admin_pred)))
+                    } else {
+                        Some(format!("({})", TECH_MISMATCH_FILTER_SQL))
+                    }
+                }
                 "confirmed_mismatch" => Some(format!("({}) = 'MISMATCH'", tcs)),
                 "match" => Some(format!("({}) = 'MATCH'", tcs)),
                 "admin_origin" => Some(format!("(wo.resolved_tab = 'EJECUTADA' AND ({}))", admin_pred)),
@@ -452,6 +465,7 @@ impl<'a> OrdersFilterContext<'a> {
         }
 
         if include_row_filters {
+            let strict_ordexa_tech_filter = matches!(self.tab, "programadas" | "con_tecnico");
             if !self.technicians_list.is_empty() {
                 if self.technician_mode == "exclude" {
                     if self.has_unassigned {
@@ -467,7 +481,11 @@ impl<'a> OrdersFilterContext<'a> {
                     }
                     if !self.filter_tech_uuids.is_empty() {
                         let ph = binds.push_uuid_vec(self.filter_tech_uuids.clone());
-                        parts.push(format!("AND ((wo.scheduled_technician_id IS NULL OR NOT (wo.scheduled_technician_id = ANY({ph}::uuid[]))) AND (wo.resolved_jireh_tech_id IS NULL OR NOT (wo.resolved_jireh_tech_id = ANY({ph}::uuid[]))))"));
+                        if strict_ordexa_tech_filter {
+                            parts.push(format!("AND (wo.scheduled_technician_id IS NULL OR NOT (wo.scheduled_technician_id = ANY({ph}::uuid[])))"));
+                        } else {
+                            parts.push(format!("AND ((wo.scheduled_technician_id IS NULL OR NOT (wo.scheduled_technician_id = ANY({ph}::uuid[]))) AND (wo.resolved_jireh_tech_id IS NULL OR NOT (wo.resolved_jireh_tech_id = ANY({ph}::uuid[]))))"));
+                        }
                     }
                 } else {
                     let mut or_parts: Vec<String> = Vec::new();
@@ -484,7 +502,11 @@ impl<'a> OrdersFilterContext<'a> {
                     }
                     if !self.filter_tech_uuids.is_empty() {
                         let ph = binds.push_uuid_vec(self.filter_tech_uuids.clone());
-                        or_parts.push(format!("(wo.scheduled_technician_id = ANY({ph}::uuid[]) OR wo.resolved_jireh_tech_id = ANY({ph}::uuid[]))"));
+                        if strict_ordexa_tech_filter {
+                            or_parts.push(format!("wo.scheduled_technician_id = ANY({ph}::uuid[])"));
+                        } else {
+                            or_parts.push(format!("(wo.scheduled_technician_id = ANY({ph}::uuid[]) OR wo.resolved_jireh_tech_id = ANY({ph}::uuid[]))"));
+                        }
                     }
                     if !or_parts.is_empty() {
                         parts.push(format!("AND ({})", or_parts.join(" OR ")));
@@ -492,7 +514,11 @@ impl<'a> OrdersFilterContext<'a> {
                 }
             } else if let Some(tid) = self.params.technician_id {
                 let ph = binds.push_uuid(tid);
-                parts.push(format!("AND (wo.scheduled_technician_id = {ph} OR wo.resolved_jireh_tech_id = {ph})"));
+                if strict_ordexa_tech_filter {
+                    parts.push(format!("AND wo.scheduled_technician_id = {ph}"));
+                } else {
+                    parts.push(format!("AND (wo.scheduled_technician_id = {ph} OR wo.resolved_jireh_tech_id = {ph})"));
+                }
             }
 
             if !self.sectors_list.is_empty() {
@@ -878,11 +904,18 @@ pub async fn list_orders(
         cnt_todas: i64,
         cnt_fuera_ense: i64,
         cnt_tech_mismatch: i64,
+        cnt_scheduled_tech_mismatch: i64,
     }
 
     let tab_joins = ctx.tab_joins();
     let mut tab_binds = crate::db::DynBindList::starting_at(2);
     let tab_shared_where = ctx.build_shared_sql(&auth_user, &mut tab_binds, "$1", false);
+    let admin_pred_tab = crate::db::build_admin_origin_predicate_sql(
+        &ctx.admin_patterns,
+        &mut tab_binds,
+        "wo.jireh_official_tech",
+    );
+    let scheduled_tech_mismatch_filter = build_scheduled_tech_mismatch_filter_sql(&admin_pred_tab);
     let tab_counts_query = format!(
         r#"
         SELECT 
@@ -912,12 +945,16 @@ pub async fn list_orders(
             ) AS cnt_fuera_ense,
             COUNT(*) FILTER (
                 WHERE {tech_mismatch_filter}
-            ) AS cnt_tech_mismatch
+            ) AS cnt_tech_mismatch,
+            COUNT(*) FILTER (
+                WHERE {scheduled_tech_mismatch_filter}
+            ) AS cnt_scheduled_tech_mismatch
         FROM work_orders wo{tab_joins}
         WHERE TRUE
           {tab_shared_where}
         "#,
         tech_mismatch_filter = TECH_MISMATCH_FILTER_SQL,
+        scheduled_tech_mismatch_filter = scheduled_tech_mismatch_filter,
         tab_joins = tab_joins,
         tab_shared_where = tab_shared_where
     );
@@ -936,6 +973,7 @@ pub async fn list_orders(
         cnt_todas: 0,
         cnt_fuera_ense: 0,
         cnt_tech_mismatch: 0,
+        cnt_scheduled_tech_mismatch: 0,
     });
 
     let tab_clause = match ctx.tab {
@@ -1202,6 +1240,7 @@ pub async fn list_orders(
         count_todas: tab_counts.cnt_todas,
         count_fuera_ense: tab_counts.cnt_fuera_ense,
         count_tech_mismatch: tab_counts.cnt_tech_mismatch,
+        count_scheduled_tech_mismatch: tab_counts.cnt_scheduled_tech_mismatch,
         unlinked_bases_count: unlinked_info.0,
         unlinked_orders_count: unlinked_info.1,
         unlinked_base_names: unlinked_info.2,

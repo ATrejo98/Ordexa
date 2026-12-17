@@ -789,6 +789,7 @@ export interface Technician {
   is_active: boolean;
   default_category_code?: string | null;
   active_orders_count: number;
+  scheduled_active_orders_count?: number;
   completed_orders_count: number;
   total_orders_count: number;
   created_at: string;
@@ -954,6 +955,7 @@ export interface PaginatedOrders {
   count_todas?: number;
   count_fuera_ense?: number;
   count_tech_mismatch?: number;
+  count_scheduled_tech_mismatch?: number;
   unlinked_bases_count?: number;
   unlinked_orders_count?: number;
   unlinked_base_names?: string[];

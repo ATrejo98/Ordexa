@@ -45,6 +45,22 @@
   let activeSweepTooltip = $derived(buildActiveSweepTooltip(activeSweepSummary));
 </script>
 
+{#snippet mismatchTabBadge(count: number, tooltip: string)}
+  {#if count > 0}
+    <span
+      class={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold tabular-nums leading-none ${
+        appSession.isDarkMode
+          ? 'bg-amber-500/15 text-amber-300'
+          : 'bg-amber-100 text-amber-800'
+      }`}
+      title={tooltip}
+    >
+      <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      {count}
+    </span>
+  {/if}
+{/snippet}
+
         <div data-orders-view="true" class="flex flex-col flex-1 min-h-0 gap-2">
           
           <!-- PESTAÑAS OPERATIVAS PRINCIPALES (REORDENABLES COMO NAVEGADOR) -->
@@ -126,6 +142,10 @@
                   }`}>
                     {store.countProgramadas}
                   </span>
+                  {@render mismatchTabBadge(
+                    store.countScheduledTechMismatch,
+                    `${store.countScheduledTechMismatch} orden(es) con técnico homologado en origen distinto al técnico asignado en ORDEXA`
+                  )}
                 {:else if tabKey === 'finalizadas'}
                   <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -138,19 +158,10 @@
                   }`}>
                     {store.countFinalizadas}
                   </span>
-                  {#if store.countTechMismatch > 0}
-                    <span
-                      class={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold tabular-nums leading-none ${
-                        appSession.isDarkMode
-                          ? 'bg-amber-500/15 text-amber-300'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                      title={`${store.countTechMismatch} orden(es) ejecutadas donde el técnico que liquidó en origen difiere del técnico programado internamente`}
-                    >
-                      <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                      {store.countTechMismatch}
-                    </span>
-                  {/if}
+                  {@render mismatchTabBadge(
+                    store.countTechMismatch,
+                    `${store.countTechMismatch} orden(es) ejecutadas donde el técnico que liquidó en origen difiere del técnico programado internamente`
+                  )}
                 {:else if tabKey === 'anuladas'}
                   <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -359,7 +370,9 @@
               <!-- SMART FILTER: TÉCNICOS -->
               <SmartFilterDropdown
                 label="Técnicos"
-                items={catalogsStore.technicianOptions}
+                items={store.selectedTab === 'programadas'
+                  ? catalogsStore.scheduledTechnicianOptions
+                  : catalogsStore.technicianOptions}
                 bind:selected={store.selectedTechnicians}
                 bind:mode={store.technicianFilterMode}
                 isDarkMode={appSession.isDarkMode}
@@ -448,8 +461,8 @@
                 />
               {/if}
 
-              <!-- SMART FILTER: AUDITORÍA TÉCNICO EN EJECUTADAS -->
-              {#if store.selectedTab === 'finalizadas'}
+              <!-- SMART FILTER: AUDITORÍA TÉCNICO EN PROGRAMADAS Y EJECUTADAS -->
+              {#if store.selectedTab === 'programadas' || store.selectedTab === 'finalizadas'}
                 <SmartFilterDropdown
                   label="Auditoría Técnico"
                   items={store.techAuditFilterOptions}
@@ -458,7 +471,9 @@
                   isDarkMode={appSession.isDarkMode}
                   dropdownWidthClass="w-72"
                   placeholder="Buscar criterio de auditoría..."
-                  title="Auditar coincidencia entre el técnico programado internamente y quien liquidó la OT en origen (Incluir / Excluir)"
+                  title={store.selectedTab === 'programadas'
+                    ? 'Auditar coincidencia entre el técnico homologado del sistema de origen y el técnico asignado en ORDEXA (Incluir / Excluir)'
+                    : 'Auditar coincidencia entre el técnico programado internamente y quien liquidó la OT en origen (Incluir / Excluir)'}
                   onchange={() => { store.currentPage = 1; store.loadOrders(); }}
                 />
               {/if}
@@ -1037,6 +1052,22 @@
                             {#if order.jireh_official_tech}
                               <div class="text-[10px] text-slate-500 mt-1 truncate max-w-[170px]" title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_tech}`}>
                                 <span class="font-medium">{order.source_system || 'ORIGEN'}:</span> {formatShortName(order.jireh_official_tech)}
+                              </div>
+                            {/if}
+
+                            {#if store.selectedTab === 'programadas' && order.tech_completion_status === 'MISMATCH'}
+                              <div class="mt-1">
+                                <span
+                                  class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 max-w-[195px] ${
+                                    appSession.isDarkMode
+                                      ? 'bg-rose-500/14 text-rose-300 border border-rose-500/25'
+                                      : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  }`}
+                                  title={`En ${order.source_system || 'origen'} figura ${order.jireh_mapped_technician_name || order.jireh_official_tech || 'otro técnico'}, distinto al técnico asignado en ORDEXA (${order.scheduled_technician_name || 'N/A'})`}
+                                >
+                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+                                  <span class="truncate">Discrepancia vs {order.source_system || 'origen'}</span>
+                                </span>
                               </div>
                             {/if}
 

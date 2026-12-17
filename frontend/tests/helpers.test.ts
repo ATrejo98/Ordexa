@@ -29,6 +29,7 @@ import {
 import {
   OPERATIONAL_RESET_HOLD_SECONDS,
   buildActiveSweepTooltip,
+  buildTechnicianFilterOptions,
   canConfirmOperationalReset,
   classifyOrderLogCategory,
   computeActiveSweepSummary,
@@ -497,5 +498,86 @@ test('svelte.config enforces runes mode and CatalogsAdminView compiles without l
   assert.equal(
     matchesSmartFilter(new Set(['SIN_BASE']), 'exclude', 'SIN_BASE', false),
     false
+  );
+});
+
+test('buildTechnicianFilterOptions separa conteo de sistemas en Abiertas vs pastilla ORDEXA en OT con técnicos', () => {
+  const sampleTechs = [
+    {
+      id: 'tech-1',
+      code: '001',
+      full_name: 'AUGUSTO RENE ARAUZ BRIONES',
+      base_id: 'b1',
+      base_name: 'SPS',
+      contractor_id: 'c1',
+      contractor_name: 'EMP',
+      phone: null,
+      is_active: true,
+      default_category_code: null,
+      active_orders_count: 9,
+      scheduled_active_orders_count: 7,
+      completed_orders_count: 10,
+      total_orders_count: 19,
+      created_at: '',
+      updated_at: '',
+    },
+    {
+      id: 'tech-2',
+      code: '002',
+      full_name: 'ABRAHAM CORTES TORRES',
+      base_id: 'b1',
+      base_name: 'SPS',
+      contractor_id: 'c1',
+      contractor_name: 'EMP',
+      phone: null,
+      is_active: true,
+      default_category_code: null,
+      active_orders_count: 3,
+      scheduled_active_orders_count: 0,
+      completed_orders_count: 2,
+      total_orders_count: 5,
+      created_at: '',
+      updated_at: '',
+    },
+  ];
+
+  const openOptions = buildTechnicianFilterOptions(sampleTechs, 'systems');
+  assert.deepEqual(
+    openOptions.find((o) => o.id === 'tech-1'),
+    {
+      id: 'tech-1',
+      label: 'AUGUSTO RENE ARAUZ BRIONES',
+      sublabel: '9 OT',
+    }
+  );
+  assert.deepEqual(
+    openOptions.find((o) => o.id === 'tech-2'),
+    {
+      id: 'tech-2',
+      label: 'ABRAHAM CORTES TORRES',
+      sublabel: '3 OT',
+    }
+  );
+
+  const scheduledOptions = buildTechnicianFilterOptions(sampleTechs, 'ordexa');
+  assert.deepEqual(
+    scheduledOptions.find((o) => o.id === 'tech-1'),
+    {
+      id: 'tech-1',
+      label: 'AUGUSTO RENE ARAUZ BRIONES',
+      sublabel: '7',
+      sublabelVariant: 'pill',
+      sublabelTone: 'sky',
+    }
+  );
+  assert.deepEqual(
+    scheduledOptions.find((o) => o.id === 'tech-2'),
+    {
+      id: 'tech-2',
+      label: 'ABRAHAM CORTES TORRES',
+      sublabel: '0',
+      sublabelVariant: 'pill',
+      sublabelTone: 'muted',
+    }
   );
 });

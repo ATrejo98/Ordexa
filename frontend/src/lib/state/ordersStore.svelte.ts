@@ -138,6 +138,7 @@ export class OrdersStore {
   selectedTechAudits = $state<Set<string>>(new Set());
   techAuditFilterMode = $state<'include' | 'exclude'>('include');
   countTechMismatch = $state<number>(0);
+  countScheduledTechMismatch = $state<number>(0);
 
   searchScope = $state<SearchScope>('all');
   isScopeMenuOpen = $state<boolean>(false);
@@ -161,20 +162,36 @@ export class OrdersStore {
       this.hasOptionalFiltersActive
   );
 
-  techAuditFilterOptions = $derived<FilterOption[]>([
-    {
-      id: 'mismatch',
-      label: 'Discrepancia técnico',
-      sublabel: this.countTechMismatch > 0 ? String(this.countTechMismatch) : undefined,
-      color: '#F59E0B',
-    },
-    { id: 'match', label: 'Coincide con programado', color: '#10B981' },
-    { id: 'admin_origin', label: 'Cola administrativa (MCT)', color: '#38BDF8' },
-    { id: 'unlinked', label: 'Origen sin homologar vs prog.', color: '#94A3B8' },
-  ]);
+  selectedTab = $state<OrderTab>(getInitialOrdersTab());
+
+  techAuditFilterOptions = $derived<FilterOption[]>(
+    this.selectedTab === 'programadas'
+      ? [
+          {
+            id: 'mismatch',
+            label: 'Discrepancia técnico',
+            sublabel:
+              this.countScheduledTechMismatch > 0
+                ? String(this.countScheduledTechMismatch)
+                : undefined,
+            color: '#F43F5E',
+          },
+          { id: 'match', label: 'Coincide con asignado', color: '#10B981' },
+        ]
+      : [
+          {
+            id: 'mismatch',
+            label: 'Discrepancia técnico',
+            sublabel: this.countTechMismatch > 0 ? String(this.countTechMismatch) : undefined,
+            color: '#F59E0B',
+          },
+          { id: 'match', label: 'Coincide con programado', color: '#10B981' },
+          { id: 'admin_origin', label: 'Cola administrativa (MCT)', color: '#38BDF8' },
+          { id: 'unlinked', label: 'Origen sin homologar vs prog.', color: '#94A3B8' },
+        ]
+  );
 
   // === TABS & COUNTERS ===
-  selectedTab = $state<OrderTab>(getInitialOrdersTab());
   countPendientes = $state<number>(0);
   countProgramadas = $state<number>(0);
   countFinalizadas = $state<number>(0);
@@ -737,11 +754,13 @@ export class OrdersStore {
           sourceSystemMode:
             this.selectedSourceSystems.size > 0 ? this.sourceSystemFilterMode : undefined,
           techAudits:
-            this.selectedTab === 'finalizadas' && this.selectedTechAudits.size > 0
+            (this.selectedTab === 'finalizadas' || this.selectedTab === 'programadas') &&
+            this.selectedTechAudits.size > 0
               ? Array.from(this.selectedTechAudits)
               : undefined,
           techAuditMode:
-            this.selectedTab === 'finalizadas' && this.selectedTechAudits.size > 0
+            (this.selectedTab === 'finalizadas' || this.selectedTab === 'programadas') &&
+            this.selectedTechAudits.size > 0
               ? this.techAuditFilterMode
               : undefined,
           search:
@@ -797,6 +816,7 @@ export class OrdersStore {
       this.excludedScopeCount = res.excluded_scope_count ?? res.count_fuera_ense ?? 0;
       this.excludedSnapshotHash = res.excluded_snapshot_hash ?? '';
       this.countTechMismatch = res.count_tech_mismatch ?? 0;
+      this.countScheduledTechMismatch = res.count_scheduled_tech_mismatch ?? 0;
       if (this.detailedOrder) {
         const syncedDetailed = res.orders.find((o) => o.id === this.detailedOrder!.id);
         if (syncedDetailed) this.detailedOrder = syncedDetailed;

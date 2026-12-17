@@ -2,11 +2,39 @@
   import { onMount } from 'svelte';
   import { sanitizeHexColor } from './filterUtils';
 
+  export type FilterSublabelTone = 'sky' | 'amber' | 'emerald' | 'muted';
+
   export interface FilterOption {
     id: string;
     label: string;
     sublabel?: string;
+    sublabelVariant?: 'text' | 'pill';
+    sublabelTone?: FilterSublabelTone;
     color?: string;
+  }
+
+  const SUBLABEL_PILL_TONE_CLASSES: Record<FilterSublabelTone, { dark: string; light: string }> = {
+    sky: {
+      dark: 'bg-sky-500/18 text-sky-300 border-sky-500/35',
+      light: 'bg-sky-100 text-sky-800 border-sky-200',
+    },
+    amber: {
+      dark: 'bg-amber-500/18 text-amber-300 border-amber-500/35',
+      light: 'bg-amber-100 text-amber-800 border-amber-200',
+    },
+    emerald: {
+      dark: 'bg-emerald-500/18 text-emerald-300 border-emerald-500/35',
+      light: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    },
+    muted: {
+      dark: 'bg-slate-800/80 text-slate-400 border-slate-700/70',
+      light: 'bg-slate-100 text-slate-500 border-slate-200',
+    },
+  };
+
+  function getSublabelPillClasses(tone: FilterSublabelTone | undefined, dark: boolean): string {
+    const palette = SUBLABEL_PILL_TONE_CLASSES[tone ?? 'muted'] ?? SUBLABEL_PILL_TONE_CLASSES.muted;
+    return dark ? palette.dark : palette.light;
   }
 
   let {
@@ -309,9 +337,17 @@
               </div>
 
               {#if item.sublabel}
-                <span class="text-[10px] text-slate-400 flex-shrink-0 font-mono">
-                  {item.sublabel}
-                </span>
+                {#if item.sublabelVariant === 'pill'}
+                  <span
+                    class={`px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none flex-shrink-0 border ${getSublabelPillClasses(item.sublabelTone, isDarkMode)}`}
+                  >
+                    {item.sublabel}
+                  </span>
+                {:else}
+                  <span class="text-[10px] text-slate-400 flex-shrink-0 font-mono">
+                    {item.sublabel}
+                  </span>
+                {/if}
               {/if}
             </label>
           {/each}

@@ -8,6 +8,7 @@ import type {
   OrderTypeConfig,
   PriorityConfig,
   SystemSweepSummary,
+  Technician,
   WorkOrderLog,
 } from './types';
 
@@ -504,4 +505,41 @@ export function canConfirmOperationalReset(
   isSubmitting: boolean
 ): boolean {
   return !isSubmitting && countdownSeconds <= 0 && confirmPassword.length > 0;
+}
+
+/**
+ * Construye las opciones del selector de técnicos adaptado al modo de pestaña:
+ * `'systems'` muestra el conteo de sistemas en texto plano; `'ordexa'` muestra
+ * las asignaciones vigentes en ORDEXA como número dentro de una pastilla.
+ */
+export function buildTechnicianFilterOptions(
+  technicians: readonly Technician[],
+  mode: 'systems' | 'ordexa'
+): FilterOption[] {
+  return [
+    { id: 'UNASSIGNED', label: 'Sin Asignar', sublabel: 'Pendiente' },
+    {
+      id: 'CON_ORIGEN_SIN_JANTRAR',
+      label: 'Con técnico en sistema (Sin ORDEXA)',
+      sublabel: 'Por asignar',
+      color: '#F59E0B',
+    },
+    ...technicians.map((t) => {
+      if (mode === 'ordexa') {
+        const count = t.scheduled_active_orders_count ?? 0;
+        return {
+          id: t.id,
+          label: t.full_name,
+          sublabel: String(count),
+          sublabelVariant: 'pill' as const,
+          sublabelTone: count > 0 ? ('sky' as const) : ('muted' as const),
+        };
+      }
+      return {
+        id: t.id,
+        label: t.full_name,
+        sublabel: `${t.active_orders_count ?? 0} OT`,
+      };
+    }),
+  ];
 }

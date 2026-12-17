@@ -716,7 +716,7 @@
                 </span>
               {:else if store.detailedOrder.tech_completion_status === 'MISMATCH'}
                 <span class={`text-[10px] px-2 py-0.5 rounded border font-semibold ${appSession.isDarkMode ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : 'bg-rose-50 border-rose-300 text-rose-700'}`}>
-                  ⚠ Discrepancia vs programado
+                  ⚠ {store.detailedOrder.operational_category === 'ABIERTA' ? 'Discrepancia vs ORDEXA' : 'Discrepancia vs programado'}
                 </span>
               {:else if store.detailedOrder.tech_completion_status === 'UNLINKED'}
                 <span class={`text-[10px] px-2 py-0.5 rounded border font-semibold ${appSession.isDarkMode ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : 'bg-amber-50 border-amber-300 text-amber-800'}`}>

@@ -8524,3 +8524,591 @@ async fn test_technician_base_unlink_and_mapping_bases() {
         panic!("{}", e);
     }
 }
+
+#[tokio::test]
+async fn test_programadas_technician_count_and_strict_ordexa_filter() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+    let uname = format!("PROGCNT{}", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: format!("PROGCUST{}", tag),
+        usernames: vec![uname.clone()],
+        ..Default::default()
+    };
+
+    let test_res: Result<(), String> = async {
+        let base_code = format!("PR{}", &tag[..4]);
+        let base_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(&base_code)
+        .bind(format!("BASE PROG {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.push(base_id);
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ($1, TRUE) RETURNING id",
+        )
+        .bind(format!("EMP PROG {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.contractor_ids.push(contractor_id);
+
+        let ger_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let pw_hash = hash_password("ClaveProg2026!").map_err(|e| e.to_string())?;
+        let uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Prog Count Tester', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&uname)
+        .bind(&pw_hash)
+        .bind(ger_role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(uid);
+
+        let (tok, _) = create_user_session(&pool, uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut created_tech_ids = Vec::new();
+        for suffix in ["A", "B"] {
+            let (st, _, body) = http_req(
+                addr,
+                "POST",
+                "/api/technicians",
+                Some(&tok),
+                &[],
+                Some(
+                    json!({
+                        "full_name": format!("TEC PROG {} {}", suffix, tag),
+                        "code": format!("P{}{}", suffix, &tag[..4]),
+                        "base_id": base_id,
+                        "contractor_id": contractor_id,
+                    })
+                    .to_string()
+                    .as_bytes(),
+                ),
+            )
+            .await;
+            if st != StatusCode::OK {
+                return Err(format!("POST /api/technicians {} failed: {} {}", suffix, st, body));
+            }
+            let val: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+            let parsed_id = Uuid::parse_str(val["id"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+            created_tech_ids.push(parsed_id);
+        }
+
+        let tech_a_id = created_tech_ids[0];
+        let tech_b_id = created_tech_ids[1];
+        tracker.tech_ids.extend([tech_a_id, tech_b_id]);
+
+        let insert_wo = |seq: &str,
+                         status: &str,
+                         resolved_tab: &str,
+                         sched_tech: Option<Uuid>,
+                         jireh_tech: Option<Uuid>,
+                         excluded: bool| {
+            let cust_code = format!("{}{}", tracker.cust_prefix, seq);
+            let seq_owned = seq.to_string();
+            let status_owned = status.to_string();
+            let tab_owned = resolved_tab.to_string();
+            let pool_ref = &pool;
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    r#"
+                    INSERT INTO work_orders (
+                        customer_code, sequential, customer_name, base_id, order_type,
+                        jireh_official_status, resolved_jireh_tech_id, scheduled_technician_id,
+                        scheduled_date, source_system, resolved_tab, is_excluded_from_ense,
+                        priority_level, origin_registered_at
+                    )
+                    VALUES ($1, $2, 'Cliente Prog', $3, 'REPARACION', $4, $5, $6, '2098-05-01', 'JIREH_SPS', $7, $8, 3, NOW())
+                    RETURNING id
+                    "#,
+                )
+                .bind(cust_code)
+                .bind(seq_owned)
+                .bind(base_id)
+                .bind(status_owned)
+                .bind(jireh_tech)
+                .bind(sched_tech)
+                .bind(tab_owned)
+                .bind(excluded)
+                .fetch_one(pool_ref)
+                .await
+                .map_err(|e| e.to_string())
+            }
+        };
+
+        // 001: ABIERTA, ORDEXA=A, JIREH=A (cuenta en Abiertas y en OT con técnicos para A)
+        tracker.wo_ids.push(insert_wo("001", "PENDIENTE", "ABIERTA", Some(tech_a_id), Some(tech_a_id), false).await?);
+        // 002: ABIERTA, ORDEXA=A, JIREH=B (ORDEXA manda en OT con técnicos: cuenta para A, NO para B)
+        tracker.wo_ids.push(insert_wo("002", "PENDIENTE", "ABIERTA", Some(tech_a_id), Some(tech_b_id), false).await?);
+        // 003: ABIERTA sin ORDEXA, JIREH=A (vive en Abiertas, NO en OT con técnicos)
+        tracker.wo_ids.push(insert_wo("003", "PENDIENTE", "ABIERTA", None, Some(tech_a_id), false).await?);
+        // 004: EJECUTADA, ORDEXA=A, JIREH=A (no cuenta como abierta ni en OT con técnicos)
+        tracker.wo_ids.push(insert_wo("004", "FINALIZADO", "EJECUTADA", Some(tech_a_id), Some(tech_a_id), false).await?);
+        // 005: Fuera de área, ORDEXA=A, JIREH=A (excluida)
+        tracker.wo_ids.push(insert_wo("005", "PENDIENTE", "ABIERTA", Some(tech_a_id), Some(tech_a_id), true).await?);
+
+        // 1) GET /api/technicians devuelve ambos conteos separados
+        let (st_techs, _, body_techs) = http_req(addr, "GET", "/api/technicians", Some(&tok), &[], None).await;
+        if st_techs != StatusCode::OK {
+            return Err(format!("GET /api/technicians falló: {} {}", st_techs, body_techs));
+        }
+        let techs_json: Vec<Value> = serde_json::from_str(&body_techs).map_err(|e| e.to_string())?;
+        let tech_a_json = techs_json
+            .iter()
+            .find(|t| t["id"].as_str() == Some(&tech_a_id.to_string()))
+            .ok_or("No se encontró Tech A")?;
+        let tech_b_json = techs_json
+            .iter()
+            .find(|t| t["id"].as_str() == Some(&tech_b_id.to_string()))
+            .ok_or("No se encontró Tech B")?;
+
+        if tech_a_json["active_orders_count"].as_i64() != Some(3)
+            || tech_a_json["scheduled_active_orders_count"].as_i64() != Some(2)
+        {
+            return Err(format!("Conteos incorrectos para Tech A: {}", tech_a_json));
+        }
+        if tech_b_json["active_orders_count"].as_i64() != Some(1)
+            || tech_b_json["scheduled_active_orders_count"].as_i64() != Some(0)
+        {
+            return Err(format!("Conteos incorrectos para Tech B: {}", tech_b_json));
+        }
+
+        // 2) En OT con técnicos, filtrar por Tech B debe devolver 0 OTs (aunque JIREH diga B en 002)
+        let (st_pb, _, body_pb) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=programadas&bases={}&technicians={}&technician_mode=include&limit=50", base_code, tech_b_id),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_pb != StatusCode::OK {
+            return Err(format!("orders programadas Tech B falló: {} {}", st_pb, body_pb));
+        }
+        let ord_pb: Value = serde_json::from_str(&body_pb).map_err(|e| e.to_string())?;
+        if ord_pb["orders"].as_array().map(|a| a.len()).unwrap_or(99) != 0 {
+            return Err(format!("Tech B en programadas debía devolver 0 órdenes: {}", ord_pb));
+        }
+
+        // 3) En OT con técnicos, filtrar por Tech A debe devolver exactamente 001 y 002 (= 2)
+        let (st_pa, _, body_pa) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=programadas&bases={}&technicians={}&technician_mode=include&limit=50", base_code, tech_a_id),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_pa != StatusCode::OK {
+            return Err(format!("orders programadas Tech A falló: {} {}", st_pa, body_pa));
+        }
+        let ord_pa: Value = serde_json::from_str(&body_pa).map_err(|e| e.to_string())?;
+        let mut seqs_pa: Vec<&str> = ord_pa["orders"]
+            .as_array()
+            .ok_or("orders array A")?
+            .iter()
+            .filter_map(|o| o["sequential"].as_str())
+            .collect();
+        seqs_pa.sort();
+        if seqs_pa != vec!["001", "002"] {
+            return Err(format!("Tech A en programadas esperaba [001, 002], obtuvo {:?}", seqs_pa));
+        }
+
+        // 4) Excluir Tech B en OT con técnicos NO oculta la orden 002 asignada en ORDEXA a Tech A
+        let (st_pex, _, body_pex) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=programadas&bases={}&technicians={}&technician_mode=exclude&limit=50", base_code, tech_b_id),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_pex != StatusCode::OK {
+            return Err(format!("orders programadas exclude Tech B falló: {} {}", st_pex, body_pex));
+        }
+        let ord_pex: Value = serde_json::from_str(&body_pex).map_err(|e| e.to_string())?;
+        let mut seqs_pex: Vec<&str> = ord_pex["orders"]
+            .as_array()
+            .ok_or("orders array exclude B")?
+            .iter()
+            .filter_map(|o| o["sequential"].as_str())
+            .collect();
+        seqs_pex.sort();
+        if seqs_pex != vec!["001", "002"] {
+            return Err(format!("Exclude Tech B en programadas esperaba [001, 002], obtuvo {:?}", seqs_pex));
+        }
+
+        // 5) En Abiertas (pendientes), se mantiene el filtro por sistemas de origen (Tech A -> 003)
+        let (st_open, _, body_open) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=pendientes&bases={}&technicians={}&technician_mode=include&limit=50", base_code, tech_a_id),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_open != StatusCode::OK {
+            return Err(format!("orders pendientes Tech A falló: {} {}", st_open, body_open));
+        }
+        let ord_open: Value = serde_json::from_str(&body_open).map_err(|e| e.to_string())?;
+        let seqs_open: Vec<&str> = ord_open["orders"]
+            .as_array()
+            .ok_or("orders array open A")?
+            .iter()
+            .filter_map(|o| o["sequential"].as_str())
+            .collect();
+        if seqs_open != vec!["003"] {
+            return Err(format!("Tech A en Abiertas esperaba [003], obtuvo {:?}", seqs_open));
+        }
+
+        // 6) PUT /api/technicians/{id} preserva scheduled_active_orders_count = 2
+        let (st_upd, _, body_upd) = http_req(
+            addr,
+            "PUT",
+            &format!("/api/technicians/{}", tech_a_id),
+            Some(&tok),
+            &[],
+            Some(
+                json!({
+                    "full_name": format!("TEC PROG A {} UPD", tag),
+                    "code": format!("PA{}", &tag[..4]),
+                    "base_id": base_id,
+                    "contractor_id": contractor_id,
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_upd != StatusCode::OK {
+            return Err(format!("PUT /api/technicians falló: {} {}", st_upd, body_upd));
+        }
+        let upd_json: Value = serde_json::from_str(&body_upd).map_err(|e| e.to_string())?;
+        if upd_json["scheduled_active_orders_count"].as_i64() != Some(2) {
+            return Err(format!("PUT /api/technicians debía preservar scheduled_active_orders_count=2: {}", upd_json));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn test_programadas_tech_mismatch_warning_and_audit_filter() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+    let uname = format!("PROGMIS{}", tag);
+    let adm_pat = format!("SAC_QUEUE_{}", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: format!("PMISCUST{}", tag),
+        usernames: vec![uname.clone()],
+        ..Default::default()
+    };
+
+    let test_res: Result<(), String> = async {
+        let base_code = format!("PM{}", &tag[..4]);
+        let base_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(&base_code)
+        .bind(format!("BASE PROG MIS {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.push(base_id);
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ($1, TRUE) RETURNING id",
+        )
+        .bind(format!("EMP PROG MIS {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.contractor_ids.push(contractor_id);
+
+        sqlx::query("INSERT INTO origin_admin_queue_patterns (pattern, match_mode, is_active) VALUES ($1, 'EXACT', TRUE)")
+            .bind(&adm_pat)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let ger_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let pw_hash = hash_password("ClaveMis2026!").map_err(|e| e.to_string())?;
+        let uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Prog Mismatch Tester', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&uname)
+        .bind(&pw_hash)
+        .bind(ger_role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(uid);
+
+        let (tok, _) = create_user_session(&pool, uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut tech_ids = Vec::new();
+        for suffix in ["A", "B"] {
+            let (st, _, body) = http_req(
+                addr,
+                "POST",
+                "/api/technicians",
+                Some(&tok),
+                &[],
+                Some(
+                    json!({
+                        "full_name": format!("TEC MIS {} {}", suffix, tag),
+                        "code": format!("M{}{}", suffix, &tag[..4]),
+                        "base_id": base_id,
+                        "contractor_id": contractor_id,
+                    })
+                    .to_string()
+                    .as_bytes(),
+                ),
+            )
+            .await;
+            if st != StatusCode::OK {
+                return Err(format!("POST /api/technicians {} failed: {} {}", suffix, st, body));
+            }
+            let val: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+            tech_ids.push(Uuid::parse_str(val["id"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?);
+        }
+        let tech_a_id = tech_ids[0];
+        let tech_b_id = tech_ids[1];
+        tracker.tech_ids.extend([tech_a_id, tech_b_id]);
+
+        let insert_wo = |seq: &str,
+                         sched_tech: Option<Uuid>,
+                         jireh_tech_id: Option<Uuid>,
+                         jireh_official_tech: Option<&str>| {
+            let cust_code = format!("{}{}", tracker.cust_prefix, seq);
+            let seq_owned = seq.to_string();
+            let orig_owned = jireh_official_tech.map(str::to_string);
+            let pool_ref = &pool;
+            async move {
+                sqlx::query_as::<_, (Uuid, i32)>(
+                    r#"
+                    INSERT INTO work_orders (
+                        customer_code, sequential, customer_name, base_id, order_type,
+                        jireh_official_status, jireh_official_tech, resolved_jireh_tech_id,
+                        scheduled_technician_id, scheduled_date, source_system, resolved_tab,
+                        is_excluded_from_ense, priority_level, origin_registered_at
+                    )
+                    VALUES ($1, $2, 'Cliente Mis', $3, 'INSTALACION', 'PENDIENTE', $4, $5, $6, '2098-06-01', 'JIREH_SPS', 'ABIERTA', FALSE, 3, NOW())
+                    RETURNING id, version
+                    "#,
+                )
+                .bind(cust_code)
+                .bind(seq_owned)
+                .bind(base_id)
+                .bind(orig_owned)
+                .bind(jireh_tech_id)
+                .bind(sched_tech)
+                .fetch_one(pool_ref)
+                .await
+                .map_err(|e| e.to_string())
+            }
+        };
+
+        // 001: coincide (ORDEXA=A, JIREH homologado=A) -> MATCH
+        let (wo1_id, _) = insert_wo("001", Some(tech_a_id), Some(tech_a_id), Some("JIR_TEC_A")).await?;
+        // 002: discrepancia confirmada (ORDEXA=A, JIREH homologado=B) -> MISMATCH
+        let (wo2_id, wo2_ver) = insert_wo("002", Some(tech_a_id), Some(tech_b_id), Some("JIR_TEC_B")).await?;
+        // 003: origen no homologado en ABIERTA -> NULL (no falso positivo)
+        let (wo3_id, _) = insert_wo("003", Some(tech_a_id), None, Some("EXTERNO_SIN_MAP")).await?;
+        // 004: cola administrativa en ABIERTA -> NULL (no falso positivo)
+        let (wo4_id, _) = insert_wo("004", Some(tech_a_id), Some(tech_b_id), Some(&adm_pat)).await?;
+        // 005: abierta sin asignar en ORDEXA -> vive en Abiertas -> NULL
+        let (wo5_id, _) = insert_wo("005", None, Some(tech_b_id), Some("JIR_TEC_B")).await?;
+        tracker.wo_ids.extend([wo1_id, wo2_id, wo3_id, wo4_id, wo5_id]);
+
+        // 1) Listado de OT con técnicos devuelve count_scheduled_tech_mismatch=1 y solo marca 002 como MISMATCH
+        let (st, _, body) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=programadas&bases={}&limit=50", base_code),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st != StatusCode::OK {
+            return Err(format!("GET tab=programadas failed: {} {}", st, body));
+        }
+        let res: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        if res["count_scheduled_tech_mismatch"].as_i64() != Some(1)
+            || res["count_tech_mismatch"].as_i64() != Some(0)
+        {
+            return Err(format!("Conteos mismatch inesperados: {}", res));
+        }
+        let orders = res["orders"].as_array().ok_or("orders array")?;
+        let status_for = |seq: &str| -> Option<String> {
+            orders
+                .iter()
+                .find(|o| o["sequential"].as_str() == Some(seq))
+                .and_then(|o| o["tech_completion_status"].as_str().map(str::to_string))
+        };
+        if status_for("001").as_deref() != Some("MATCH")
+            || status_for("002").as_deref() != Some("MISMATCH")
+            || status_for("003").is_some()
+            || status_for("004").is_some()
+        {
+            return Err(format!(
+                "Estados de discrepancia inesperados en programadas: 001={:?} 002={:?} 003={:?} 004={:?}",
+                status_for("001"),
+                status_for("002"),
+                status_for("003"),
+                status_for("004"),
+            ));
+        }
+
+        // 2) Filtro Auditoría Técnico mismatch en programadas devuelve solo 002
+        let (st_mis, _, body_mis) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=programadas&bases={}&tech_audits=mismatch&tech_audit_mode=include&limit=50", base_code),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_mis != StatusCode::OK {
+            return Err(format!("tech_audits=mismatch failed: {} {}", st_mis, body_mis));
+        }
+        let res_mis: Value = serde_json::from_str(&body_mis).map_err(|e| e.to_string())?;
+        let seqs_mis: Vec<&str> = res_mis["orders"]
+            .as_array()
+            .ok_or("orders mis")?
+            .iter()
+            .filter_map(|o| o["sequential"].as_str())
+            .collect();
+        if seqs_mis != vec!["002"] {
+            return Err(format!("tech_audits=mismatch en programadas esperaba [002], obtuvo {:?}", seqs_mis));
+        }
+
+        // 3) Filtro match en programadas devuelve solo 001
+        let (st_ok, _, body_ok) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=programadas&bases={}&tech_audits=match&tech_audit_mode=include&limit=50", base_code),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_ok != StatusCode::OK {
+            return Err(format!("tech_audits=match failed: {} {}", st_ok, body_ok));
+        }
+        let res_ok: Value = serde_json::from_str(&body_ok).map_err(|e| e.to_string())?;
+        let seqs_ok: Vec<&str> = res_ok["orders"]
+            .as_array()
+            .ok_or("orders ok")?
+            .iter()
+            .filter_map(|o| o["sequential"].as_str())
+            .collect();
+        if seqs_ok != vec!["001"] {
+            return Err(format!("tech_audits=match en programadas esperaba [001], obtuvo {:?}", seqs_ok));
+        }
+
+        // 4) Detalle GET /api/orders/{id} refleja MISMATCH en ABIERTA
+        let (st_det, _, body_det) = http_req(addr, "GET", &format!("/api/orders/{}", wo2_id), Some(&tok), &[], None).await;
+        if st_det != StatusCode::OK {
+            return Err(format!("GET /api/orders/id failed: {} {}", st_det, body_det));
+        }
+        let det_json: Value = serde_json::from_str(&body_det).map_err(|e| e.to_string())?;
+        if det_json["tech_completion_status"].as_str() != Some("MISMATCH") {
+            return Err(format!("Detalle wo2 esperaba MISMATCH: {}", det_json));
+        }
+
+        // 5) Reasignar 002 al técnico homologado (Tech B) elimina la discrepancia
+        let (st_fix, _, body_fix) = http_req(
+            addr,
+            "POST",
+            "/api/orders/batch-schedule",
+            Some(&tok),
+            &[],
+            Some(
+                json!({
+                    "order_ids": [wo2_id],
+                    "scheduled_date": "2098-06-02",
+                    "scheduled_technician_id": tech_b_id,
+                    "notes": "Alinear con origen",
+                    "expected_versions": { wo2_id.to_string(): wo2_ver },
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_fix != StatusCode::OK {
+            return Err(format!("batch-schedule align failed: {} {}", st_fix, body_fix));
+        }
+
+        let (st_after, _, body_after) = http_req(
+            addr,
+            "GET",
+            &format!("/api/orders?tab=programadas&bases={}&limit=50", base_code),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_after != StatusCode::OK {
+            return Err(format!("GET tab=programadas after fix failed: {} {}", st_after, body_after));
+        }
+        let after_json: Value = serde_json::from_str(&body_after).map_err(|e| e.to_string())?;
+        if after_json["count_scheduled_tech_mismatch"].as_i64() != Some(0) {
+            return Err(format!("count_scheduled_tech_mismatch debía quedar en 0: {}", after_json));
+        }
+        let wo2_after = after_json["orders"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|o| o["sequential"].as_str() == Some("002")))
+            .ok_or("wo2 missing after align")?;
+        if wo2_after["tech_completion_status"].as_str() != Some("MATCH") {
+            return Err(format!("wo2 debía pasar a MATCH tras reasignar: {}", wo2_after));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query("DELETE FROM origin_admin_queue_patterns WHERE pattern = $1")
+        .bind(&adm_pat)
+        .execute(&pool)
+        .await;
+    tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}
