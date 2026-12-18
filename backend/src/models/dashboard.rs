@@ -239,6 +239,7 @@ pub struct TechnicianDayCell {
     pub date: String,
     pub day: u32,
     pub executed_count: i64,
+    pub counted_executed_count: i64,
     pub route_total_count: i64,
     pub exempt_count: i64,
     pub counted_route_count: i64,

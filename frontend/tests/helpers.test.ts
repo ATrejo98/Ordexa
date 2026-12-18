@@ -33,6 +33,7 @@ import {
   buildTechnicianFilterOptions,
   canConfirmOperationalReset,
   classifyOrderLogCategory,
+  classifyTechDayCellDisplay,
   computeActiveSweepSummary,
   drilldownOrderToWorkOrder,
   formatCleanPhones,
@@ -624,4 +625,111 @@ test('drilldownOrderToWorkOrder maps drilldown rows to valid WorkOrder objects f
   assert.equal(mapped.jireh_official_tech, 'PAZ BUESO DAUBRIN YEXEL');
   assert.equal(mapped.priority_level, 3);
   assert.equal(mapped.sectorization, 'LIMA-S01');
+});
+
+test('classifyTechDayCellDisplay separates Ejec / Meta bolsa compliance from Ejec / Ruta', () => {
+  const baseCell = {
+    date: '2026-12-17',
+    day: 17,
+    executed_count: 7,
+    counted_executed_count: 7,
+    route_total_count: 13,
+    counted_route_count: 13,
+    exempt_count: 1,
+    unassigned_route_count: 6,
+    rescheduled_count: 0,
+    active_or_other_count: 0,
+    effectiveness_pct: 53.8,
+    contract_limit: 7,
+    effective_target: 7,
+    can_justify_shortage: false,
+    shortage_justified: false,
+  };
+
+  assert.deepEqual(classifyTechDayCellDisplay(baseCell, 'meta'), {
+    label: '7/7',
+    tone: 'emerald',
+  });
+  assert.deepEqual(classifyTechDayCellDisplay(baseCell, 'ratio'), {
+    label: '7/13',
+    tone: 'amber',
+  });
+  assert.deepEqual(classifyTechDayCellDisplay(baseCell, 'executed_only'), {
+    label: '7',
+    tone: 'amber',
+  });
+
+  // Supera bolsa diaria (ej. 15/7 reparaciones y 7/5 instalaciones)
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      { ...baseCell, executed_count: 16, counted_executed_count: 15, route_total_count: 15, contract_limit: 7 },
+      'meta'
+    ),
+    { label: '15/7', tone: 'emerald' }
+  );
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      { ...baseCell, executed_count: 7, counted_executed_count: 7, route_total_count: 7, contract_limit: 5, effective_target: 5 },
+      'meta'
+    ),
+    { label: '7/5', tone: 'emerald' }
+  );
+
+  // Baja carga justificada vs bajo meta sin justificar vs 0 ejecutadas
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      {
+        ...baseCell,
+        executed_count: 3,
+        counted_executed_count: 3,
+        route_total_count: 3,
+        counted_route_count: 3,
+        exempt_count: 0,
+        can_justify_shortage: true,
+        shortage_justified: true,
+        effective_target: 3,
+      },
+      'meta'
+    ),
+    { label: '3/7', tone: 'sky' }
+  );
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      { ...baseCell, executed_count: 3, counted_executed_count: 3, route_total_count: 7, exempt_count: 0 },
+      'meta'
+    ),
+    { label: '3/7', tone: 'amber' }
+  );
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      { ...baseCell, executed_count: 0, counted_executed_count: 0, route_total_count: 8, exempt_count: 0 },
+      'meta'
+    ),
+    { label: '0/7', tone: 'rose' }
+  );
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      { ...baseCell, executed_count: 1, counted_executed_count: 0, route_total_count: 8, exempt_count: 1 },
+      'meta'
+    ),
+    { label: '0/7', tone: 'amber' }
+  );
+
+  // Sin límite configurado en bolsa -> muestra —
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      { ...baseCell, executed_count: 4, counted_executed_count: 4, route_total_count: 4, contract_limit: null, effective_target: null },
+      'meta'
+    ),
+    { label: '4/—', tone: 'emerald' }
+  );
+
+  // Día sin actividad
+  assert.deepEqual(
+    classifyTechDayCellDisplay(
+      { ...baseCell, executed_count: 0, counted_executed_count: 0, route_total_count: 0 },
+      'meta'
+    ),
+    { label: '·', tone: 'empty' }
+  );
 });

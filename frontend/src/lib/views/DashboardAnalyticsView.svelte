@@ -6,6 +6,7 @@
   import { sanitizeHexColor } from '../filterUtils';
   import {
     buildActiveSweepTooltip,
+    classifyTechDayCellDisplay,
     computeActiveSweepSummary,
     formatShortName,
     getDynamicBadgeStyle as uiDynamicBadgeStyle,
@@ -1802,10 +1803,22 @@
                 <div class={`inline-flex p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
                   <button
                     type="button"
+                    onclick={() => store.techProdCellMode = 'meta'}
+                    class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                      store.techProdCellMode === 'meta'
+                        ? 'bg-[#0080FF] text-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Muestra Ejecutadas computables / Meta diaria de Bolsa (Ej: 15/7, 7/5)"
+                  >
+                    Ejec / Meta
+                  </button>
+                  <button
+                    type="button"
                     onclick={() => store.techProdCellMode = 'ratio'}
                     class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.techProdCellMode === 'ratio'
-                        ? 'bg-[#0080FF] text-white'
+                        ? (appSession.isDarkMode ? 'bg-slate-700 text-white' : 'bg-slate-800 text-white')
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                     }`}
                     title="Muestra Ejecutadas / En Ruta (Ej: 3/7)"
@@ -2018,17 +2031,29 @@
                     </p>
                   </div>
                   <div class="flex flex-wrap items-center gap-3 text-[10px] font-semibold">
-                    <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                      <span class="w-2 h-2 rounded-full bg-emerald-500"></span> 100% Concretado
-                    </span>
-                    <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-amber-300' : 'text-amber-700'}`}>
-                      <span class="w-2 h-2 rounded-full bg-amber-500"></span> Ruta c/ no concretadas
-                    </span>
-                    <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-rose-300' : 'text-rose-700'}`}>
-                      <span class="w-2 h-2 rounded-full bg-rose-500"></span> 0 Ejecutadas (solo ruta)
-                    </span>
+                    {#if store.techProdCellMode === 'meta'}
+                      <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                        <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Meta de bolsa cumplida (≥ límite)
+                      </span>
+                      <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-amber-300' : 'text-amber-700'}`}>
+                        <span class="w-2 h-2 rounded-full bg-amber-500"></span> Bajo meta de bolsa
+                      </span>
+                      <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-rose-300' : 'text-rose-700'}`}>
+                        <span class="w-2 h-2 rounded-full bg-rose-500"></span> 0 Ejecutadas
+                      </span>
+                    {:else}
+                      <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                        <span class="w-2 h-2 rounded-full bg-emerald-500"></span> 100% Concretado
+                      </span>
+                      <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-amber-300' : 'text-amber-700'}`}>
+                        <span class="w-2 h-2 rounded-full bg-amber-500"></span> Ruta c/ no concretadas
+                      </span>
+                      <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-rose-300' : 'text-rose-700'}`}>
+                        <span class="w-2 h-2 rounded-full bg-rose-500"></span> 0 Ejecutadas (solo ruta)
+                      </span>
+                    {/if}
                     <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-amber-400' : 'text-amber-700'}`} title="Día con asignaciones por debajo del contrato">
-                      <span class={`px-1 rounded border font-bold ${appSession.isDarkMode ? 'bg-amber-500/20 border-amber-500/40' : 'bg-amber-50 border-amber-300'}`}>!</span> Bajo meta (sin justificar)
+                      <span class={`px-1 rounded border font-bold ${appSession.isDarkMode ? 'bg-amber-500/20 border-amber-500/40' : 'bg-amber-50 border-amber-300'}`}>!</span> {store.techProdCellMode === 'meta' ? 'Ruta < Meta (sin justificar)' : 'Bajo meta (sin justificar)'}
                     </span>
                     <span class={`inline-flex items-center gap-1 ${appSession.isDarkMode ? 'text-sky-300' : 'text-sky-700'}`} title="Baja demanda autorizada por supervisor MCT">
                       <span class={`px-1 rounded border font-bold ${appSession.isDarkMode ? 'bg-[#0080FF]/20 border-[#0080FF]/40 text-sky-300' : 'bg-sky-50 border-sky-300 text-sky-700'}`}>J</span> Baja carga justificada
@@ -2156,19 +2181,16 @@
                                 {#if !cell || (cell.route_total_count === 0 && cell.executed_count === 0)}
                                   <span class={`text-[11px] select-none ${appSession.isDarkMode ? 'text-slate-700' : 'text-slate-300'}`}>·</span>
                                 {:else}
+                                  {@const cellDisplay = classifyTechDayCellDisplay(cell, store.techProdCellMode)}
                                   <button
                                     type="button"
                                     onclick={() => store.openTechDayModal(tech, cell)}
                                     class={`px-1.5 py-0.5 rounded text-[11px] font-semibold font-mono tabular-nums transition-colors cursor-pointer relative inline-flex items-center justify-center gap-0.5 whitespace-nowrap ${store.getTechDayCellBtnClass(cell, store.techProdHighlightedDay === d.day)}`}
-                                    title={`${tech.full_name} — ${formatDate(cell.date)}${cell.day_role_name ? ` [${cell.day_role_name}]` : ''}\nEjecutadas: ${cell.executed_count}\nTotal en Ruta: ${cell.route_total_count}${cell.exempt_count ? ` (Computables cupo: ${cell.counted_route_count ?? cell.route_total_count}, Garantías exentas: +${cell.exempt_count})` : ''}${cell.contract_limit ? `\nMeta Contractual: ${cell.contract_limit} (Efectiva: ${cell.effective_target})` : ''}${cell.can_justify_shortage ? (cell.shortage_justified ? '\n✓ Baja carga justificada' : '\n! Bajo meta sin justificar (clic para revisar)') : ''}`}
+                                    title={`${tech.full_name} — ${formatDate(cell.date)}${cell.day_role_name ? ` [${cell.day_role_name}]` : ''}\nEjecutadas computables: ${cell.counted_executed_count ?? cell.executed_count} (Brutas: ${cell.executed_count})\nTotal en Ruta: ${cell.route_total_count}${cell.exempt_count ? ` (Computables cupo: ${cell.counted_route_count ?? cell.route_total_count}, Garantías exentas: +${cell.exempt_count})` : ''}${cell.contract_limit ? `\nMeta Bolsa: ${cell.contract_limit} (Efectiva: ${cell.effective_target})` : '\nMeta Bolsa: Sin límite configurado'}${cell.can_justify_shortage ? (cell.shortage_justified ? '\n✓ Baja carga justificada' : '\n! Ruta bajo meta sin justificar (clic para revisar)') : ''}`}
                                   >
-                                    {#if store.techProdCellMode === 'ratio'}
-                                      {cell.executed_count}/{cell.route_total_count}
-                                    {:else}
-                                      {cell.executed_count}
-                                      {#if cell.route_total_count > cell.executed_count}
-                                        <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 ml-0.5 align-middle" title={`+${cell.route_total_count - cell.executed_count} en ruta sin ejecutar`}></span>
-                                      {/if}
+                                    {cellDisplay.label}
+                                    {#if store.techProdCellMode === 'executed_only' && cell.route_total_count > cell.executed_count}
+                                      <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 ml-0.5 align-middle" title={`+${cell.route_total_count - cell.executed_count} en ruta sin ejecutar`}></span>
                                     {/if}
                                     {#if cell.exempt_count && cell.exempt_count > 0}
                                       <span class={`text-[9px] font-semibold ${appSession.isDarkMode ? 'text-amber-300' : 'text-amber-700'}`} title={`+${cell.exempt_count} Garantía(s) de proveedor (No consume cupo)`}>+{cell.exempt_count}G</span>

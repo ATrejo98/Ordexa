@@ -10,9 +10,13 @@ import type {
   PriorityConfig,
   SystemSweepSummary,
   Technician,
+  TechnicianDayCell,
   WorkOrder,
   WorkOrderLog,
 } from './types';
+
+export type TechProdCellMode = 'meta' | 'ratio' | 'executed_only';
+export type TechDayCellTone = 'empty' | 'emerald' | 'amber' | 'rose' | 'sky';
 
 export const PRESET_STATUS_COLORS = [
   '#3B82F6',
@@ -597,5 +601,61 @@ export function drilldownOrderToWorkOrder(o: DashboardDrilldownOrder): WorkOrder
     version: o.version,
     created_at: o.created_at,
     updated_at: o.created_at,
+  };
+}
+
+/**
+ * Clasifica etiqueta y tono visual de cada celda en la Matriz diaria de productividad.
+ * En modo `meta` compara ejecutadas computables contra la meta diaria de la bolsa contratada
+ * (ej. 15/7 o 7/5), evitando que errores o excesos de ruta distorsionen la meta contractual.
+ */
+export function classifyTechDayCellDisplay(
+  cell: TechnicianDayCell,
+  mode: TechProdCellMode
+): { label: string; tone: TechDayCellTone } {
+  if (cell.route_total_count === 0 && cell.executed_count === 0) {
+    return { label: '·', tone: 'empty' };
+  }
+
+  const fallbackRouteTone = (): TechDayCellTone => {
+    if (cell.executed_count > 0 && cell.executed_count >= cell.route_total_count) {
+      return 'emerald';
+    }
+    if (cell.executed_count > 0 && cell.route_total_count > cell.executed_count) {
+      return 'amber';
+    }
+    return 'rose';
+  };
+
+  if (mode === 'meta') {
+    const countedExec = cell.counted_executed_count ?? cell.executed_count;
+    const hasLimit = typeof cell.contract_limit === 'number' && cell.contract_limit > 0;
+    const label = hasLimit ? `${countedExec}/${cell.contract_limit}` : `${countedExec}/—`;
+
+    if (!hasLimit) {
+      return { label, tone: fallbackRouteTone() };
+    }
+
+    const contractLimit = cell.contract_limit!;
+    const effectiveTarget = cell.effective_target ?? contractLimit;
+    if (countedExec >= contractLimit) {
+      return { label, tone: 'emerald' };
+    }
+    if (cell.shortage_justified && countedExec >= effectiveTarget) {
+      return { label, tone: 'sky' };
+    }
+    if (countedExec === 0 && (cell.exempt_count ?? 0) === 0) {
+      return { label, tone: 'rose' };
+    }
+    return { label, tone: 'amber' };
+  }
+
+  if (mode === 'executed_only') {
+    return { label: String(cell.executed_count), tone: fallbackRouteTone() };
+  }
+
+  return {
+    label: `${cell.executed_count}/${cell.route_total_count}`,
+    tone: fallbackRouteTone(),
   };
 }

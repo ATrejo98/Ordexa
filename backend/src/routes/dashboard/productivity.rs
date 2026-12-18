@@ -543,6 +543,7 @@ pub async fn get_dashboard_technicians_productivity(
                 date: d.activity_date.format("%Y-%m-%d").to_string(),
                 day: d.activity_date.day(),
                 executed_count: d.executed_count,
+                counted_executed_count: d.counted_executed_count,
                 route_total_count: d.route_total_count,
                 counted_route_count: d.counted_route_count,
                 exempt_count: d.exempt_count,

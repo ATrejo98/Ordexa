@@ -25,6 +25,41 @@
     uiDynamicBadgeStyle(hex, appSession.isDarkMode, borderStrong);
   const getOrderTypeBadgeStyle = (orderTypeName?: string | null) =>
     uiOrderTypeBadgeStyle(orderTypeName, catalogsStore.orderTypes, catalogsStore.subcategories, appSession.isDarkMode);
+
+  let lastDrawerDispatchKey = '';
+  $effect(() => {
+    const ord = store.detailedOrder;
+    const techId = store.drawerDispatchTargetTechId;
+    const dateStr = store.newLogDate;
+    if (!ord || !techId || !dateStr) {
+      lastDrawerDispatchKey = '';
+      return;
+    }
+    const nextKey = `${ord.id}:${techId}:${dateStr}`;
+    if (nextKey !== lastDrawerDispatchKey) {
+      lastDrawerDispatchKey = nextKey;
+      store.resetDrawerDispatchFields();
+      void catalogsStore.loadMctDailyAvailability(dateStr, 'drawer');
+    }
+  });
+
+  const applyOriginTechAndFocus = () => {
+    store.applyOriginMappedTechnician();
+    const el = document.getElementById('drawer-mct-form');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  let drawerNeedsWarranty = $derived(Boolean(store.drawerDispatchPreview?.needsWarrantyChoice));
+  let drawerBlockedStrict = $derived(
+    Boolean(store.drawerDispatchPreview?.hasViolation && !store.drawerDispatchPreview.allowException)
+  );
+  let drawerNeedsException = $derived(
+    Boolean(
+      store.drawerDispatchPreview?.hasViolation &&
+        store.drawerDispatchPreview.allowException &&
+        (!store.drawerAllowException || !store.drawerExceptionReason.trim())
+    )
+  );
 </script>
 
 {#if store.detailedOrder}
@@ -715,9 +750,25 @@
                   ✓ Coincide
                 </span>
               {:else if store.detailedOrder.tech_completion_status === 'MISMATCH'}
-                <span class={`text-[10px] px-2 py-0.5 rounded border font-semibold ${appSession.isDarkMode ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : 'bg-rose-50 border-rose-300 text-rose-700'}`}>
-                  ⚠ {store.detailedOrder.operational_category === 'ABIERTA' ? 'Discrepancia vs ORDEXA' : 'Discrepancia vs programado'}
-                </span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class={`text-[10px] px-2 py-0.5 rounded border font-semibold ${appSession.isDarkMode ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : 'bg-rose-50 border-rose-300 text-rose-700'}`}>
+                    ⚠ {store.detailedOrder.operational_category === 'ABIERTA' ? 'Discrepancia vs ORDEXA' : 'Discrepancia vs programado'}
+                  </span>
+                  {#if store.detailedOrder.jireh_mapped_technician_id && store.newLogTechId !== store.detailedOrder.jireh_mapped_technician_id}
+                    <button
+                      type="button"
+                      onclick={applyOriginTechAndFocus}
+                      class={`text-[10px] px-2 py-0.5 rounded border font-semibold transition cursor-pointer ${
+                        appSession.isDarkMode
+                          ? 'bg-sky-500/15 border-sky-500/40 text-sky-300 hover:bg-sky-500/25'
+                          : 'bg-sky-50 border-sky-300 text-sky-700 hover:bg-sky-100'
+                      }`}
+                      title="Preseleccionar al técnico homologado de origen en 'Registrar gestión MCT'"
+                    >
+                      Aplicar técnico en origen →
+                    </button>
+                  {/if}
+                </div>
               {:else if store.detailedOrder.tech_completion_status === 'UNLINKED'}
                 <span class={`text-[10px] px-2 py-0.5 rounded border font-semibold ${appSession.isDarkMode ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : 'bg-amber-50 border-amber-300 text-amber-800'}`}>
                   ⚠ Sin homologar
@@ -856,7 +907,7 @@
         </div>
 
         <!-- 4. REGISTRAR NUEVA GESTIÓN DE MCT (FORMULARIO LIMPIO Y HOMOGÉNEO) -->
-        <div class={`rounded-lg border px-4 py-3.5 space-y-3 ${
+        <div id="drawer-mct-form" class={`rounded-lg border px-4 py-3.5 space-y-3 ${
           appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800' : 'bg-white border-slate-200'
         }`}>
           <div class={`flex items-center justify-between gap-2 pb-2.5 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
@@ -1020,11 +1071,154 @@
             </div>
           {/if}
 
+          {#if store.drawerDispatchPreview}
+            {@const preview = store.drawerDispatchPreview}
+            <div class={`p-3 rounded-lg border text-xs space-y-2.5 ${
+              preview.hasViolation
+                ? appSession.isDarkMode ? 'bg-rose-950/30 border-rose-500/40' : 'bg-rose-50 border-rose-300'
+                : preview.needsWarrantyChoice
+                  ? appSession.isDarkMode ? 'bg-amber-950/25 border-amber-500/40' : 'bg-amber-50 border-amber-300'
+                  : appSession.isDarkMode ? 'bg-slate-900/90 border-slate-700/80' : 'bg-slate-50 border-slate-200'
+            }`}>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class={`font-bold ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                  {preview.avail.contractor_name || 'Empresa Propia'} · {preview.avail.allow_mixed_categories ? 'Mixto' : 'Exclusivo por día'}
+                </span>
+                {#if preview.warrantyIsExempt}
+                  <span class={`px-2 py-0.5 rounded font-mono text-[11px] font-bold border ${
+                    appSession.isDarkMode ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-amber-100 text-amber-800 border-amber-300'
+                  }`}>
+                    Exenta de cupo (Garantía Proveedor)
+                  </span>
+                {:else if preview.primaryLimit}
+                  <span class={`px-2 py-0.5 rounded font-mono text-[11px] font-bold border ${
+                    preview.hasViolation
+                      ? appSession.isDarkMode ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' : 'bg-rose-100 text-rose-800 border-rose-300'
+                      : preview.primaryCountAfter >= preview.primaryLimit
+                        ? appSession.isDarkMode ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : appSession.isDarkMode ? 'bg-blue-500/20 text-[#0080FF] border-blue-500/40' : 'bg-blue-50 text-blue-700 border-blue-300'
+                  }`}>
+                    Cupo tras asignar: {preview.primaryCountAfter}/{preview.primaryLimit} {preview.primaryCatName || ''}
+                  </span>
+                {:else}
+                  <span class={`px-2 py-0.5 rounded font-mono text-[11px] ${
+                    appSession.isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700'
+                  }`}>
+                    {preview.avail.current_assigned_count + (preview.needsWarrantyChoice ? 0 : 1)} OTs ese día
+                  </span>
+                {/if}
+              </div>
+
+              {#if preview.hasIncomingWarranty}
+                <div class={`p-2.5 rounded-lg border space-y-2 ${
+                  appSession.isDarkMode ? 'bg-amber-950/30 border-amber-500/35' : 'bg-amber-50/80 border-amber-300'
+                }`}>
+                  <div class={`font-bold text-[11px] flex items-center justify-between gap-2 ${
+                    appSession.isDarkMode ? 'text-amber-300' : 'text-amber-800'
+                  }`}>
+                    <span>Validación de Garantía ({preview.warrantyCategoryNames.join(', ')}) *</span>
+                    {#if preview.needsWarrantyChoice}
+                      <span class="text-[10px] font-semibold">Selecciona origen</span>
+                    {/if}
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onclick={() => store.drawerWarrantyAttribution = 'provider'}
+                      class={`p-2 rounded-md border text-left transition cursor-pointer ${
+                        store.drawerWarrantyAttribution === 'provider'
+                          ? appSession.isDarkMode
+                            ? 'bg-amber-500/20 border-amber-400 ring-1 ring-amber-400/50 text-white'
+                            : 'bg-amber-100 border-amber-500 ring-1 ring-amber-400 text-amber-950'
+                          : appSession.isDarkMode
+                            ? 'bg-[#060a14] border-slate-700 text-slate-300 hover:border-slate-500'
+                            : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <div class={`font-bold text-[11px] ${appSession.isDarkMode ? 'text-amber-300' : 'text-amber-800'}`}>Falla del Proveedor (Exenta)</div>
+                      <div class={`text-[10px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>NO consume cupo ni mixtea turno.</div>
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => store.drawerWarrantyAttribution = 'external'}
+                      class={`p-2 rounded-md border text-left transition cursor-pointer ${
+                        store.drawerWarrantyAttribution === 'external'
+                          ? appSession.isDarkMode
+                            ? 'bg-sky-500/20 border-sky-400 ring-1 ring-sky-400/50 text-white'
+                            : 'bg-sky-50 border-sky-500 ring-1 ring-sky-400 text-sky-950'
+                          : appSession.isDarkMode
+                            ? 'bg-[#060a14] border-slate-700 text-slate-300 hover:border-slate-500'
+                            : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <div class={`font-bold text-[11px] ${appSession.isDarkMode ? 'text-sky-300' : 'text-sky-800'}`}>Ajena al Proveedor (Computable)</div>
+                      <div class={`text-[10px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>SÍ cuenta en su límite diario.</div>
+                    </button>
+                  </div>
+                </div>
+              {/if}
+
+              {#if preview.willAutoDefineRole}
+                <div class={`text-[11px] rounded-md px-2.5 py-1.5 border ${
+                  appSession.isDarkMode ? 'text-sky-300 bg-sky-500/10 border-sky-500/30' : 'text-sky-800 bg-sky-50 border-sky-200'
+                }`}>
+                  Primera OT computable del día: fijará turno del {formatDate(store.newLogDate)} en <strong>{preview.primaryCatName}</strong>{preview.primaryLimit ? ` (máx ${preview.primaryLimit})` : ''}.
+                </div>
+              {/if}
+
+              {#if preview.hasViolation}
+                <div class={`space-y-1 text-[11px] ${appSession.isDarkMode ? 'text-rose-200' : 'text-rose-800'}`}>
+                  {#each preview.violations as v}
+                    <div class="flex items-start gap-1.5">
+                      <span class="text-rose-500 font-bold">!</span>
+                      <span>{v}</span>
+                    </div>
+                  {/each}
+                </div>
+
+                {#if preview.allowException}
+                  <div class={`pt-2 border-t space-y-2 ${appSession.isDarkMode ? 'border-rose-500/30' : 'border-rose-200'}`}>
+                    <label class={`flex items-center gap-2 font-bold cursor-pointer select-none ${appSession.isDarkMode ? 'text-amber-300' : 'text-amber-800'}`}>
+                      <input
+                        type="checkbox"
+                        bind:checked={store.drawerAllowException}
+                        class="rounded border-amber-500/60 text-amber-500 focus:ring-amber-400"
+                      />
+                      <span>Autorizar Excepción MCT (requiere motivo obligatorio)</span>
+                    </label>
+                    {#if store.drawerAllowException}
+                      <textarea
+                        rows="2"
+                        bind:value={store.drawerExceptionReason}
+                        placeholder="Motivo obligatorio de la excepción (ej: Orden ya liquidada por este técnico en campo / autorización de supervisión)..."
+                        class={`w-full rounded-md border p-2 text-xs focus:outline-none ${
+                          appSession.isDarkMode
+                            ? 'bg-[#060a14] border-amber-500/50 text-white placeholder-slate-500 focus:border-amber-400'
+                            : 'bg-white border-amber-400 text-slate-900 placeholder-slate-400 focus:border-amber-600'
+                        }`}
+                      ></textarea>
+                    {/if}
+                  </div>
+                {:else}
+                  <div class={`text-[11px] font-bold pt-1 ${appSession.isDarkMode ? 'text-rose-400' : 'text-rose-700'}`}>
+                    Bloqueo estricto: esta empresa no admite excepciones MCT.
+                  </div>
+                {/if}
+              {/if}
+            </div>
+          {/if}
+
           <ConflictReviewBanner scope="drawer" forceDark={false} />
 
           <div class="flex items-center justify-between gap-3 pt-1">
             <span class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {#if store.isReschedulingDate && !store.newLogNotes.trim()}
+              {#if drawerBlockedStrict}
+                <span class={appSession.isDarkMode ? 'text-rose-400' : 'text-rose-700'}>Empresa sin excepciones MCT</span>
+              {:else if drawerNeedsWarranty}
+                <span class={appSession.isDarkMode ? 'text-amber-400' : 'text-amber-700'}>Selecciona origen de garantía</span>
+              {:else if drawerNeedsException}
+                <span class={appSession.isDarkMode ? 'text-amber-400' : 'text-amber-700'}>Autoriza Excepción MCT y escribe motivo</span>
+              {:else if store.isReschedulingDate && !store.newLogNotes.trim()}
                 <span class={appSession.isDarkMode ? 'text-amber-400' : 'text-amber-700'}>Escribe el motivo para guardar</span>
               {:else}
                 Listo para registrar
@@ -1033,7 +1227,7 @@
             <button 
               type="button"
               onclick={store.handleSaveManualLog}
-              disabled={store.isSavingLog || (store.isReschedulingDate && !store.newLogNotes.trim()) || appSession.isScopeConflictBlocked('drawer')}
+              disabled={store.isSavingLog || drawerNeedsWarranty || drawerBlockedStrict || drawerNeedsException || (store.isReschedulingDate && !store.newLogNotes.trim()) || appSession.isScopeConflictBlocked('drawer')}
               class="h-8 px-4 rounded-md bg-[#0080FF] hover:bg-[#0070E0] text-white font-semibold text-xs shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95 whitespace-nowrap"
             >
               {store.isSavingLog ? 'Guardando...' : 'Guardar gestión'}

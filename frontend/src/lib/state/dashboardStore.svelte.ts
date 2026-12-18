@@ -21,7 +21,11 @@ import {
 import { formatIsoDate as formatDate } from '../dateFormat';
 import { matchesSmartFilter } from '../filterUtils';
 import type { FilterOption } from '../SmartFilterDropdown.svelte';
-import { getCategoryLabelBySubcategories } from '../uiHelpers';
+import {
+  classifyTechDayCellDisplay,
+  getCategoryLabelBySubcategories,
+  type TechProdCellMode,
+} from '../uiHelpers';
 import type {
   AvailableMonth,
   DashboardCategoriesStats,
@@ -121,7 +125,7 @@ export class DashboardStore {
   techProdCategories = $state<Set<string>>(new Set());
   techProdCategoryMode = $state<'include' | 'exclude'>('include');
   techProdOnlyWithActivity = $state<boolean>(true);
-  techProdCellMode = $state<'ratio' | 'executed_only'>('ratio');
+  techProdCellMode = $state<TechProdCellMode>('meta');
   techProdHighlightedDay = $state<number | null>(null);
 
   // === MODAL DE DETALLE DIARIO DEL TÉCNICO ===
@@ -1258,17 +1262,25 @@ export class DashboardStore {
     const ring = isHighlighted
       ? `ring-2 ring-[#0080FF] ring-offset-1 ${dark ? 'ring-offset-slate-900' : 'ring-offset-white'} `
       : '';
-    if (cell.route_total_count === 0 && cell.executed_count === 0) {
+    const { tone } = classifyTechDayCellDisplay(cell, this.techProdCellMode);
+    if (tone === 'empty') {
       return `${ring}${dark ? 'text-slate-600' : 'text-slate-400'}`;
     }
-    if (cell.executed_count > 0 && cell.executed_count >= cell.route_total_count) {
+    if (tone === 'emerald') {
       return `${ring}${
         dark
           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/35'
           : 'bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100'
       }`;
     }
-    if (cell.executed_count > 0 && cell.route_total_count > cell.executed_count) {
+    if (tone === 'sky') {
+      return `${ring}${
+        dark
+          ? 'bg-[#0080FF]/20 text-sky-300 border border-[#0080FF]/40 hover:bg-[#0080FF]/35'
+          : 'bg-sky-50 text-sky-700 border border-sky-300 hover:bg-sky-100'
+      }`;
+    }
+    if (tone === 'amber') {
       return `${ring}${
         dark
           ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/35'

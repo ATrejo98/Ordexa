@@ -326,6 +326,7 @@ export interface TechnicianDayCell {
   date: string;
   day: number;
   executed_count: number;
+  counted_executed_count?: number;
   route_total_count: number;
   counted_route_count?: number;
   exempt_count?: number;

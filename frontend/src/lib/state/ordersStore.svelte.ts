@@ -262,6 +262,9 @@ export class OrdersStore {
   newLogDate = $state<string>('');
   drawerRouteWasInRoute = $state<boolean>(false);
   drawerRouteMctStatusId = $state<string>('');
+  drawerAllowException = $state<boolean>(false);
+  drawerExceptionReason = $state<string>('');
+  drawerWarrantyAttribution = $state<'provider' | 'external' | null>(null);
   isSavingLog = $state<boolean>(false);
   updatingOrderPriority = $state<boolean>(false);
   copiedText = $state<string | null>(null);
@@ -278,6 +281,35 @@ export class OrdersStore {
         this.newLogDate !== (this.detailedOrder.scheduled_date || '')
     )
   );
+
+  drawerDispatchTargetTechId = $derived.by(() => {
+    if (!this.detailedOrder) return '';
+    if (this.newLogTechId) return this.newLogTechId;
+    if (this.newLogStatus !== 'POR_PROGRAMAR') {
+      return this.detailedOrder.scheduled_technician_id || '';
+    }
+    return '';
+  });
+
+  drawerDispatchPreview = $derived.by(() => {
+    if (!this.detailedOrder || !this.drawerDispatchTargetTechId || !this.newLogDate) return null;
+    const sameTech =
+      this.drawerDispatchTargetTechId === (this.detailedOrder.scheduled_technician_id || '');
+    const sameDate = this.newLogDate === (this.detailedOrder.scheduled_date || '');
+    if (sameTech && sameDate) return null;
+    const override =
+      this.drawerWarrantyAttribution === 'provider'
+        ? false
+        : this.drawerWarrantyAttribution === 'external'
+          ? true
+          : null;
+    return this.evaluateDispatchPreview(
+      catalogsStore.drawerModalAvailability,
+      this.drawerDispatchTargetTechId,
+      [this.detailedOrder],
+      override
+    );
+  });
 
   // === INLINE ASSIGNMENT & RESCHEDULE ===
   pendingAssignment = $state<PendingAssignData | null>(null);
@@ -425,6 +457,7 @@ export class OrdersStore {
     this.batchSourceOrders = null;
     this.detailedOrder = null;
     this.orderLogs = [];
+    this.resetDrawerDispatchFields();
     this.pendingAssignment = null;
     this.rescheduleOrder = null;
     this.isBatchScheduleModalOpen = false;
@@ -2063,6 +2096,8 @@ export class OrdersStore {
     this.newLogNotes = '';
     this.drawerRouteWasInRoute = false;
     this.drawerRouteMctStatusId = '';
+    this.resetDrawerDispatchFields();
+    catalogsStore.drawerModalAvailability = [];
     this.logsLoading = true;
     try {
       this.orderLogs = await fetchOrderLogs(order.id);
@@ -2155,12 +2190,40 @@ export class OrdersStore {
     }
   };
 
+  resetDrawerDispatchFields(): void {
+    this.drawerAllowException = false;
+    this.drawerExceptionReason = '';
+    this.drawerWarrantyAttribution = null;
+  }
+
+  applyOriginMappedTechnician = (): void => {
+    if (!this.detailedOrder?.jireh_mapped_technician_id) return;
+    this.newLogTechId = this.detailedOrder.jireh_mapped_technician_id;
+    if (!this.newLogDate) {
+      const completedDay = this.detailedOrder.jireh_completed_at
+        ? this.detailedOrder.jireh_completed_at.split('T')[0]
+        : '';
+      const detDate = this.getOrderDetectedDate(this.detailedOrder);
+      const todayStr = new Date().toISOString().split('T')[0];
+      let targetDate =
+        this.detailedOrder.scheduled_date || completedDay || detDate || todayStr;
+      if (detDate && targetDate < detDate) {
+        targetDate = detDate;
+      }
+      this.newLogDate = targetDate;
+    }
+    this.drawerRouteWasInRoute = false;
+    this.resetDrawerDispatchFields();
+  };
+
   closeOrderDetail = (): void => {
     appSession.clearConflictReview('drawer');
     this.detailedOrder = null;
     this.detailDrawerTab = 'overview';
     this.orderHistoryFilter = 'ALL';
     this.orderLogs = [];
+    this.resetDrawerDispatchFields();
+    catalogsStore.drawerModalAvailability = [];
   };
 
   handleSaveManualLog = async (): Promise<void> => {
@@ -2197,6 +2260,45 @@ export class OrdersStore {
       return;
     }
 
+    if (this.drawerDispatchPreview?.needsWarrantyChoice) {
+      appSession.showNotification(
+        'Debes indicar si la Garantía es responsabilidad del proveedor (Exenta) o ajena al proveedor.',
+        'warning',
+        'Validación de Garantía'
+      );
+      return;
+    }
+
+    if (this.drawerDispatchPreview?.hasViolation) {
+      if (!this.drawerDispatchPreview.allowException) {
+        appSession.showNotification(
+          'Esta asignación incumple las reglas contractuales de la empresa y no permite excepciones.',
+          'error',
+          'Bloqueo Contractual'
+        );
+        return;
+      }
+      if (!this.drawerAllowException || !this.drawerExceptionReason.trim()) {
+        appSession.showNotification(
+          'Debes autorizar la Excepción MCT e ingresar el motivo obligatorio.',
+          'warning',
+          'Excepción Requerida'
+        );
+        return;
+      }
+    }
+
+    const hasWarrantyChoice = Boolean(
+      this.drawerDispatchPreview?.hasIncomingWarranty && this.drawerWarrantyAttribution !== null
+    );
+    const countsTowardQuota = hasWarrantyChoice
+      ? this.drawerWarrantyAttribution === 'external'
+      : undefined;
+    const quotaExemptReason =
+      hasWarrantyChoice && this.drawerWarrantyAttribution === 'provider'
+        ? 'FALLA_PROVEEDOR'
+        : undefined;
+
     this.isSavingLog = true;
     try {
       const hadPrevTech = Boolean(this.detailedOrder.scheduled_technician_id);
@@ -2217,17 +2319,28 @@ export class OrdersStore {
         scheduled_date: this.newLogDate || undefined,
         scheduled_technician_id: this.newLogTechId || undefined,
         was_in_route: isDrawerRouteEvent ? this.drawerRouteWasInRoute : undefined,
+        allow_exception: this.drawerAllowException ? true : undefined,
+        exception_reason: this.drawerAllowException
+          ? this.drawerExceptionReason.trim()
+          : undefined,
+        counts_toward_quota: countsTowardQuota,
+        quota_exempt_reason: quotaExemptReason,
         expected_version: this.detailedOrder.version,
       });
 
       this.newLogNotes = '';
       this.drawerRouteWasInRoute = false;
       this.drawerRouteMctStatusId = '';
+      this.resetDrawerDispatchFields();
       appSession.clearConflictReview('drawer');
       this.orderLogs = await fetchOrderLogs(this.detailedOrder.id);
       await catalogsStore.loadTechnicians();
       await this.loadOrders();
       await catalogsStore.loadStatuses();
+      await catalogsStore.loadMctDailyAvailability(catalogsStore.mctAvailabilityDate, 'strip');
+      if (this.newLogDate) {
+        await catalogsStore.loadMctDailyAvailability(this.newLogDate, 'drawer');
+      }
       emitDomainEvent('dashboard:techProdReload');
       const refreshed = this.orders.find((o) => o.id === this.detailedOrder!.id);
       if (refreshed) this.detailedOrder = refreshed;
@@ -2237,6 +2350,9 @@ export class OrdersStore {
         'Gestión Guardada'
       );
     } catch (e: any) {
+      if (String(e?.message || '').includes('REQUIERE_EXCEPCION_MCT') && this.newLogDate) {
+        void catalogsStore.loadMctDailyAvailability(this.newLogDate, 'drawer');
+      }
       appSession.handleOrderMutationError(e, 'Error al registrar gestión', 'drawer');
     } finally {
       this.isSavingLog = false;

@@ -135,6 +135,13 @@ pub async fn add_order_log(
         ));
     }
 
+    let raw_notes_opt = if raw_notes.is_empty() { None } else { Some(raw_notes) };
+    let trimmed_exception_reason = payload
+        .exception_reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let final_notes = if raw_notes.is_empty() {
         if is_date_rescheduled {
             "Fecha reprogramada".to_string()
@@ -145,18 +152,18 @@ pub async fn add_order_log(
         raw_notes.to_string()
     };
 
-    let final_title = payload
+    let custom_title = payload
         .title
         .as_deref()
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(if is_date_rescheduled {
-            "Reprogramación de Fecha"
-        } else if payload.mct_status_code.is_some() {
-            "Actualización de Situación MCT"
-        } else {
-            "Bitácora MCT"
-        });
+        .filter(|s| !s.is_empty());
+    let final_title = custom_title.unwrap_or(if is_date_rescheduled {
+        "Reprogramación de Fecha"
+    } else if payload.mct_status_code.is_some() {
+        "Actualización de Situación MCT"
+    } else {
+        "Bitácora MCT"
+    });
 
     let mut tx = pool.begin().await.map_err(|e| {
         (
@@ -289,6 +296,7 @@ pub async fn add_order_log(
         Some(final_notes.as_str())
     };
 
+    let mut used_dispatch_exception = false;
     if let (Some(prev), Some(post)) = (prev_wo, post_wo) {
         if let (Some(pt), Some(pd)) = (prev.scheduled_technician_id, prev.scheduled_date)
             && (post.scheduled_technician_id != Some(pt) || post.scheduled_date != Some(pd)) {
@@ -328,12 +336,13 @@ pub async fn add_order_log(
                     DispatchRuleParams {
                         order_ids: &[order_id],
                         allow_exception: payload.allow_exception.unwrap_or(false),
-                        exception_reason: payload.exception_reason.as_deref().or(notes_opt),
+                        exception_reason: trimmed_exception_reason.or(raw_notes_opt),
                         counts_toward_quota_override: payload.counts_toward_quota,
                         quota_exempt_reason: payload.quota_exempt_reason.as_deref(),
                     },
                 )
                 .await?;
+                used_dispatch_exception = validation.used_exception;
                 dispatched_quota = validation.per_order_quota.get(&order_id).cloned();
             }
             let effective_counts = dispatched_quota.as_ref().map(|x| x.0).or(payload.counts_toward_quota);
@@ -383,6 +392,28 @@ pub async fn add_order_log(
         }
     }
 
+    let effective_title = custom_title.unwrap_or(if used_dispatch_exception {
+        "Asignación por Excepción MCT"
+    } else {
+        final_title
+    });
+    let effective_notes = if used_dispatch_exception {
+        let exc_reason = trimmed_exception_reason.or(raw_notes_opt).unwrap_or("");
+        if raw_notes.is_empty() {
+            if exc_reason.is_empty() {
+                final_notes.clone()
+            } else {
+                format!("[EXCEPCIÓN MCT: {}]", exc_reason)
+            }
+        } else if !exc_reason.is_empty() && !raw_notes.contains("[EXCEPCIÓN MCT:") {
+            format!("{} • [EXCEPCIÓN MCT: {}]", raw_notes, exc_reason)
+        } else {
+            final_notes.clone()
+        }
+    } else {
+        final_notes.clone()
+    };
+
     let mut log = sqlx::query_as::<_, WorkOrderLog>(
         r#"
         INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes)
@@ -392,8 +423,8 @@ pub async fn add_order_log(
     )
     .bind(order_id)
     .bind(auth_user.user_id)
-    .bind(final_title)
-    .bind(&final_notes)
+    .bind(effective_title)
+    .bind(&effective_notes)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;

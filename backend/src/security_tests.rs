@@ -9704,3 +9704,453 @@ async fn test_catalog_view_only_vs_create_permissions() {
         panic!("{}", e);
     }
 }
+
+#[tokio::test]
+async fn test_add_order_log_reassignment_mct_exception_audit() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+    let ger_uname = format!("GEREXC{}", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: format!("EXC{}", tag),
+        usernames: vec![ger_uname.clone()],
+        ..Default::default()
+    };
+
+    let test_res: Result<(), String> = async {
+        let ger_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let pw_hash = hash_password("ClaveExc2026!").map_err(|e| e.to_string())?;
+        let ger_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Ger Exc Tester', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&ger_uname)
+        .bind(&pw_hash)
+        .bind(ger_role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(ger_uid);
+        let (ger_tok, _) = create_user_session(&pool, ger_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let b_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ($1, $2, TRUE) RETURNING id",
+        )
+        .bind(format!("BX{}", tag))
+        .bind(format!("Base Exc {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.push(b_id);
+
+        let c_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active, allow_mct_exceptions, allow_mixed_categories, default_daily_limit) VALUES ($1, TRUE, TRUE, TRUE, 1) RETURNING id",
+        )
+        .bind(format!("Contr Exc {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.contractor_ids.push(c_id);
+
+        let t1_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (full_name, code, contractor_id, base_id, is_active) VALUES ($1, $2, $3, $4, TRUE) RETURNING id",
+        )
+        .bind(format!("TEC ORIG {}", tag))
+        .bind(format!("T1{}", tag))
+        .bind(c_id)
+        .bind(b_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let t2_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (full_name, code, contractor_id, base_id, is_active) VALUES ($1, $2, $3, $4, TRUE) RETURNING id",
+        )
+        .bind(format!("TEC DEST {}", tag))
+        .bind(format!("T2{}", tag))
+        .bind(c_id)
+        .bind(b_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.tech_ids.push(t1_id);
+        tracker.tech_ids.push(t2_id);
+
+        let target_date = "2097-04-05";
+        let wo_existing = Uuid::new_v4();
+        let wo_target = Uuid::new_v4();
+        tracker.wo_ids.push(wo_existing);
+        tracker.wo_ids.push(wo_target);
+
+        for (idx, (wo_id, sched_tid)) in [(wo_existing, t2_id), (wo_target, t1_id)].into_iter().enumerate() {
+            sqlx::query(
+                r#"
+                INSERT INTO work_orders (
+                    id, customer_code, sequential, customer_name, order_type,
+                    resolved_tab, source_system, base_id,
+                    origin_registered_at, order_date, scheduled_date, scheduled_technician_id,
+                    jireh_official_status, counts_toward_quota
+                ) VALUES (
+                    $1, $2, $3, 'Cliente Exc', 'REPARACION',
+                    'EJECUTADA', 'JIREH_SPS', $4,
+                    '2097-04-04T08:00:00Z'::timestamptz, '2097-04-04', $5::date, $6,
+                    'TERMINADO', TRUE
+                )
+                "#,
+            )
+            .bind(wo_id)
+            .bind(format!("EXC{}_{}", tag, idx))
+            .bind(format!("00099{}", idx))
+            .bind(b_id)
+            .bind(target_date)
+            .bind(sched_tid)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            sqlx::query(
+                "INSERT INTO technician_route_history (work_order_id, technician_id, route_date, outcome, is_valid, counts_toward_quota) VALUES ($1, $2, $3::date, 'ASSIGNED', TRUE, TRUE)",
+            )
+            .bind(wo_id)
+            .bind(sched_tid)
+            .bind(target_date)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+
+        // 1) Sin allow_exception -> 400 [REQUIERE_EXCEPCION_MCT] con 2/1
+        let (st_req, _, body_req) = http_req(
+            addr,
+            "POST",
+            &format!("/api/orders/{}/logs", wo_target),
+            Some(&ger_tok),
+            &[],
+            Some(
+                json!({
+                    "scheduled_technician_id": t2_id,
+                    "scheduled_date": target_date,
+                    "was_in_route": false,
+                    "notes": "Regularizar técnico ejecutado",
+                    "expected_version": 1
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_req != StatusCode::BAD_REQUEST || !body_req.contains("[REQUIERE_EXCEPCION_MCT]") || !body_req.contains("2/1") {
+            return Err(format!("Debió exigir Excepción MCT (2/1), dio {}: {}", st_req, body_req));
+        }
+
+        // 2) allow_exception=true con exception_reason en blanco y notes vacías -> 400
+        let (st_blank, _, body_blank) = http_req(
+            addr,
+            "POST",
+            &format!("/api/orders/{}/logs", wo_target),
+            Some(&ger_tok),
+            &[],
+            Some(
+                json!({
+                    "scheduled_technician_id": t2_id,
+                    "scheduled_date": target_date,
+                    "was_in_route": false,
+                    "allow_exception": true,
+                    "exception_reason": "   ",
+                    "expected_version": 1
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_blank != StatusCode::BAD_REQUEST {
+            return Err(format!("Debió rechazar Excepción MCT sin motivo real, dio {}: {}", st_blank, body_blank));
+        }
+
+        // 3) allow_exception=true + motivo válido -> 200 OK
+        let (st_ok, _, body_ok) = http_req(
+            addr,
+            "POST",
+            &format!("/api/orders/{}/logs", wo_target),
+            Some(&ger_tok),
+            &[],
+            Some(
+                json!({
+                    "scheduled_technician_id": t2_id,
+                    "scheduled_date": target_date,
+                    "was_in_route": false,
+                    "notes": "Regularización de técnico en OT finalizada",
+                    "allow_exception": true,
+                    "exception_reason": "Liquidada en campo por TEC DEST",
+                    "expected_version": 1
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_ok != StatusCode::OK {
+            return Err(format!("POST /logs con Excepción MCT falló ({}): {}", st_ok, body_ok));
+        }
+        let log_json: Value = serde_json::from_str(&body_ok).map_err(|e| e.to_string())?;
+        if log_json["title"] != "Asignación por Excepción MCT"
+            || !log_json["notes"].as_str().unwrap_or_default().contains("[EXCEPCIÓN MCT: Liquidada en campo por TEC DEST]")
+        {
+            return Err(format!("Bitácora de excepción inesperada: {}", body_ok));
+        }
+
+        let new_sched_tid: Option<Uuid> =
+            sqlx::query_scalar("SELECT scheduled_technician_id FROM work_orders WHERE id = $1")
+                .bind(wo_target)
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        if new_sched_tid != Some(t2_id) {
+            return Err(format!("scheduled_technician_id esperado {:?}, actual {:?}", t2_id, new_sched_tid));
+        }
+
+        let old_hist_cnt: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM technician_route_history WHERE work_order_id = $1 AND technician_id = $2",
+        )
+        .bind(wo_target)
+        .bind(t1_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if old_hist_cnt != 0 {
+            return Err(format!("Debió limpiar historial de ruta de t1 (No salió a ruta), quedó {}", old_hist_cnt));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn test_technicians_productivity_meta_bolsa_fields() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+    let ger_uname = format!("GERMET{}", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: format!("MET{}", tag),
+        usernames: vec![ger_uname.clone()],
+        ..Default::default()
+    };
+
+    let test_res: Result<(), String> = async {
+        let ger_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let pw_hash = hash_password("ClaveMet2026!").map_err(|e| e.to_string())?;
+        let ger_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Ger Meta Tester', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&ger_uname)
+        .bind(&pw_hash)
+        .bind(ger_role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(ger_uid);
+        let (ger_tok, _) = create_user_session(&pool, ger_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let b_name = format!("Base Meta {}", tag);
+        let b_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ($1, $2, TRUE) RETURNING id",
+        )
+        .bind(format!("BM{}", tag))
+        .bind(&b_name)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.push(b_id);
+
+        let jbm_name = b_name.to_uppercase();
+        tracker.branch_names.push(jbm_name.clone());
+        sqlx::query(
+            "INSERT INTO jireh_base_mappings (base_id, source_system, jireh_branch_name) VALUES ($1, 'JIREH_SPS', $2)",
+        )
+        .bind(b_id)
+        .bind(&jbm_name)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let c_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active, allow_mct_exceptions, allow_mixed_categories, default_daily_limit) VALUES ($1, TRUE, TRUE, FALSE, 7) RETURNING id",
+        )
+        .bind(format!("Contr Meta {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.contractor_ids.push(c_id);
+
+        sqlx::query(
+            "INSERT INTO contractor_quota_groups (contractor_id, code, name, daily_max_orders, category_codes, is_catch_all, sort_order) VALUES ($1, 'REP_GRP', 'Reparaciones Bolsa', 7, ARRAY['REPARACION']::text[], FALSE, 1), ($1, 'INST_GRP', 'Instalaciones Bolsa', 5, ARRAY['INSTALACION']::text[], FALSE, 2)",
+        )
+        .bind(c_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let t_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (full_name, code, contractor_id, base_id, is_active) VALUES ($1, $2, $3, $4, TRUE) RETURNING id",
+        )
+        .bind(format!("TEC META {}", tag))
+        .bind(format!("TM{}", tag))
+        .bind(c_id)
+        .bind(b_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.tech_ids.push(t_id);
+
+        let d1 = "2097-05-10";
+        let d2 = "2097-05-11";
+        sqlx::query(
+            "INSERT INTO technician_daily_assignments (technician_id, work_date, assigned_category_code, role_source) VALUES ($1, $2::date, 'REP_GRP', 'EXPLICIT'), ($1, $3::date, 'INST_GRP', 'EXPLICIT')",
+        )
+        .bind(t_id)
+        .bind(d1)
+        .bind(d2)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        for i in 0..8 {
+            let wid = Uuid::new_v4();
+            tracker.wo_ids.push(wid);
+            sqlx::query(
+                "INSERT INTO work_orders (id, customer_code, sequential, customer_name, order_type, resolved_category, resolved_tab, source_system, base_id, jireh_sucursal, origin_registered_at, order_date, scheduled_date, scheduled_technician_id, jireh_completed_at, jireh_official_status, counts_toward_quota) VALUES ($1, $2, $3, 'Cli Rep', 'REPARACION', 'REPARACION', 'EJECUTADA', 'JIREH_SPS', $4, $5, '2097-05-09T08:00:00Z'::timestamptz, '2097-05-09', $6::date, $7, '2097-05-10T15:00:00Z'::timestamptz, 'TERMINADO', TRUE)",
+            )
+            .bind(wid)
+            .bind(format!("MET{}_R{}", tag, i))
+            .bind(format!("00110{}", i))
+            .bind(b_id)
+            .bind(&jbm_name)
+            .bind(d1)
+            .bind(t_id)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+
+        let g_wid = Uuid::new_v4();
+        tracker.wo_ids.push(g_wid);
+        sqlx::query(
+            "INSERT INTO work_orders (id, customer_code, sequential, customer_name, order_type, resolved_category, resolved_tab, source_system, base_id, jireh_sucursal, origin_registered_at, order_date, scheduled_date, scheduled_technician_id, jireh_completed_at, jireh_official_status, counts_toward_quota, warranty_audit_status) VALUES ($1, $2, '001190', 'Cli Gar', 'REPARACION', 'REPARACION', 'EJECUTADA', 'JIREH_SPS', $3, $4, '2097-05-09T08:00:00Z'::timestamptz, '2097-05-09', $5::date, $6, '2097-05-10T16:00:00Z'::timestamptz, 'TERMINADO', FALSE, 'CONFIRMADA')",
+        )
+        .bind(g_wid)
+        .bind(format!("MET{}_G", tag))
+        .bind(b_id)
+        .bind(&jbm_name)
+        .bind(d1)
+        .bind(t_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        for i in 0..2 {
+            let acc_wid = Uuid::new_v4();
+            tracker.wo_ids.push(acc_wid);
+            sqlx::query(
+                "INSERT INTO work_orders (id, customer_code, sequential, customer_name, order_type, resolved_category, resolved_tab, source_system, base_id, jireh_sucursal, origin_registered_at, order_date, jireh_official_status, counts_toward_quota) VALUES ($1, $2, $3, 'Cli Acc', 'REPARACION', 'REPARACION', 'ABIERTA', 'JIREH_SPS', $4, $5, '2097-05-09T08:00:00Z'::timestamptz, '2097-05-09', 'PENDIENTE', TRUE)",
+            )
+            .bind(acc_wid)
+            .bind(format!("MET{}_A{}", tag, i))
+            .bind(format!("00120{}", i))
+            .bind(b_id)
+            .bind(&jbm_name)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            sqlx::query(
+                "INSERT INTO technician_route_history (work_order_id, technician_id, route_date, outcome, is_valid, counts_toward_quota) VALUES ($1, $2, $3::date, 'UNASSIGNED_ROUTE', TRUE, TRUE)",
+            )
+            .bind(acc_wid)
+            .bind(t_id)
+            .bind(d1)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+
+        for i in 0..7 {
+            let wid = Uuid::new_v4();
+            tracker.wo_ids.push(wid);
+            sqlx::query(
+                "INSERT INTO work_orders (id, customer_code, sequential, customer_name, order_type, resolved_category, resolved_tab, source_system, base_id, jireh_sucursal, origin_registered_at, order_date, scheduled_date, scheduled_technician_id, jireh_completed_at, jireh_official_status, counts_toward_quota) VALUES ($1, $2, $3, 'Cli Inst', 'INSTALACION', 'INSTALACION', 'EJECUTADA', 'JIREH_SPS', $4, $5, '2097-05-10T08:00:00Z'::timestamptz, '2097-05-10', $6::date, $7, '2097-05-11T15:00:00Z'::timestamptz, 'TERMINADO', TRUE)",
+            )
+            .bind(wid)
+            .bind(format!("MET{}_I{}", tag, i))
+            .bind(format!("00210{}", i))
+            .bind(b_id)
+            .bind(&jbm_name)
+            .bind(d2)
+            .bind(t_id)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+
+        let (st, _, body) = http_req(
+            addr,
+            "GET",
+            &format!("/api/dashboard/technicians-productivity?technicians={}&date_from=2097-05-01&date_to=2097-05-31", t_id),
+            Some(&ger_tok),
+            &[],
+            None,
+        )
+        .await;
+        if st != StatusCode::OK {
+            return Err(format!("GET technicians-productivity failed ({}): {}", st, body));
+        }
+        let json_val: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let cells = json_val["technicians"][0]["daily_breakdown"]
+            .as_array()
+            .ok_or_else(|| format!("daily_breakdown faltante: {}", body))?;
+        let cell1 = cells.iter().find(|c| c["date"] == d1).ok_or("Falta d1")?;
+        let cell2 = cells.iter().find(|c| c["date"] == d2).ok_or("Falta d2")?;
+
+        if cell1["counted_executed_count"] != 8
+            || cell1["executed_count"] != 9
+            || cell1["route_total_count"] != 11
+            || cell1["exempt_count"] != 1
+            || cell1["contract_limit"] != 7
+        {
+            return Err(format!("Celda d1 inesperada: {}", cell1));
+        }
+        if cell2["counted_executed_count"] != 7
+            || cell2["executed_count"] != 7
+            || cell2["contract_limit"] != 5
+        {
+            return Err(format!("Celda d2 inesperada: {}", cell2));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}

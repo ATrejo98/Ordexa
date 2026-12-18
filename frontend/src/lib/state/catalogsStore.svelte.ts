@@ -180,6 +180,7 @@ export class CatalogsStore {
   updatingDailyRoleTechId = $state<string | null>(null);
   assignModalAvailability = $state<TechnicianDailyAvailability[]>([]);
   batchModalAvailability = $state<TechnicianDailyAvailability[]>([]);
+  drawerModalAvailability = $state<TechnicianDailyAvailability[]>([]);
 
   // === BASES & BRANCH MAPPINGS UI ===
   jirehBaseMappingsLoading = $state<boolean>(false);
@@ -824,6 +825,7 @@ export class CatalogsStore {
     this.mctDailyAvailability = [];
     this.assignModalAvailability = [];
     this.batchModalAvailability = [];
+    this.drawerModalAvailability = [];
     this.warrantyRulesConfig = null;
     this.editingCompany = null;
     this.editingTechnician = null;
@@ -2082,7 +2084,7 @@ export class CatalogsStore {
 
   loadMctDailyAvailability = async (
     dateStr: string,
-    target: 'strip' | 'assign' | 'batch'
+    target: 'strip' | 'assign' | 'batch' | 'drawer'
   ): Promise<void> => {
     if (!dateStr) return;
     if (target === 'strip') this.mctAvailabilityLoading = true;
@@ -2090,7 +2092,8 @@ export class CatalogsStore {
       const list = await fetchTechniciansDailyAvailability(dateStr);
       if (target === 'strip') this.mctDailyAvailability = list;
       else if (target === 'assign') this.assignModalAvailability = list;
-      else this.batchModalAvailability = list;
+      else if (target === 'batch') this.batchModalAvailability = list;
+      else this.drawerModalAvailability = list;
     } catch (e: any) {
       console.warn('Error cargando disponibilidad diaria:', e);
     } finally {
@@ -2113,6 +2116,9 @@ export class CatalogsStore {
         a.technician_id === techId ? updated : a
       );
       this.batchModalAvailability = this.batchModalAvailability.map((a) =>
+        a.technician_id === techId ? updated : a
+      );
+      this.drawerModalAvailability = this.drawerModalAvailability.map((a) =>
         a.technician_id === techId ? updated : a
       );
       appSession.showNotification(
