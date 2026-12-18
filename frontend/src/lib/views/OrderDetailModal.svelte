@@ -32,7 +32,7 @@
   {@const cleanLocationPreview = [store.detailedOrder.base_name || 'SPS', store.detailedOrder.colonia || store.detailedOrder.sector].filter(Boolean).join(' · ')}
   <ModalShell
     variant="drawer"
-    zIndexClass="z-[55]"
+    zIndexClass="z-[1250]"
     onClose={store.closeOrderDetail}
     closeOnBackdrop={true}
     closeOnEscape={true}

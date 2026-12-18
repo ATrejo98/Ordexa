@@ -355,6 +355,12 @@ export class DashboardStore {
       if (this.techProdData && appSession.canViewDashTechs) {
         void this.loadDashboardTechniciansProductivity();
       }
+      if (this.isDrilldownModalOpen && this.activeDrilldownZoneParams) {
+        void this.reloadActiveDrilldown();
+      }
+      if (this.zonesStats && appSession.canViewDashZones) {
+        void this.loadDashboardZonesStats();
+      }
     });
     onDomainEvent('dashboard:categoriesReload', () => {
       void this.loadDashboardCategoriesStats();
@@ -377,6 +383,10 @@ export class DashboardStore {
   }
 
   private findOrderVersionInDashboard(orderId: string): number | undefined {
+    const drillMatch = this.drilldownOrders.find((o) => o.id === orderId)?.version;
+    if (typeof drillMatch === 'number' && Number.isFinite(drillMatch) && drillMatch > 0) {
+      return drillMatch;
+    }
     const itemMatch = this.recurrenceData?.warranty_audit?.items?.find((i) => i.id === orderId)?.version;
     if (typeof itemMatch === 'number' && Number.isFinite(itemMatch) && itemMatch > 0) {
       return itemMatch;
@@ -1359,39 +1369,28 @@ export class DashboardStore {
     }
   }
 
-  openDrilldownForZone = async (
-    zoneName: string,
-    baseName: string,
-    category?: string,
-    overrideStatusScope?: 'ALL' | 'OPEN' | 'EXECUTED',
-    overrideZoneMode?: 'colonia' | 'sector',
-    ignoreDateFilter = false
+  private loadZoneDrilldownOrders = async (
+    params: NonNullable<typeof this.activeDrilldownZoneParams>,
+    resetUi: boolean
   ): Promise<void> => {
-    const zMode = overrideZoneMode ?? this.dashboardZoneMode;
-    const sScope = overrideStatusScope ?? this.dashboardZonesStatusScope;
-    const catText = this.getZoneCategoryTitle(category);
-    const scopeText =
-      sScope === 'OPEN'
-        ? 'Solo Abiertas / Pendientes'
-        : sScope === 'EXECUTED'
-          ? 'Solo Ejecutadas'
-          : 'Todas (Abiertas + Ejecutadas + Anuladas)';
+    const { zoneName, baseName, zoneMode: zMode, category, statusScope: sScope, ignoreDateFilter } =
+      params;
+    if (resetUi) {
+      const catText = this.getZoneCategoryTitle(category);
+      const scopeText =
+        sScope === 'OPEN'
+          ? 'Solo Abiertas / Pendientes'
+          : sScope === 'EXECUTED'
+            ? 'Solo Ejecutadas'
+            : 'Todas (Abiertas + Ejecutadas + Anuladas)';
+      this.drilldownTitle = `${catText} en ${zoneName}`;
+      this.drilldownSubtitle = `Base ${baseName} • ${zMode === 'sector' ? 'Sector operativo' : 'Colonia / Barrio'} • Universo: ${scopeText}`;
+      this.drilldownSearchQuery = '';
+      this.drilldownOrders = [];
+      this.isDrilldownModalOpen = true;
+      this.drilldownLoading = true;
+    }
 
-    this.activeDrilldownZoneParams = {
-      zoneName,
-      baseName,
-      zoneMode: zMode,
-      category,
-      statusScope: sScope,
-      ignoreDateFilter,
-    };
-
-    this.drilldownTitle = `${catText} en ${zoneName}`;
-    this.drilldownSubtitle = `Base ${baseName} • ${zMode === 'sector' ? 'Sector operativo' : 'Colonia / Barrio'} • Universo: ${scopeText}`;
-    this.drilldownSearchQuery = '';
-    this.drilldownOrders = [];
-    this.isDrilldownModalOpen = true;
-    this.drilldownLoading = true;
     try {
       const dateParams = ignoreDateFilter ? {} : this.getDashboardDateParams();
       this.drilldownOrders = await fetchDashboardOrdersDrilldown({
@@ -1408,8 +1407,37 @@ export class DashboardStore {
     } catch (e: any) {
       appSession.showNotification(e.message, 'error', 'Error al consultar órdenes de la zona');
     } finally {
-      this.drilldownLoading = false;
+      if (resetUi) {
+        this.drilldownLoading = false;
+      }
     }
+  };
+
+  reloadActiveDrilldown = async (): Promise<void> => {
+    if (!this.isDrilldownModalOpen || !this.activeDrilldownZoneParams) return;
+    await this.loadZoneDrilldownOrders(this.activeDrilldownZoneParams, false);
+  };
+
+  openDrilldownForZone = async (
+    zoneName: string,
+    baseName: string,
+    category?: string,
+    overrideStatusScope?: 'ALL' | 'OPEN' | 'EXECUTED',
+    overrideZoneMode?: 'colonia' | 'sector',
+    ignoreDateFilter = false
+  ): Promise<void> => {
+    const zMode = overrideZoneMode ?? this.dashboardZoneMode;
+    const sScope = overrideStatusScope ?? this.dashboardZonesStatusScope;
+    const zoneParams = {
+      zoneName,
+      baseName,
+      zoneMode: zMode,
+      category,
+      statusScope: sScope,
+      ignoreDateFilter,
+    };
+    this.activeDrilldownZoneParams = zoneParams;
+    await this.loadZoneDrilldownOrders(zoneParams, true);
   };
 
   exportDashboardExcel = async (): Promise<void> => {

@@ -202,6 +202,7 @@ export interface TopSubcategoryType {
 
 export interface DashboardDrilldownOrder {
   id: string;
+  internal_number: number;
   customer_code: string;
   sequential: string | null;
   customer_name: string | null;
@@ -211,11 +212,18 @@ export interface DashboardDrilldownOrder {
   sector: string | null;
   base_name: string;
   origin_registered_at: string | null;
+  created_at: string;
   scheduled_date: string | null;
+  scheduled_technician_id: string | null;
   scheduled_technician_name: string | null;
+  jireh_official_tech: string | null;
+  source_system: string | null;
   mct_status_code: string | null;
   mct_status_name: string | null;
   jireh_official_status: string | null;
+  operational_category: 'ABIERTA' | 'EJECUTADA' | 'ANULADA' | string | null;
+  priority_level: number;
+  version: number;
   antiquity_days: number;
 }
 
@@ -862,6 +870,7 @@ export interface TechnicianOpsFilterParams {
   only_with_orders?: boolean;
   only_mapped?: boolean;
   date_field?: 'operational' | 'scheduled' | 'completed' | 'registered';
+  carryover_open?: boolean;
 }
 
 export interface TechnicianOrdersQueryParams {
@@ -873,6 +882,7 @@ export interface TechnicianOrdersQueryParams {
   status_filter?: 'all' | 'open' | 'completed' | 'canceled';
   search?: string;
   date_field?: 'operational' | 'scheduled' | 'completed' | 'registered';
+  carryover_open?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -1718,9 +1728,13 @@ export interface RolePermissions {
   can_move_out_of_ense: boolean;
   can_delete_orders?: boolean;
   can_view_catalogs_masters: boolean;
+  can_view_catalog_technicians?: boolean;
   can_manage_catalog_technicians?: boolean;
+  can_view_catalog_companies?: boolean;
   can_manage_catalog_companies?: boolean;
+  can_view_catalog_order_types?: boolean;
   can_manage_catalog_order_types?: boolean;
+  can_view_catalog_mct_statuses?: boolean;
   can_manage_catalog_mct_statuses?: boolean;
   can_view_governance: boolean;
   can_manage_governance?: boolean;

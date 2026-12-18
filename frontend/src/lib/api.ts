@@ -2716,6 +2716,7 @@ export async function fetchTechniciansRealtimeTracking(
   if (params.only_with_orders !== undefined) query.set('only_with_orders', String(params.only_with_orders));
   if (params.only_mapped !== undefined) query.set('only_mapped', String(params.only_mapped));
   if (params.date_field) query.set('date_field', params.date_field);
+  if (params.carryover_open !== undefined) query.set('carryover_open', String(params.carryover_open));
 
   const qs = query.toString();
   const res = await fetch(`${BASE_URL}/technicians/realtime-tracking${qs ? `?${qs}` : ''}`, undefined, 'Error al obtener monitoreo de técnicos');
@@ -2737,6 +2738,7 @@ export async function fetchTechnicianOrders(
   if (params.status_filter) query.set('status_filter', params.status_filter);
   if (params.search) query.set('search', params.search);
   if (params.date_field) query.set('date_field', params.date_field);
+  if (params.carryover_open !== undefined) query.set('carryover_open', String(params.carryover_open));
   if (params.limit) query.set('limit', String(params.limit));
   if (params.offset) query.set('offset', String(params.offset));
 

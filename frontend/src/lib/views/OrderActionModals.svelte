@@ -409,7 +409,7 @@
 <!-- MODAL: REPROGRAMACIÓN RÁPIDA DE ORDEN (DIRECTO EN DASHBOARD) -->
 {#if store.rescheduleOrder}
   <ModalShell
-    zIndexClass="z-50"
+    zIndexClass="z-[1200]"
     ariaLabelledby="reschedule-modal-title"
     panelClass="bg-[#0f172a] border border-purple-500/50 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
   >
@@ -615,7 +615,7 @@
 <!-- MODAL: PROGRAMACIÓN MASIVA DE LOTE (SIN EMOJIS) -->
 {#if store.isBatchScheduleModalOpen}
   <ModalShell
-    zIndexClass="z-50"
+    zIndexClass="z-[1200]"
     panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
   >
       <div class="flex items-center gap-3">
@@ -842,7 +842,7 @@
       <div class="flex items-center justify-end gap-3 pt-2">
         <button
           type="button"
-          onclick={() => { appSession.clearConflictReview('batch_schedule'); store.isBatchScheduleModalOpen = false; }}
+          onclick={store.closeBatchScheduleModal}
           disabled={store.isBatchScheduling}
           class="px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition"
         >
@@ -869,7 +869,7 @@
 <!-- MODAL: DESASIGNACIÓN MASIVA DE LOTE (SIN EMOJIS) -->
 {#if store.isBatchUnassignModalOpen}
   <ModalShell
-    zIndexClass="z-50"
+    zIndexClass="z-[1200]"
     panelClass="bg-[#0f172a] border border-amber-500/40 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
   >
       <div class="flex items-center gap-3">
@@ -977,13 +977,7 @@
       <div class="flex items-center justify-end gap-3 pt-2">
         <button
           type="button"
-          onclick={() => {
-            appSession.clearConflictReview('batch_unassign');
-            store.isBatchUnassignModalOpen = false;
-            store.batchUnassignWasInRoute = null;
-            store.batchUnassignMctStatusId = '';
-            store.batchUnassignNotes = '';
-          }}
+          onclick={store.closeBatchUnassignModal}
           disabled={store.isBatchUnassigning}
           class="px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
         >
@@ -1009,7 +1003,7 @@
 
 {#if store.isExcludeModalOpen}
   <ModalShell
-    zIndexClass="z-50"
+    zIndexClass="z-[1200]"
     panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
   >
       <div class="flex items-center gap-3">

@@ -452,6 +452,7 @@ pub async fn get_orders_drilldown(
         r#"
         SELECT 
             wo.id,
+            wo.internal_number,
             wo.customer_code,
             wo.sequential,
             wo.customer_name,
@@ -461,11 +462,18 @@ pub async fn get_orders_drilldown(
             COALESCE(sec.name, NULLIF(TRIM(wo.sectorization), ''), wo.sector) AS sector,
             b.name AS base_name,
             wo.origin_registered_at,
+            wo.created_at,
             wo.scheduled_date,
+            wo.scheduled_technician_id,
             t.full_name AS scheduled_technician_name,
+            wo.jireh_official_tech,
+            wo.source_system,
             ms.code AS mct_status_code,
             ms.name AS mct_status_name,
             wo.jireh_official_status,
+            COALESCE(jos.target_tab, esm.operational_category) AS operational_category,
+            wo.priority_level,
+            wo.version,
             (CASE 
                 WHEN UPPER(COALESCE(wo.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'REALIZADO', 'LIQUIDADO') OR ms.code = 'CERRADA_CONFIRMADA' THEN
                     CASE 

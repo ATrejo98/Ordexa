@@ -3,12 +3,14 @@ import type { FilterOption } from './SmartFilterDropdown.svelte';
 import { sanitizeHexColor } from './filterUtils';
 import type { TransferProgressState } from './ThemedTransferProgress.svelte';
 import type {
+  DashboardDrilldownOrder,
   LastSweepInfo,
   OperationSubcategory,
   OrderTypeConfig,
   PriorityConfig,
   SystemSweepSummary,
   Technician,
+  WorkOrder,
   WorkOrderLog,
 } from './types';
 
@@ -535,11 +537,65 @@ export function buildTechnicianFilterOptions(
           sublabelTone: count > 0 ? ('sky' as const) : ('muted' as const),
         };
       }
-      return {
-        id: t.id,
-        label: t.full_name,
-        sublabel: `${t.active_orders_count ?? 0} OT`,
-      };
-    }),
+    return {
+      id: t.id,
+      label: t.full_name,
+      sublabel: `${t.active_orders_count ?? 0} OT`,
+    };
+  }),
   ];
+}
+
+/**
+ * Adapta una fila resumida del drilldown del Dashboard / Mapa al modelo completo
+ * `WorkOrder` requerido por los diálogos de asignación, reprogramación y lote.
+ */
+export function drilldownOrderToWorkOrder(o: DashboardDrilldownOrder): WorkOrder {
+  return {
+    id: o.id,
+    internal_number: o.internal_number,
+    customer_code: o.customer_code,
+    sequential: o.sequential,
+    customer_name: o.customer_name,
+    phone_primary: null,
+    phone_secondary: null,
+    identification: null,
+    equipment_details: null,
+    nap: null,
+    poste: null,
+    order_reason: null,
+    origin_notes: null,
+    base_name: o.base_name,
+    base_code: null,
+    sector: o.sector,
+    colonia: o.colonia,
+    sectorization: o.sector,
+    address_detail: null,
+    order_type: o.order_type,
+    plan_name: null,
+    origin_registered_at: o.origin_registered_at,
+    origin_visit_date: null,
+    jireh_completed_at: null,
+    jireh_official_status: o.jireh_official_status,
+    jireh_official_tech: o.jireh_official_tech,
+    scheduled_date: o.scheduled_date,
+    scheduled_technician_id: o.scheduled_technician_id,
+    scheduled_technician_name: o.scheduled_technician_name,
+    scheduled_technician_code: null,
+    mct_status_id: null,
+    mct_status_name: o.mct_status_name,
+    mct_status_code: o.mct_status_code,
+    mct_status_color: null,
+    priority_level: o.priority_level,
+    source_system: o.source_system,
+    operational_category:
+      o.operational_category === 'ABIERTA' ||
+      o.operational_category === 'EJECUTADA' ||
+      o.operational_category === 'ANULADA'
+        ? o.operational_category
+        : null,
+    version: o.version,
+    created_at: o.created_at,
+    updated_at: o.created_at,
+  };
 }

@@ -857,25 +857,16 @@ pub async fn delete_jireh_technician_mapping(
 }
 
 /// Monitoreo y Rendimiento Operativo en Tiempo Real de Técnicos
-pub async fn get_technicians_realtime_tracking(
-    State(pool): State<Option<Arc<PgPool>>>,
-    Extension(auth_user): Extension<AuthenticatedUser>,
-    Query(params): Query<TechnicianOpsFilterParams>,
-) -> Result<Json<TechnicianOpsRealtimeResponse>, (StatusCode, String)> {
-    require_any_perm(
-        &auth_user,
-        &[
-            "can_view_technicians_monitor",
-            "can_view_dashboard",
-            "can_view_catalogs_masters",
-            "can_manage_catalog_technicians",
-        ],
-        "No tienes permiso para ver el Monitoreo de Técnicos.",
-    )?;
-    let pool = crate::db::require_pool(&pool)?;
+const MON_COMPLETED_PRED: &str = "(COALESCE(jos.target_tab, esm.operational_category, '') = 'EJECUTADA' OR UPPER(COALESCE(wo.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO'))";
+const MON_CANCELED_PRED: &str = "(COALESCE(jos.target_tab, esm.operational_category, '') = 'ANULADA' OR UPPER(COALESCE(wo.jireh_official_status, '')) IN ('ANULADO', 'CANCELADO'))";
+const MON_OPEN_PRED: &str = "(COALESCE(jos.target_tab, esm.operational_category, 'ABIERTA') = 'ABIERTA' AND UPPER(COALESCE(wo.jireh_official_status, '')) NOT IN ('TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO'))";
 
-    // 1. Parsear filtros de fecha
-    let (date_from, date_to) = if let Some(m) = params.month.as_deref().filter(|m| !m.trim().is_empty()) {
+fn parse_monitoring_date_range(
+    month: Option<&str>,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> (Option<NaiveDate>, Option<NaiveDate>) {
+    if let Some(m) = month.filter(|m| !m.trim().is_empty()) {
         let parts: Vec<&str> = m.split('-').collect();
         if parts.len() == 2 {
             let y: i32 = parts[0].parse().unwrap_or(2026);
@@ -887,30 +878,94 @@ pub async fn get_technicians_realtime_tracking(
                 NaiveDate::from_ymd_opt(y, m_num + 1, 1)
             };
             let d_to = next_month_first.and_then(|nmf| nmf.pred_opt());
-            (d_from, d_to)
-        } else {
-            (None, None)
+            return (d_from, d_to);
         }
-    } else {
-        let d_from = params.date_from.as_deref().and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
-        let d_to = params.date_to.as_deref().and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
-        (d_from, d_to)
-    };
-
-    let date_expr = match params.date_field.as_deref() {
-        Some("scheduled") => "wo.scheduled_date",
-        Some("completed") => "DATE(wo.jireh_completed_at)",
-        Some("registered") => "DATE(wo.origin_registered_at)",
-        _ => "COALESCE(wo.scheduled_date, DATE(wo.jireh_completed_at), DATE(wo.origin_registered_at), DATE(wo.created_at))",
-    };
-
-    let mut wo_date_condition = String::new();
-    if date_from.is_some() {
-        wo_date_condition.push_str(&format!(" AND {} >= $1", date_expr));
+        return (None, None);
     }
-    if date_to.is_some() {
-        wo_date_condition.push_str(&format!(" AND {} <= $2", date_expr));
+    let d_from = date_from.and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
+    let d_to = date_to.and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
+    (d_from, d_to)
+}
+
+fn build_date_range_sql(expr: &str, from_ph: Option<&str>, to_ph: Option<&str>) -> String {
+    let mut sql = String::new();
+    if let Some(ph) = from_ph {
+        sql.push_str(&format!(" AND {} >= {}", expr, ph));
     }
+    if let Some(ph) = to_ph {
+        sql.push_str(&format!(" AND {} <= {}", expr, ph));
+    }
+    sql
+}
+
+fn build_monitoring_date_condition(
+    date_field: Option<&str>,
+    carryover_open: bool,
+    from_ph: Option<&str>,
+    to_ph: Option<&str>,
+) -> String {
+    if from_ph.is_none() && to_ph.is_none() {
+        return String::new();
+    }
+
+    let closed_date_expr = "COALESCE((wo.jireh_completed_at AT TIME ZONE 'UTC')::date, wo.scheduled_date, (wo.updated_at AT TIME ZONE 'UTC')::date)";
+    match date_field {
+        Some("scheduled") => build_date_range_sql("wo.scheduled_date", from_ph, to_ph),
+        Some("completed") => build_date_range_sql("(wo.jireh_completed_at AT TIME ZONE 'UTC')::date", from_ph, to_ph),
+        Some("registered") => build_date_range_sql("(wo.origin_registered_at AT TIME ZONE 'UTC')::date", from_ph, to_ph),
+        _ => {
+            // Opción A en Monitoreo de Técnicos (las anuladas no entran en este monitoreo):
+            // - Ejecutadas: por fecha operativa de cierre/liquidación dentro del rango.
+            // - Abiertas (solo con técnico ORDEXA): en "Hoy" (carryover_open=true) arrastra pendientes
+            //   no cerradas con scheduled_date <= hoy (o NULL); en períodos cerrados usa scheduled_date exacta.
+            let closed_cond = build_date_range_sql(closed_date_expr, from_ph, to_ph);
+            let open_cond = if carryover_open {
+                match to_ph {
+                    Some(ph) => format!(" AND (wo.scheduled_date IS NULL OR wo.scheduled_date <= {})", ph),
+                    None => String::new(),
+                }
+            } else {
+                build_date_range_sql("wo.scheduled_date", from_ph, to_ph)
+            };
+            format!(
+                " AND (({}{}) OR ({}{}))",
+                MON_COMPLETED_PRED, closed_cond, MON_OPEN_PRED, open_cond
+            )
+        }
+    }
+}
+
+pub async fn get_technicians_realtime_tracking(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Query(params): Query<TechnicianOpsFilterParams>,
+) -> Result<Json<TechnicianOpsRealtimeResponse>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &[
+            "can_view_technicians_monitor",
+            "can_view_dashboard",
+            "can_view_catalogs_masters",
+            "can_view_catalog_technicians",
+            "can_manage_catalog_technicians",
+        ],
+        "No tienes permiso para ver el Monitoreo de Técnicos.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+
+    // 1. Parsear filtros de fecha
+    let (date_from, date_to) = parse_monitoring_date_range(
+        params.month.as_deref(),
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    );
+    let carryover_open = params.carryover_open.unwrap_or(false);
+    let wo_date_condition = build_monitoring_date_condition(
+        params.date_field.as_deref(),
+        carryover_open,
+        date_from.map(|_| "$1"),
+        date_to.map(|_| "$2"),
+    );
 
     let only_mapped_condition = if params.only_mapped.unwrap_or(false) {
         "AND EXISTS (SELECT 1 FROM jireh_technician_mappings jtm WHERE jtm.technician_id = t.id)"
@@ -1003,23 +1058,35 @@ pub async fn get_technicians_realtime_tracking(
         wo_links AS (
             SELECT
                 wo.scheduled_technician_id AS tech_id,
-                wo.source_system,
-                wo.jireh_official_status
+                {} AS is_open,
+                {} AS is_completed
             FROM work_orders wo
             JOIN target_techs tt ON tt.id = wo.scheduled_technician_id
+            LEFT JOIN external_status_mappings esm
+                 ON UPPER(TRIM(esm.source_system)) = UPPER(TRIM(COALESCE(wo.source_system, 'JIREH_SPS')))
+                AND UPPER(TRIM(esm.external_status_name)) = UPPER(TRIM(wo.jireh_official_status))
+            LEFT JOIN jantrar_order_statuses jos ON jos.id = esm.jantrar_status_id
             WHERE NOT wo.is_excluded_from_ense
+              AND NOT ({})
+              AND ({} OR {})
               {}
               {}
             UNION ALL
             SELECT
                 jtm.technician_id AS tech_id,
-                wo.source_system,
-                wo.jireh_official_status
+                FALSE AS is_open,
+                {} AS is_completed
             FROM work_orders wo
             JOIN jtm_norm jtm ON jtm.norm_name = UPPER(TRIM(wo.jireh_official_tech))
+            LEFT JOIN external_status_mappings esm
+                 ON UPPER(TRIM(esm.source_system)) = UPPER(TRIM(COALESCE(wo.source_system, 'JIREH_SPS')))
+                AND UPPER(TRIM(esm.external_status_name)) = UPPER(TRIM(wo.jireh_official_status))
+            LEFT JOIN jantrar_order_statuses jos ON jos.id = esm.jantrar_status_id
             WHERE NOT wo.is_excluded_from_ense
               AND NULLIF(TRIM(wo.jireh_official_tech), '') IS NOT NULL
               AND jtm.technician_id IS DISTINCT FROM wo.scheduled_technician_id
+              AND {}
+              AND NOT ({})
               {}
               {}
         ),
@@ -1027,23 +1094,10 @@ pub async fn get_technicians_realtime_tracking(
             SELECT
                 wl.tech_id,
                 COUNT(*)::int8 AS total_orders,
-                COUNT(*) FILTER (
-                    WHERE (COALESCE(jos.target_tab, esm.operational_category, 'ABIERTA') = 'ABIERTA'
-                      AND UPPER(COALESCE(wl.jireh_official_status, '')) NOT IN ('TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO'))
-                )::int8 AS open_orders,
-                COUNT(*) FILTER (
-                    WHERE (COALESCE(jos.target_tab, esm.operational_category) = 'EJECUTADA'
-                       OR UPPER(COALESCE(wl.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO'))
-                )::int8 AS completed_orders,
-                COUNT(*) FILTER (
-                    WHERE (COALESCE(jos.target_tab, esm.operational_category) = 'ANULADA'
-                       OR UPPER(COALESCE(wl.jireh_official_status, '')) IN ('ANULADO', 'CANCELADO'))
-                )::int8 AS canceled_orders
+                COUNT(*) FILTER (WHERE wl.is_open)::int8 AS open_orders,
+                COUNT(*) FILTER (WHERE wl.is_completed)::int8 AS completed_orders,
+                0::int8 AS canceled_orders
             FROM wo_links wl
-            LEFT JOIN external_status_mappings esm
-                 ON UPPER(TRIM(esm.source_system)) = UPPER(TRIM(COALESCE(wl.source_system, 'JIREH_SPS')))
-                AND UPPER(TRIM(esm.external_status_name)) = UPPER(TRIM(wl.jireh_official_status))
-            LEFT JOIN jantrar_order_statuses jos ON jos.id = esm.jantrar_status_id
             GROUP BY wl.tech_id
         ),
         mapped_names AS (
@@ -1069,7 +1123,7 @@ pub async fn get_technicians_realtime_tracking(
             COALESCE(tc.total_orders, 0)::int8 AS total_orders,
             COALESCE(tc.open_orders, 0)::int8 AS open_orders,
             COALESCE(tc.completed_orders, 0)::int8 AS completed_orders,
-            COALESCE(tc.canceled_orders, 0)::int8 AS canceled_orders
+            0::int8 AS canceled_orders
         FROM target_techs tt
         LEFT JOIN tech_counts tc ON tc.tech_id = tt.id
         LEFT JOIN mapped_names mn ON mn.technician_id = tt.id
@@ -1082,8 +1136,16 @@ pub async fn get_technicians_realtime_tracking(
         contractor_clause,
         technician_clause,
         admin_jtm_pred,
+        MON_OPEN_PRED,
+        MON_COMPLETED_PRED,
+        MON_CANCELED_PRED,
+        MON_OPEN_PRED,
+        MON_COMPLETED_PRED,
         wo_date_condition,
         wo_base_scope,
+        MON_COMPLETED_PRED,
+        MON_COMPLETED_PRED,
+        MON_CANCELED_PRED,
         wo_date_condition,
         wo_base_scope
     );
@@ -1221,6 +1283,7 @@ pub async fn get_technician_orders(
             "can_view_technicians_monitor",
             "can_view_dashboard",
             "can_view_catalogs_masters",
+            "can_view_catalog_technicians",
             "can_manage_catalog_technicians",
         ],
         "No tienes permiso para consultar órdenes de técnicos.",
@@ -1239,49 +1302,44 @@ pub async fn get_technician_orders(
         }
     }
 
-    let (date_from, date_to) = if let Some(m) = params.month.as_deref().filter(|m| !m.trim().is_empty()) {
-        let parts: Vec<&str> = m.split('-').collect();
-        if parts.len() == 2 {
-            let y: i32 = parts[0].parse().unwrap_or(2026);
-            let m_num: u32 = parts[1].parse().unwrap_or(1);
-            let d_from = NaiveDate::from_ymd_opt(y, m_num, 1);
-            let next_month_first = if m_num == 12 {
-                NaiveDate::from_ymd_opt(y + 1, 1, 1)
-            } else {
-                NaiveDate::from_ymd_opt(y, m_num + 1, 1)
-            };
-            let d_to = next_month_first.and_then(|nmf| nmf.pred_opt());
-            (d_from, d_to)
-        } else {
-            (None, None)
-        }
-    } else {
-        let d_from = params.date_from.as_deref().and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
-        let d_to = params.date_to.as_deref().and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
-        (d_from, d_to)
-    };
-
-    let date_expr = match params.date_field.as_deref() {
-        Some("scheduled") => "wo.scheduled_date",
-        Some("completed") => "DATE(wo.jireh_completed_at)",
-        Some("registered") => "DATE(wo.origin_registered_at)",
-        _ => "COALESCE(wo.scheduled_date, DATE(wo.jireh_completed_at), DATE(wo.origin_registered_at), DATE(wo.created_at))",
-    };
-
-    let mut date_condition = String::new();
-    if date_from.is_some() {
-        date_condition.push_str(&format!(" AND {} >= $2", date_expr));
-    }
-    if date_to.is_some() {
-        date_condition.push_str(&format!(" AND {} <= $3", date_expr));
-    }
+    let (date_from, date_to) = parse_monitoring_date_range(
+        params.month.as_deref(),
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    );
+    let carryover_open = params.carryover_open.unwrap_or(false);
+    let date_condition = build_monitoring_date_condition(
+        params.date_field.as_deref(),
+        carryover_open,
+        date_from.map(|_| "$2"),
+        date_to.map(|_| "$3"),
+    );
 
     let status_condition = match params.status_filter.as_deref() {
-        Some("open") => "AND (COALESCE(jos.target_tab, esm.operational_category, 'ABIERTA') = 'ABIERTA' AND UPPER(COALESCE(wo.jireh_official_status, '')) NOT IN ('TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO'))",
-        Some("completed") => "AND (COALESCE(jos.target_tab, esm.operational_category) = 'EJECUTADA' OR UPPER(COALESCE(wo.jireh_official_status, '')) IN ('TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO'))",
-        Some("canceled") => "AND (COALESCE(jos.target_tab, esm.operational_category) = 'ANULADA' OR UPPER(COALESCE(wo.jireh_official_status, '')) IN ('ANULADO', 'CANCELADO'))",
-        _ => "",
+        Some("open") => format!("AND {}", MON_OPEN_PRED),
+        Some("completed") => format!("AND {}", MON_COMPLETED_PRED),
+        Some("canceled") => "AND FALSE".to_string(),
+        _ => String::new(),
     };
+
+    let admin_patterns = crate::db::load_admin_origin_patterns(pool.as_ref()).await?;
+    let mut jtm_binds = crate::db::DynBindList::starting_at(2);
+    let admin_jtm_pred = crate::db::build_admin_origin_predicate_sql(
+        &admin_patterns,
+        &mut jtm_binds,
+        "jireh_tech_name",
+    );
+    let jtm_sql = format!(
+        "SELECT DISTINCT UPPER(TRIM(jireh_tech_name)) FROM jireh_technician_mappings WHERE technician_id = $1 AND NULLIF(TRIM(jireh_tech_name), '') IS NOT NULL AND NOT ({})",
+        admin_jtm_pred
+    );
+    let jtm_names: Vec<String> = crate::db::apply_dyn_binds_scalar(
+        sqlx::query_scalar(&jtm_sql).bind(id),
+        jtm_binds.values(),
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_orders load jtm", e))?;
 
     let mut dyn_binds = crate::db::DynBindList::starting_at(7);
     let wo_scope = format!(
@@ -1290,23 +1348,15 @@ pub async fn get_technician_orders(
         auth_user.sql_base_scope_clause("wo.base_id"),
         auth_user.sql_system_scope_clause("wo.source_system")
     );
-    let jtm_names: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT UPPER(TRIM(jireh_tech_name)) FROM jireh_technician_mappings WHERE technician_id = $1 AND NULLIF(TRIM(jireh_tech_name), '') IS NOT NULL",
-    )
-    .bind(id)
-    .fetch_all(pool.as_ref())
-    .await
-    .map_err(|e| crate::errors::db_err("get_technician_orders load jtm", e))?;
     let tech_match_clause = if jtm_names.is_empty() {
         "wo.scheduled_technician_id = $1".to_string()
     } else {
         let jtm_ph = dyn_binds.push_text_vec(jtm_names);
         format!(
-            "(wo.scheduled_technician_id = $1 OR (NULLIF(TRIM(wo.jireh_official_tech), '') IS NOT NULL AND UPPER(TRIM(wo.jireh_official_tech)) = ANY({}::text[])))",
-            jtm_ph
+            "(wo.scheduled_technician_id = $1 OR ({} AND NOT ({}) AND NULLIF(TRIM(wo.jireh_official_tech), '') IS NOT NULL AND UPPER(TRIM(wo.jireh_official_tech)) = ANY({}::text[])))",
+            MON_COMPLETED_PRED, MON_CANCELED_PRED, jtm_ph
         )
     };
-    let admin_patterns = crate::db::load_admin_origin_patterns(pool.as_ref()).await?;
     let admin_origin_select = crate::db::build_admin_origin_predicate_sql(
         &admin_patterns,
         &mut dyn_binds,
@@ -1368,6 +1418,8 @@ pub async fn get_technician_orders(
         LEFT JOIN jireh_colonia_sectors jcs ON UPPER(TRIM(jcs.colonia_name)) = UPPER(TRIM(wo.colonia))
         LEFT JOIN sectors sec ON sec.id = jcs.sector_id
         WHERE NOT wo.is_excluded_from_ense
+          AND NOT ({})
+          AND ({} OR {})
           AND {}
           {}
           {}
@@ -1381,16 +1433,20 @@ pub async fn get_technician_orders(
               wo.origin_notes ILIKE $4 ESCAPE '\'
           ))
         ORDER BY 
-            (COALESCE(jos.target_tab, esm.operational_category, 'ABIERTA') = 'ABIERTA') DESC,
-            COALESCE(wo.scheduled_date, wo.origin_registered_at::date, wo.created_at::date) DESC,
+            ({}) DESC,
+            COALESCE(wo.scheduled_date, (wo.jireh_completed_at AT TIME ZONE 'UTC')::date, (wo.origin_registered_at AT TIME ZONE 'UTC')::date, (wo.created_at AT TIME ZONE 'UTC')::date) DESC,
             wo.internal_number DESC
         LIMIT $5 OFFSET $6
         "#,
         admin_origin_select,
+        MON_CANCELED_PRED,
+        MON_OPEN_PRED,
+        MON_COMPLETED_PRED,
         tech_match_clause,
         date_condition,
         status_condition,
-        wo_scope
+        wo_scope,
+        MON_OPEN_PRED
     );
 
     let orders = crate::db::apply_dyn_binds_as(

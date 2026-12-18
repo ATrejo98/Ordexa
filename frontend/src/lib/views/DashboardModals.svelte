@@ -1,10 +1,13 @@
 <script lang="ts">
+  import SearchableTechSelect from '../SearchableTechSelect.svelte';
   import ConflictReviewBanner from '../components/ConflictReviewBanner.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
   import { formatIsoDate as formatDate } from '../dateFormat';
   import { sanitizeHexColor } from '../filterUtils';
   import {
+    drilldownOrderToWorkOrder,
+    formatShortName,
     getCategoryBadgeClass as uiCategoryBadgeClass,
     getCategoryLabelBySubcategories,
     getDynamicBadgeStyle as uiDynamicBadgeStyle,
@@ -13,6 +16,8 @@
   import { appSession } from '../state/appSession.svelte';
   import { catalogsStore } from '../state/catalogsStore.svelte';
   import { dashboardStore as store } from '../state/dashboardStore.svelte';
+  import { onDomainEvent } from '../state/domainEvents';
+  import { ordersStore } from '../state/ordersStore.svelte';
 
   const getDynamicBadgeStyle = (hex?: string | null, borderStrong = false) =>
     uiDynamicBadgeStyle(hex, appSession.isDarkMode, borderStrong);
@@ -22,27 +27,91 @@
     getCategoryLabelBySubcategories(cat, catalogsStore.subcategories);
   const getSystemBadgeClass = (sys?: string | null) =>
     uiSystemBadgeClass(sys, appSession.isDarkMode);
+
+  let selectedDrilldownIds = $state<Set<string>>(new Set());
+
+  let isDrilldownOpenTab = $derived(
+    store.activeDrilldownZoneParams?.statusScope === 'OPEN'
+  );
+  let drilldownOpenRows = $derived.by(() =>
+    isDrilldownOpenTab ? store.filteredDrilldownOrders : []
+  );
+  let selectedDrilldownWorkOrders = $derived.by(() =>
+    drilldownOpenRows
+      .filter((o) => selectedDrilldownIds.has(o.id))
+      .map(drilldownOrderToWorkOrder)
+  );
+  let hasAssignedInDrilldownSelection = $derived(
+    selectedDrilldownWorkOrders.some((o) => Boolean(o.scheduled_technician_id))
+  );
+  let allVisibleOpenSelected = $derived(
+    drilldownOpenRows.length > 0 &&
+      drilldownOpenRows.every((o) => selectedDrilldownIds.has(o.id))
+  );
+
+  $effect(() => {
+    return onDomainEvent('dashboard:techProdReload', () => {
+      selectedDrilldownIds = new Set();
+    });
+  });
+
+  function closeDrilldownModal() {
+    store.isDrilldownModalOpen = false;
+    store.activeDrilldownZoneParams = null;
+    selectedDrilldownIds = new Set();
+  }
+
+  function switchDrilldownScope(scope: 'ALL' | 'OPEN' | 'EXECUTED') {
+    const p = store.activeDrilldownZoneParams;
+    if (!p) return;
+    selectedDrilldownIds = new Set();
+    void store.openDrilldownForZone(
+      p.zoneName,
+      p.baseName,
+      p.category,
+      scope,
+      p.zoneMode,
+      p.ignoreDateFilter
+    );
+  }
+
+  function toggleDrilldownRow(id: string) {
+    const next = new Set(selectedDrilldownIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    selectedDrilldownIds = next;
+  }
+
+  function toggleAllDrilldownOpen() {
+    const next = new Set(selectedDrilldownIds);
+    if (allVisibleOpenSelected) {
+      for (const row of drilldownOpenRows) next.delete(row.id);
+    } else {
+      for (const row of drilldownOpenRows) next.add(row.id);
+    }
+    selectedDrilldownIds = next;
+  }
 </script>
 
 <!-- MODAL DRILL-DOWN DE ÓRDENES DE TRABAJO (DASHBOARD) -->
 {#if store.isDrilldownModalOpen}
   <ModalShell
-    zIndexClass="z-50"
-    panelClass={`border rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col ${
-      appSession.isDarkMode ? 'bg-[#0f172a] border-slate-700' : 'bg-white border-slate-300'
+    zIndexClass="z-[1100]"
+    panelClass={`border rounded-2xl max-w-6xl w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col ${
+      appSession.isDarkMode ? 'bg-[#0f172a] border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
     }`}
   >
       
       <!-- CABECERA -->
-      <div class="flex items-start justify-between pb-3 border-b border-slate-700/80">
+      <div class={`flex items-start justify-between pb-3 border-b ${appSession.isDarkMode ? 'border-slate-700/80' : 'border-slate-200'}`}>
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-[#0080FF]/20 border border-[#0080FF]/40 text-[#0080FF] flex items-center justify-center flex-shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
           </div>
           <div>
-            <h3 class="text-base font-bold text-white tracking-tight flex items-center gap-2">
+            <h3 class={`text-base font-bold tracking-tight flex items-center gap-2 ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
               <span>{store.drilldownTitle}</span>
-              <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 font-mono font-bold">
+              <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-[#0080FF] font-mono font-bold">
                 {store.drilldownOrders.length} OTs
               </span>
             </h3>
@@ -53,8 +122,8 @@
         </div>
         <button 
           type="button" 
-          onclick={() => { store.isDrilldownModalOpen = false; store.activeDrilldownZoneParams = null; }}
-          class="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-800 transition cursor-pointer"
+          onclick={closeDrilldownModal}
+          class={`p-1 rounded-md transition cursor-pointer ${appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}
           title="Cerrar ventana"
         >
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -78,7 +147,7 @@
           <div class={`inline-flex p-0.5 rounded-lg border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
             <button
               type="button"
-              onclick={() => store.openDrilldownForZone(store.activeDrilldownZoneParams!.zoneName, store.activeDrilldownZoneParams!.baseName, store.activeDrilldownZoneParams!.category, 'ALL', store.activeDrilldownZoneParams!.zoneMode, store.activeDrilldownZoneParams!.ignoreDateFilter)}
+              onclick={() => switchDrilldownScope('ALL')}
               class={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
                 store.activeDrilldownZoneParams.statusScope === 'ALL'
                   ? 'bg-slate-700 text-white'
@@ -89,7 +158,7 @@
             </button>
             <button
               type="button"
-              onclick={() => store.openDrilldownForZone(store.activeDrilldownZoneParams!.zoneName, store.activeDrilldownZoneParams!.baseName, store.activeDrilldownZoneParams!.category, 'OPEN', store.activeDrilldownZoneParams!.zoneMode, store.activeDrilldownZoneParams!.ignoreDateFilter)}
+              onclick={() => switchDrilldownScope('OPEN')}
               class={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
                 store.activeDrilldownZoneParams.statusScope === 'OPEN'
                   ? 'bg-amber-600 text-white'
@@ -100,7 +169,7 @@
             </button>
             <button
               type="button"
-              onclick={() => store.openDrilldownForZone(store.activeDrilldownZoneParams!.zoneName, store.activeDrilldownZoneParams!.baseName, store.activeDrilldownZoneParams!.category, 'EXECUTED', store.activeDrilldownZoneParams!.zoneMode, store.activeDrilldownZoneParams!.ignoreDateFilter)}
+              onclick={() => switchDrilldownScope('EXECUTED')}
               class={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
                 store.activeDrilldownZoneParams.statusScope === 'EXECUTED'
                   ? 'bg-emerald-600 text-white'
@@ -116,8 +185,58 @@
         </span>
       </div>
 
+      {#if isDrilldownOpenTab && selectedDrilldownWorkOrders.length > 0}
+        <div class={`px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+          appSession.isDarkMode
+            ? 'bg-[#081020] border-[#0080FF]/40 text-slate-100'
+            : 'bg-sky-50 border-sky-300 text-slate-900'
+        }`}>
+          <div class="flex items-center gap-2 font-semibold">
+            <span class="px-2 py-0.5 rounded-full bg-[#0080FF] text-white font-mono text-[11px] font-bold">
+              {selectedDrilldownWorkOrders.length}
+            </span>
+            <span>{selectedDrilldownWorkOrders.length === 1 ? 'orden abierta seleccionada' : 'órdenes abiertas seleccionadas'}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onclick={() => ordersStore.openBatchScheduleModalForOrders(selectedDrilldownWorkOrders)}
+              class="h-8 px-3 rounded-md bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Asignar técnico y fecha usando el diálogo de programación masiva"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+              <span>Programar lote</span>
+            </button>
+            {#if hasAssignedInDrilldownSelection}
+              <button
+                type="button"
+                onclick={() => ordersStore.openBatchUnassignModalForOrders(selectedDrilldownWorkOrders.filter((o) => Boolean(o.scheduled_technician_id)))}
+                class={`h-8 px-3 rounded-md border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  appSession.isDarkMode
+                    ? 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                }`}
+                title="Retirar técnico asignado de las órdenes seleccionadas"
+              >
+                <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                <span>Desasignar</span>
+              </button>
+            {/if}
+            <button
+              type="button"
+              onclick={() => { selectedDrilldownIds = new Set(); }}
+              class={`h-8 px-2.5 rounded-md border text-xs font-medium cursor-pointer transition-colors ${
+                appSession.isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-white'
+              }`}
+            >
+              Limpiar
+            </button>
+          </div>
+        </div>
+      {/if}
+
       <!-- TABLA DE ÓRDENES DRILLDOWN -->
-      <div class="flex-1 overflow-y-auto border border-slate-700/60 rounded-xl min-h-[300px] max-h-[500px]">
+      <div class={`flex-1 overflow-y-auto border rounded-xl min-h-[300px] max-h-[520px] ${appSession.isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
         {#if store.drilldownLoading}
           <div class="py-20 text-center text-xs text-slate-400">
             <span class="inline-block w-5 h-5 border-2 border-[#0080FF] border-t-transparent rounded-full animate-spin mr-2 align-middle"></span>
@@ -134,6 +253,17 @@
           <table class="w-full text-left text-xs border-collapse">
             <thead class="sticky top-0 z-10">
               <tr class={`border-b font-semibold ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                {#if isDrilldownOpenTab}
+                  <th class="p-2.5 w-8 text-center">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleOpenSelected}
+                      onchange={toggleAllDrilldownOpen}
+                      aria-label="Seleccionar todas las órdenes abiertas visibles"
+                      class="rounded border-slate-500 text-[#0080FF] focus:ring-[#0080FF] cursor-pointer"
+                    />
+                  </th>
+                {/if}
                 <th class="p-2.5 text-center">Antigüedad</th>
                 <th class="p-2.5">Cód. Cliente / Ticket</th>
                 <th class="p-2.5">Abonado / Cliente</th>
@@ -147,46 +277,112 @@
               {#each store.filteredDrilldownOrders as o (o.id)}
                 {@const isCritical = o.antiquity_days >= 4}
                 {@const isWarning = o.antiquity_days >= 2 && o.antiquity_days < 4}
-                <tr class={`transition-colors ${appSession.isDarkMode ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'}`}>
+                {@const isSelected = isDrilldownOpenTab && selectedDrilldownIds.has(o.id)}
+                <tr
+                  onclick={() => void store.openOrderFromRecurrence(o.id, o.customer_code, o.sequential)}
+                  class={`transition-colors cursor-pointer ${
+                    isSelected
+                      ? appSession.isDarkMode ? 'bg-blue-950/35 hover:bg-blue-950/50' : 'bg-sky-50 hover:bg-sky-100/70'
+                      : appSession.isDarkMode ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'
+                  }`}
+                  title="Clic para abrir ficha completa de la orden"
+                >
+                  {#if isDrilldownOpenTab}
+                    <td class="p-2.5 text-center" onclick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onchange={() => toggleDrilldownRow(o.id)}
+                        aria-label={`Seleccionar orden ${o.customer_code}`}
+                        class="rounded border-slate-500 text-[#0080FF] focus:ring-[#0080FF] cursor-pointer"
+                      />
+                    </td>
+                  {/if}
                   <td class="p-2.5 text-center font-mono">
                     <span class={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${
-                      isCritical ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' :
-                      isWarning ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' :
-                      'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      isCritical ? 'bg-rose-500/20 text-rose-400 border-rose-500/40' :
+                      isWarning ? 'bg-amber-500/20 text-amber-500 border-amber-500/40' :
+                      'bg-emerald-500/20 text-emerald-500 border-emerald-500/40'
                     }`}>
                       {o.antiquity_days}d
                     </span>
                   </td>
                   <td class="p-2.5 font-bold font-mono">
-                    <span class="text-white">#{o.customer_code}</span>
+                    <span class={appSession.isDarkMode ? 'text-white' : 'text-slate-900'}>#{o.customer_code}</span>
                     {#if o.sequential}
                       <span class="text-slate-400 block text-[10px] font-normal">Ticket: {o.sequential}</span>
                     {/if}
                   </td>
-                  <td class="p-2.5 font-semibold text-slate-200 max-w-[200px] truncate" title={o.customer_name || ''}>
+                  <td class={`p-2.5 font-semibold max-w-[200px] truncate ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`} title={o.customer_name || ''}>
                     {o.customer_name || 'Sin Nombre'}
                   </td>
                   <td class="p-2.5">
-                    <span class="text-slate-300 font-medium">{o.order_type}</span>
+                    <span class={`font-medium ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>{o.order_type}</span>
                     {#if o.operation_category}
                       <span class={`inline-block ml-1 px-1.5 py-0.2 rounded text-[9px] font-bold border ${getCategoryBadgeClass(o.operation_category)}`}>
                         {getCategoryLabel(o.operation_category)}
                       </span>
                     {/if}
                   </td>
-                  <td class="p-2.5 text-slate-300">
+                  <td class={`p-2.5 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
                     <div>{o.colonia || 'Sin Colonia'}</div>
                     <div class="text-[10px] text-slate-500 font-mono">{o.base_name}</div>
                   </td>
-                  <td class="p-2.5">
-                    {#if o.scheduled_technician_name}
+                  <td class="p-2.5 min-w-[205px]" onclick={(e) => e.stopPropagation()}>
+                    {#if isDrilldownOpenTab}
+                      <SearchableTechSelect
+                        items={catalogsStore.technicians}
+                        value={o.scheduled_technician_id || ''}
+                        emptyLabel="-- Sin Asignar --"
+                        allowClear={true}
+                        variant="table"
+                        commitOnSelect={false}
+                        isDarkMode={appSession.isDarkMode}
+                        onchange={(newTechId) => ordersStore.promptInlineAssignTechnician(drilldownOrderToWorkOrder(o), newTechId)}
+                      />
+                      {#if o.jireh_official_tech}
+                        <div class="text-[10px] text-slate-500 mt-1 truncate max-w-[190px]" title={`${o.source_system || 'ORIGEN'}: ${o.jireh_official_tech}`}>
+                          <span class="font-medium">{o.source_system || 'ORIGEN'}:</span> {formatShortName(o.jireh_official_tech)}
+                        </div>
+                      {/if}
+                      <div class="mt-1 flex items-center justify-between gap-1.5">
+                        {#if o.mct_status_code === 'REPROGRAMADA'}
+                          <span class="text-[10px] text-purple-400 font-semibold truncate tabular-nums" title={`Cita pactada con cliente: ${formatDate(o.scheduled_date)}`}>
+                            Cita: {formatDate(o.scheduled_date)}
+                          </span>
+                        {:else if o.scheduled_date}
+                          <span class={`text-[10px] font-medium truncate tabular-nums ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`} title={`Fecha programada: ${formatDate(o.scheduled_date)}`}>
+                            Prog: {formatDate(o.scheduled_date)}
+                          </span>
+                        {:else}
+                          <span class="text-[10px] text-slate-500">Sin fecha</span>
+                        {/if}
+                        <button
+                          type="button"
+                          onclick={(e) => { e.stopPropagation(); ordersStore.openRescheduleModal(drilldownOrderToWorkOrder(o)); }}
+                          class={`text-[10px] px-2 py-0.5 rounded-full transition-colors font-medium cursor-pointer flex-shrink-0 ${
+                            appSession.isDarkMode
+                              ? 'bg-purple-500/14 hover:bg-purple-600 text-purple-300 hover:text-white'
+                              : 'bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white'
+                          }`}
+                          title="Reprogramar fecha solicitada por el cliente"
+                        >
+                          Reprogramar
+                        </button>
+                      </div>
+                    {:else if o.scheduled_technician_name}
                       <span class="text-[#0080FF] font-semibold">{o.scheduled_technician_name}</span>
+                      {#if o.scheduled_date}
+                        <div class="text-[10px] text-slate-500 font-mono">Prog: {formatDate(o.scheduled_date)}</div>
+                      {/if}
                     {:else}
-                      <span class="text-amber-400/80 italic text-[11px]">Sin técnico</span>
+                      <span class="text-amber-500/90 italic text-[11px]">Sin técnico</span>
                     {/if}
                   </td>
                   <td class="p-2.5">
-                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
+                    <span class={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                      appSession.isDarkMode ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }`}>
                       {o.mct_status_name || o.jireh_official_status || 'PENDIENTE'}
                     </span>
                   </td>
@@ -198,13 +394,13 @@
       </div>
 
       <!-- PIE DE MODAL -->
-      <div class="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
+      <div class={`flex items-center justify-between pt-2 border-t text-xs ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
         <span class="text-slate-400">
-          Total de órdenes recuperadas: <strong class="text-white font-mono">{store.filteredDrilldownOrders.length}</strong>
+          Total de órdenes recuperadas: <strong class={`font-mono ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>{store.filteredDrilldownOrders.length}</strong>
         </span>
         <button
           type="button"
-          onclick={() => { store.isDrilldownModalOpen = false; store.activeDrilldownZoneParams = null; }}
+          onclick={closeDrilldownModal}
           class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold transition cursor-pointer"
         >
           Cerrar

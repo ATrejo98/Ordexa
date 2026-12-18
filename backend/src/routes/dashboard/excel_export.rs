@@ -12,7 +12,7 @@ use rust_xlsxwriter::{
     Image, Table, TableColumn, TableStyle, Workbook, Worksheet,
 };
 use sqlx::PgPool;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -966,7 +966,12 @@ async fn load_dashboard_workbook_input(
                 NULLIF(TRIM(wo.jireh_official_tech), ''),
                 'Sin Técnico Asignado'
             ) AS tech_name,
-            COALESCE(NULLIF(TRIM(c.name), ''), 'Sin Empresa / Interno') AS contractor_name
+            CASE
+                WHEN NULLIF(TRIM(c.name), '') IS NOT NULL THEN TRIM(c.name)
+                WHEN t.id IS NOT NULL THEN 'Sin Empresa Asignada'
+                WHEN NULLIF(TRIM(wo.jireh_official_tech), '') IS NOT NULL THEN 'Sin Empresa (Técnico sin vincular)'
+                ELSE 'Sin Técnico / Sin Asignar'
+            END AS contractor_name
         FROM work_orders wo
         JOIN bases b ON b.id = wo.base_id
         LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
@@ -1238,7 +1243,7 @@ async fn load_dashboard_workbook_input(
                     tech_name: ti.actor_name,
                     contractor_name: ti
                         .secondary_label
-                        .unwrap_or_else(|| "Sin Empresa / Interno".to_string()),
+                        .unwrap_or_else(|| "Sin Empresa (Técnico sin vincular)".to_string()),
                     confirmed_plus_hidden: total_imp,
                 });
             }
@@ -2631,7 +2636,7 @@ fn write_category_sheet(
         &mut row,
         styles,
         &format!("7. Distribución Operativa por Empresa / Proveedor — {}", cat.display_name),
-        None,
+        Some("Empresas/proveedores según técnico asignado o ejecutor. Las OTs abiertas sin asignar, anuladas sin técnico o pendientes de homologar se listan al final para cuadrar el total."),
         6,
     )?;
     let mut comp_map: HashMap<String, BucketCounts> = HashMap::new();
@@ -2644,10 +2649,19 @@ fn write_category_sheet(
             .or_default()
             .add_status(&o.status_bucket);
     }
+    let is_unassigned_contractor_bucket = |name: &str| {
+        matches!(
+            name,
+            "Sin Técnico / Sin Asignar"
+                | "Sin Empresa (Técnico sin vincular)"
+                | "Sin Empresa Asignada"
+        )
+    };
     let mut comp_rows: Vec<(String, BucketCounts)> = comp_map.into_iter().collect();
     comp_rows.sort_by(|a, b| {
-        b.1.total()
-            .cmp(&a.1.total())
+        is_unassigned_contractor_bucket(&a.0)
+            .cmp(&is_unassigned_contractor_bucket(&b.0))
+            .then_with(|| b.1.total().cmp(&a.1.total()))
             .then_with(|| b.1.executed.cmp(&a.1.executed))
             .then_with(|| a.0.to_uppercase().cmp(&b.0.to_uppercase()))
     });
@@ -2856,7 +2870,7 @@ fn build_top_executed_techs(
                 .iter()
                 .max_by(|x, y| x.1.cmp(y.1).then_with(|| y.0.cmp(x.0)))
                 .map(|(k, _)| (*k).to_string())
-                .unwrap_or_else(|| "Sin Empresa / Interno".to_string()),
+                .unwrap_or_else(|| "Sin Empresa Asignada".to_string()),
             base_name: a
                 .base_counts
                 .iter()
@@ -4251,14 +4265,14 @@ fn write_recurrence_sheet(
     let mut row = write_sheet_banner(
         sheet,
         styles,
-        "ORDEXA — CLIENTES REINCIDENTES (> 3 OTs EN EL MISMO MES)",
-        "Criterio: Clientes con más de 3 órdenes de trabajo (>= 4 OTs activas/ejecutadas, excluyendo anuladas) dentro del mismo mes calendario.",
+        "ORDEXA — CLIENTES REINCIDENTES (> 1 OT EN EL PERÍODO)",
+        "Criterio alineado con el módulo Reincidencia del Dashboard: clientes con 2 o más órdenes activas/ejecutadas (excluyendo anuladas) bajo los filtros aplicados.",
         input,
         13,
     )?;
 
-    // Agrupar por (YYYY-MM, customer_code normalizado)
-    let mut groups: BTreeMap<(String, String), Vec<&ExportOrderRecord>> = BTreeMap::new();
+    // Agrupar por cliente normalizado dentro del período filtrado (mismo criterio > 1 OT que el Dashboard web)
+    let mut groups: HashMap<String, Vec<&ExportOrderRecord>> = HashMap::new();
     for o in &input.orders {
         if o.status_bucket == "ANULADA" {
             continue;
@@ -4267,46 +4281,8 @@ fn write_recurrence_sheet(
         if code_norm.is_empty() || code_norm == "SIN_CODIGO" {
             continue;
         }
-        groups
-            .entry((o.month_key.clone(), code_norm))
-            .or_default()
-            .push(o);
+        groups.entry(code_norm).or_default().push(o);
     }
-
-    let mut qualifying: Vec<((String, String), Vec<&ExportOrderRecord>)> = groups
-        .into_iter()
-        .filter(|(_, list)| list.len() > 3)
-        .collect();
-
-    for (_, list) in &mut qualifying {
-        list.sort_by(|a, b| {
-            a.start_date
-                .cmp(&b.start_date)
-                .then_with(|| a.sequential.cmp(&b.sequential))
-        });
-    }
-    qualifying.sort_by(|a, b| {
-        b.0 .0
-            .cmp(&a.0 .0)
-            .then_with(|| b.1.len().cmp(&a.1.len()))
-            .then_with(|| a.0 .1.cmp(&b.0 .1))
-    });
-
-    // 1. Resumen por Cliente Reincidente (> 3 OTs/mes)
-    write_section_heading(
-        sheet,
-        &mut row,
-        styles,
-        &format!(
-            "1. Resumen de Clientes Reincidentes — {} caso(s) (> 3 OTs/mes)",
-            qualifying.len()
-        ),
-        None,
-        6,
-    )?;
-    let sum_hdr = row;
-    let sum_first = sum_hdr + 1;
-    let mut cur_s = sum_first;
 
     let cat_name_map: HashMap<&str, &str> = input
         .categories
@@ -4314,45 +4290,138 @@ fn write_recurrence_sheet(
         .map(|c| (c.code.as_str(), c.display_name.as_str()))
         .collect();
 
+    struct RecurrenceCustomerExport<'a> {
+        code_norm: String,
+        months_label: String,
+        min_gap_days: i64,
+        latest_date: NaiveDate,
+        severity_label: &'static str,
+        categories_seq: String,
+        unique_techs: String,
+        orders: Vec<&'a ExportOrderRecord>,
+    }
+
+    let mut qualifying: Vec<RecurrenceCustomerExport<'_>> = groups
+        .into_iter()
+        .filter(|(_, list)| list.len() >= 2)
+        .map(|(code_norm, mut list)| {
+            list.sort_by(|a, b| {
+                a.start_date
+                    .cmp(&b.start_date)
+                    .then_with(|| a.end_date.cmp(&b.end_date))
+                    .then_with(|| a.sequential.cmp(&b.sequential))
+            });
+
+            let mut months_vec: Vec<String> = Vec::new();
+            let mut seen_months: HashSet<&str> = HashSet::new();
+            let mut cats_vec: Vec<&str> = Vec::new();
+            let mut unique_techs_vec: Vec<String> = Vec::new();
+            let mut seen_techs: HashSet<String> = HashSet::new();
+            let mut min_gap_days = i64::MAX;
+
+            for (idx, o) in list.iter().enumerate() {
+                if seen_months.insert(o.month_key.as_str()) {
+                    months_vec.push(o.month_key.clone());
+                }
+                let cat_lbl = cat_name_map
+                    .get(o.cat_code.as_str())
+                    .copied()
+                    .unwrap_or(o.cat_code.as_str());
+                if cats_vec.last().copied() != Some(cat_lbl) {
+                    cats_vec.push(cat_lbl);
+                }
+                if seen_techs.insert(o.tech_name.to_uppercase()) {
+                    unique_techs_vec.push(o.tech_name.clone());
+                }
+                if idx > 0 {
+                    let gap = (o.start_date - list[idx - 1].start_date).num_days().max(0);
+                    if gap < min_gap_days {
+                        min_gap_days = gap;
+                    }
+                }
+            }
+            if min_gap_days == i64::MAX {
+                min_gap_days = 0;
+            }
+            let latest_date = list
+                .last()
+                .map(|o| o.start_date)
+                .unwrap_or(NaiveDate::MIN);
+            let severity_label = match list.len() {
+                n if n >= 4 => "Crítica (≥ 4 OTs)",
+                3 => "Alta (3 OTs)",
+                _ => "Reincidencia (2 OTs)",
+            };
+
+            RecurrenceCustomerExport {
+                code_norm,
+                months_label: months_vec.join(", "),
+                min_gap_days,
+                latest_date,
+                severity_label,
+                categories_seq: cats_vec.join(" → "),
+                unique_techs: unique_techs_vec.join(" · "),
+                orders: list,
+            }
+        })
+        .collect();
+
+    qualifying.sort_by(|a, b| {
+        b.orders
+            .len()
+            .cmp(&a.orders.len())
+            .then_with(|| a.min_gap_days.cmp(&b.min_gap_days))
+            .then_with(|| b.latest_date.cmp(&a.latest_date))
+            .then_with(|| a.code_norm.cmp(&b.code_norm))
+    });
+
+    // 1. Resumen por Cliente Reincidente (>= 2 OTs)
+    write_section_heading(
+        sheet,
+        &mut row,
+        styles,
+        &format!(
+            "1. Resumen de Clientes Reincidentes — {} caso(s) (≥ 2 OTs)",
+            qualifying.len()
+        ),
+        None,
+        9,
+    )?;
+    let sum_hdr = row;
+    let sum_first = sum_hdr + 1;
+    let mut cur_s = sum_first;
+
     if qualifying.is_empty() {
         write_safe_text(
             sheet,
             cur_s,
             0,
-            "Sin clientes con más de 3 OTs en el mismo mes bajo los filtros actuales",
+            "Sin clientes con 2 o más OTs activas/ejecutadas bajo los filtros actuales",
             &styles.cell_placeholder,
         )?;
-        for c in 1..7u16 {
+        for c in 1..10u16 {
             sheet
                 .write_blank(cur_s, c, &styles.cell_placeholder)
                 .map_err(|e| format!("rec sum empty: {e}"))?;
         }
         cur_s += 1;
     } else {
-        for ((month_key, _), orders_list) in &qualifying {
-            let first = orders_list[0];
-            let mut unique_techs: Vec<String> = Vec::new();
-            let mut seen_techs: HashSet<String> = HashSet::new();
-            for o in orders_list {
-                if seen_techs.insert(o.tech_name.to_uppercase()) {
-                    unique_techs.push(o.tech_name.clone());
-                }
-            }
-            write_safe_text(sheet, cur_s, 0, month_key, &styles.cell_text_center)?;
-            write_safe_text(sheet, cur_s, 1, &first.customer_code, &styles.cell_text_center)?;
-            write_safe_text(sheet, cur_s, 2, &first.customer_name, &styles.cell_text)?;
-            write_safe_text(sheet, cur_s, 3, &first.base_name, &styles.cell_text)?;
-            write_safe_text(sheet, cur_s, 4, &first.colonia, &styles.cell_text)?;
+        for rec in &qualifying {
+            let latest = rec.orders.last().unwrap_or(&rec.orders[0]);
+            write_safe_text(sheet, cur_s, 0, &rec.months_label, &styles.cell_text_center)?;
+            write_safe_text(sheet, cur_s, 1, &latest.customer_code, &styles.cell_text_center)?;
+            write_safe_text(sheet, cur_s, 2, &latest.customer_name, &styles.cell_text)?;
+            write_safe_text(sheet, cur_s, 3, &latest.base_name, &styles.cell_text)?;
+            write_safe_text(sheet, cur_s, 4, &latest.colonia, &styles.cell_text)?;
             sheet
-                .write_number_with_format(cur_s, 5, orders_list.len() as f64, &styles.cell_int)
+                .write_number_with_format(cur_s, 5, rec.orders.len() as f64, &styles.cell_int)
                 .map_err(|e| format!("rec sum cnt: {e}"))?;
-            write_safe_text(
-                sheet,
-                cur_s,
-                6,
-                &unique_techs.join(" · "),
-                &styles.cell_text_wrap,
-            )?;
+            write_safe_text(sheet, cur_s, 6, rec.severity_label, &styles.cell_text_center)?;
+            sheet
+                .write_number_with_format(cur_s, 7, rec.min_gap_days as f64, &styles.cell_int)
+                .map_err(|e| format!("rec sum gap: {e}"))?;
+            write_safe_text(sheet, cur_s, 8, &rec.categories_seq, &styles.cell_text_wrap)?;
+            write_safe_text(sheet, cur_s, 9, &rec.unique_techs, &styles.cell_text_wrap)?;
             cur_s += 1;
         }
     }
@@ -4364,12 +4433,15 @@ fn write_recurrence_sheet(
         0,
         cur_s - 1,
         &[
-            "Mes",
+            "Mes(es)",
             "Código Cliente",
             "Nombre del Cliente",
             "Base",
             "Barrio / Colonia",
-            "OTs en el Mes",
+            "Total OTs",
+            "Nivel",
+            "Mín. Días",
+            "Categorías",
             "Técnicos Participantes",
         ],
     )?;
@@ -4392,7 +4464,7 @@ fn write_recurrence_sheet(
             sheet,
             cur_d,
             0,
-            "Sin órdenes de clientes con > 3 OTs en el mismo mes",
+            "Sin órdenes de clientes con 2 o más OTs activas/ejecutadas bajo los filtros actuales",
             &styles.cell_placeholder,
         )?;
         for c in 1..14u16 {
@@ -4402,14 +4474,14 @@ fn write_recurrence_sheet(
         }
         cur_d += 1;
     } else {
-        for ((month_key, _), orders_list) in &qualifying {
-            let cnt = orders_list.len() as f64;
-            for o in orders_list {
+        for rec in &qualifying {
+            let cnt = rec.orders.len() as f64;
+            for o in &rec.orders {
                 let cat_lbl = cat_name_map
                     .get(o.cat_code.as_str())
                     .copied()
                     .unwrap_or(o.cat_code.as_str());
-                write_safe_text(sheet, cur_d, 0, month_key, &styles.cell_text_center)?;
+                write_safe_text(sheet, cur_d, 0, &o.month_key, &styles.cell_text_center)?;
                 write_safe_text(sheet, cur_d, 1, &o.customer_code, &styles.cell_text_center)?;
                 write_safe_text(sheet, cur_d, 2, &o.customer_name, &styles.cell_text)?;
                 sheet
@@ -4446,7 +4518,7 @@ fn write_recurrence_sheet(
             "Mes",
             "Código Cliente",
             "Nombre del Cliente",
-            "OTs en el Mes",
+            "Total OTs",
             "Base",
             "Barrio / Colonia",
             "Zona / Sector",
@@ -4460,7 +4532,7 @@ fn write_recurrence_sheet(
         ],
     )?;
 
-    finalize_sheet_layout(sheet, &[(0, 11.0), (2, 26.0), (6, 22.0), (12, 24.0)])
+    finalize_sheet_layout(sheet, &[(0, 14.0), (2, 26.0), (6, 22.0), (8, 24.0), (9, 28.0), (12, 24.0)])
 }
 
 #[cfg(test)]
@@ -4612,7 +4684,7 @@ mod tests {
                 end_str: "2026-12-03",
                 colonia: "Colonia Jardines",
                 tech_name: "Sin Técnico Asignado",
-                contractor_name: "Sin Empresa / Interno",
+                contractor_name: "Sin Técnico / Sin Asignar",
             }),
             // Reparaciones: consolidación bajo "Sin Internet" (Fibra Reventada + Sin Señal + Sin Internet)
             sample_order(SampleSpec {
@@ -4668,7 +4740,7 @@ mod tests {
                 tech_name: "Luis Reparador",
                 contractor_name: "Contratista Beta",
             }),
-            // Cliente con exactamente 3 OTs en el mismo mes NO debe salir en Reincidencias (> 3)
+            // Cliente con 3 OTs en el mismo mes también aparece en Reincidencias (>= 2 OTs, nivel Alta)
             sample_order(SampleSpec {
                 id_num: 9,
                 customer_code: "00333",
@@ -4707,6 +4779,60 @@ mod tests {
                 colonia: "Colonia Satélite",
                 tech_name: "Luis Reparador",
                 contractor_name: "Contratista Beta",
+            }),
+            // Cliente 00222 con 2 OTs (cruce entre meses) también aparece en Reincidencias (>= 2 OTs)
+            sample_order(SampleSpec {
+                id_num: 15,
+                customer_code: "00222",
+                cat_code: "REPARACION",
+                order_type: "Sin Internet",
+                unified_type: "Sin Internet",
+                status_bucket: "EJECUTADA",
+                start_str: "2026-11-29",
+                end_str: "2026-11-30",
+                colonia: "Colonia Satélite",
+                tech_name: "Ana Reparadora",
+                contractor_name: "Contratista Beta",
+            }),
+            sample_order(SampleSpec {
+                id_num: 16,
+                customer_code: "00222",
+                cat_code: "REPARACION",
+                order_type: "Sin Internet",
+                unified_type: "Sin Internet",
+                status_bucket: "ABIERTA",
+                start_str: "2026-12-02",
+                end_str: "2026-12-02",
+                colonia: "Colonia Satélite",
+                tech_name: "Luis Reparador",
+                contractor_name: "Contratista Beta",
+            }),
+            // Cliente 00111 con 1 OT ejecutada + 1 ANULADA NO debe salir en Reincidencias activas
+            sample_order(SampleSpec {
+                id_num: 17,
+                customer_code: "00111",
+                cat_code: "INSTALACION",
+                order_type: "Instalación GPON",
+                unified_type: "Instalación GPON",
+                status_bucket: "EJECUTADA",
+                start_str: "2026-12-03",
+                end_str: "2026-12-03",
+                colonia: "Colonia Trejo",
+                tech_name: "Carlos Técnico",
+                contractor_name: "Contratista Alfa",
+            }),
+            sample_order(SampleSpec {
+                id_num: 18,
+                customer_code: "00111",
+                cat_code: "INSTALACION",
+                order_type: "Instalación GPON",
+                unified_type: "Instalación GPON",
+                status_bucket: "ANULADA",
+                start_str: "2026-12-04",
+                end_str: "2026-12-04",
+                colonia: "Colonia Trejo",
+                tech_name: "Sin Técnico Asignado",
+                contractor_name: "Sin Técnico / Sin Asignar",
             }),
         ];
         // Neutralizar nombre cliente inyectado en orden 2 para verificar sanitize_spreadsheet_cell
@@ -4950,10 +5076,49 @@ mod tests {
         assert!(has_subtop);
         assert!(has_consolidated_sin_internet);
 
-        // Verificar Reincidencias incluye cliente 00777 (4 OTs) y NO incluye 00333 (3 OTs)
+        // Verificar que ninguna hoja contenga el texto ambiguo "Sin Empresa / Interno"
+        // y que en Sección 7 de Instalaciones "Sin Técnico / Sin Asignar" salga después de las empresas reales
+        for s_name in &names {
+            let sr = xl.worksheet_range(s_name).unwrap();
+            for row in sr.rows() {
+                for cell in row {
+                    assert!(
+                        !cell_as_text(Some(cell)).contains("Sin Empresa / Interno"),
+                        "sheet {s_name} must not emit 'Sin Empresa / Interno'"
+                    );
+                }
+            }
+        }
+        let mut comp_order: Vec<String> = Vec::new();
+        let mut in_comp_sec = false;
+        for row in inst_range.rows() {
+            let texts: Vec<String> = row.iter().map(|c| cell_as_text(Some(c))).collect();
+            let first = texts.first().map(String::as_str).unwrap_or("");
+            if first == "Empresa / Proveedor" {
+                in_comp_sec = true;
+                continue;
+            }
+            if in_comp_sec {
+                if first == "TOTAL GENERAL" || first.is_empty() {
+                    in_comp_sec = false;
+                } else {
+                    comp_order.push(first.to_string());
+                }
+            }
+        }
+        assert!(
+            comp_order.first().map(String::as_str) == Some("Contratista Alfa")
+                && comp_order.last().map(String::as_str) == Some("Sin Técnico / Sin Asignar"),
+            "real contractors must precede unassigned bucket in Section 7, got {comp_order:?}"
+        );
+
+        // Verificar Reincidencias incluye clientes >= 2 OTs (00777 con 4, 00333 con 3, 00222 con 2)
+        // y excluye cliente 00111 cuya segunda orden es ANULADA
         let rec_range = xl.worksheet_range("Reincidencias").unwrap();
         let mut saw_00777 = false;
         let mut saw_00333 = false;
+        let mut saw_00222 = false;
+        let mut saw_00111 = false;
         for row in rec_range.rows() {
             for cell in row {
                 let t = cell_as_text(Some(cell));
@@ -4963,10 +5128,18 @@ mod tests {
                 if t == "00333" {
                     saw_00333 = true;
                 }
+                if t == "00222" {
+                    saw_00222 = true;
+                }
+                if t == "00111" {
+                    saw_00111 = true;
+                }
             }
         }
         assert!(saw_00777);
-        assert!(!saw_00333);
+        assert!(saw_00333);
+        assert!(saw_00222);
+        assert!(!saw_00111);
     }
 
     #[test]
@@ -5233,38 +5406,54 @@ mod tests {
                 .await
                 .map_err(|e| e.to_string())?;
 
-            // Insertar 1 OT dentro de 2026-11 con demora 6 días (>5d), 1 OT anulada en 2026-11 y 1 OT fuera de filtro (2026-10)
+            // Insertar 1 OT dentro de 2026-11 con demora 6 días (>5d), 1 OT anulada en 2026-11, 1 OT fuera de filtro (2026-10),
+            // 1 segunda OT abierta sin técnico para el mismo cliente en 2026-11 (dispara Reincidencias >= 2 y "Sin Técnico / Sin Asignar")
+            // y 1 OT con técnico de origen sin vincular ("Sin Empresa (Técnico sin vincular)")
             let w1 = Uuid::new_v4();
             let w2 = Uuid::new_v4();
             let w3 = Uuid::new_v4();
-            inserted_wos.extend([w1, w2, w3]);
+            let w4 = Uuid::new_v4();
+            let w5 = Uuid::new_v4();
+            inserted_wos.extend([w1, w2, w3, w4, w5]);
 
             sqlx::query(
                 r#"
                 INSERT INTO work_orders (
                     id, customer_code, customer_name, sequential, order_type,
                     resolved_category, resolved_tab, jireh_official_status, base_id, colonia, address_detail,
-                    order_date, origin_registered_at, jireh_completed_at,
+                    order_date, origin_registered_at, jireh_completed_at, jireh_official_tech,
                     scheduled_technician_id, resolved_jireh_tech_id, is_excluded_from_ense,
                     created_at, updated_at
                 ) VALUES
                 (
                     $1, $4, 'Cliente En Mes', '88001', $7,
                     'INSTALACION', 'EJECUTADA', 'Terminado', $9, $10, 'Calle 1 Casa 2',
-                    '2026-11-02'::date, '2026-11-02T10:00:00Z'::timestamptz, '2026-11-08T16:00:00Z'::timestamptz,
+                    '2026-11-02'::date, '2026-11-02T10:00:00Z'::timestamptz, '2026-11-08T16:00:00Z'::timestamptz, NULL,
                     $11, $11, FALSE, '2026-11-02T10:00:00Z'::timestamptz, '2026-11-08T16:00:00Z'::timestamptz
                 ),
                 (
                     $2, $5, 'Cliente Fuera Mes', '88002', $8,
                     'REPARACION', 'EJECUTADA', 'Terminado', $9, $10, 'Calle 9 Casa 9',
-                    '2026-10-15'::date, '2026-10-15T10:00:00Z'::timestamptz, '2026-10-16T16:00:00Z'::timestamptz,
+                    '2026-10-15'::date, '2026-10-15T10:00:00Z'::timestamptz, '2026-10-16T16:00:00Z'::timestamptz, NULL,
                     $11, $11, FALSE, '2026-10-15T10:00:00Z'::timestamptz, '2026-10-16T16:00:00Z'::timestamptz
                 ),
                 (
                     $3, $6, 'Cliente Anulada Mes', '88003', $7,
                     'INSTALACION', 'ANULADA', 'Rechazada', $9, $10, 'Calle 4 Casa 5',
-                    '2026-11-03'::date, '2026-11-03T10:00:00Z'::timestamptz, '2026-11-10T16:00:00Z'::timestamptz,
+                    '2026-11-03'::date, '2026-11-03T10:00:00Z'::timestamptz, '2026-11-10T16:00:00Z'::timestamptz, NULL,
                     $11, $11, FALSE, '2026-11-03T10:00:00Z'::timestamptz, '2026-11-10T16:00:00Z'::timestamptz
+                ),
+                (
+                    $12, $4, 'Cliente En Mes', '88004', $7,
+                    'INSTALACION', 'ABIERTA', 'Pendiente', $9, $10, 'Calle 1 Casa 2',
+                    '2026-11-09'::date, '2026-11-09T10:00:00Z'::timestamptz, NULL, NULL,
+                    NULL, NULL, FALSE, '2026-11-09T10:00:00Z'::timestamptz, '2026-11-09T10:00:00Z'::timestamptz
+                ),
+                (
+                    $13, $14, 'Cliente Origen Sin Vincular', '88005', $7,
+                    'INSTALACION', 'EJECUTADA', 'Terminado', $9, $10, 'Calle 7 Casa 8',
+                    '2026-11-04'::date, '2026-11-04T10:00:00Z'::timestamptz, '2026-11-05T16:00:00Z'::timestamptz, 'SAC CNB SPS',
+                    NULL, NULL, FALSE, '2026-11-04T10:00:00Z'::timestamptz, '2026-11-05T16:00:00Z'::timestamptz
                 )
                 "#,
             )
@@ -5279,6 +5468,9 @@ mod tests {
             .bind(b_id)
             .bind(&col_name)
             .bind(t_id)
+            .bind(w4)
+            .bind(w5)
+            .bind(format!("EXU_{}_4", tag))
             .execute(pool.as_ref())
             .await
             .map_err(|e| format!("insert wos: {e}"))?;
@@ -5441,6 +5633,39 @@ mod tests {
                 }
             }
             assert!(found_canc, "expected 2026-11 canceled/rejected order in Anuladas y Rechazadas");
+
+            let mut found_unassigned_label = false;
+            let mut found_unlinked_label = false;
+            for row in inst_range.rows() {
+                for cell in row {
+                    let t = cell_as_text(Some(cell));
+                    assert!(
+                        !t.contains("Sin Empresa / Interno"),
+                        "SQL export must never emit 'Sin Empresa / Interno'"
+                    );
+                    if t == "Sin Técnico / Sin Asignar" {
+                        found_unassigned_label = true;
+                    }
+                    if t == "Sin Empresa (Técnico sin vincular)" {
+                        found_unlinked_label = true;
+                    }
+                }
+            }
+            assert!(found_unassigned_label, "expected 'Sin Técnico / Sin Asignar' in Instalaciones");
+            assert!(found_unlinked_label, "expected 'Sin Empresa (Técnico sin vincular)' in Instalaciones");
+
+            let rec_range = xl
+                .worksheet_range("Reincidencias")
+                .map_err(|e| format!("sheet Reincidencias: {e}"))?;
+            let mut found_sql_rec = false;
+            for row in rec_range.rows() {
+                for cell in row {
+                    if cell_as_text(Some(cell)) == cust_in_month {
+                        found_sql_rec = true;
+                    }
+                }
+            }
+            assert!(found_sql_rec, "expected 2-OT recurring customer {cust_in_month} in SQL Reincidencias");
             Ok(())
         }
         .await;

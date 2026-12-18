@@ -236,6 +236,7 @@ export class OrdersStore {
   batchWarrantyAttribution = $state<'provider' | 'external' | null>(null);
   batchPriorityLevel = $state<string>('');
   isBatchUpdatingPriority = $state<boolean>(false);
+  batchSourceOrders = $state<WorkOrder[] | null>(null);
 
   // === EXCLUDE / RESTORE / DELETE ===
   isExcludeModalOpen = $state<boolean>(false);
@@ -314,9 +315,17 @@ export class OrdersStore {
     );
   });
 
+  getBatchCandidateOrders(): WorkOrder[] {
+    return this.batchSourceOrders && this.batchSourceOrders.length > 0
+      ? this.batchSourceOrders
+      : this.orders;
+  }
+
   batchDispatchPreview = $derived.by(() => {
     if (!this.isBatchScheduleModalOpen || !this.batchTechnicianId) return null;
-    const selectedOrders = this.orders.filter((o) => this.selectedOrderIds.has(o.id));
+    const selectedOrders = this.getBatchCandidateOrders().filter((o) =>
+      this.selectedOrderIds.has(o.id)
+    );
     const override =
       this.batchWarrantyAttribution === 'provider'
         ? false
@@ -413,6 +422,7 @@ export class OrdersStore {
     this.excludedSnapshotHash = '';
     this.selectedOrderIds = new Set();
     this.selectedOrderVersions = {};
+    this.batchSourceOrders = null;
     this.detailedOrder = null;
     this.orderLogs = [];
     this.pendingAssignment = null;
@@ -956,6 +966,7 @@ export class OrdersStore {
   clearBatchSelection = (): void => {
     this.selectedOrderIds = new Set();
     this.selectedOrderVersions = {};
+    this.batchSourceOrders = null;
   };
 
   getKnownOrderVersion = (orderId: string): number | undefined => {
@@ -1449,14 +1460,28 @@ export class OrdersStore {
   };
 
   // === BATCH SCHEDULE & UNASSIGN ===
-  openBatchScheduleModal = (): void => {
+  private initializeBatchSelection(customOrders?: WorkOrder[]): void {
+    if (customOrders && customOrders.length > 0) {
+      const nextIds = new Set(customOrders.map((o) => o.id));
+      this.batchSourceOrders = customOrders;
+      this.selectedOrderIds = nextIds;
+      this.selectedOrderVersions = mergeSelectedOrderVersions({}, customOrders, nextIds);
+    } else {
+      this.batchSourceOrders = null;
+    }
+  }
+
+  private openBatchScheduleWithSelection(customOrders?: WorkOrder[]): void {
+    this.initializeBatchSelection(customOrders);
     if (this.selectedOrderIds.size === 0) return;
     appSession.clearConflictReview('batch_schedule');
     this.batchExpectedVersions =
       appSession.buildExpectedVersionsMap(Array.from(this.selectedOrderIds)) ?? {};
     this.batchTechnicianId = '';
 
-    const selectedOrders = this.orders.filter((o) => this.selectedOrderIds.has(o.id));
+    const selectedOrders = this.getBatchCandidateOrders().filter((o) =>
+      this.selectedOrderIds.has(o.id)
+    );
     let latestDetected = '';
     for (const ord of selectedOrders) {
       const d = this.getOrderDetectedDate(ord);
@@ -1475,9 +1500,28 @@ export class OrdersStore {
     this.batchWarrantyAttribution = null;
     this.batchPriorityLevel = '';
     this.isBatchScheduleModalOpen = true;
+  }
+
+  openBatchScheduleModal = (): void => {
+    this.openBatchScheduleWithSelection();
   };
 
-  openBatchUnassignModal = (): void => {
+  openBatchScheduleModalForOrders = (customOrders: WorkOrder[]): void => {
+    if (customOrders.length === 0) return;
+    this.openBatchScheduleWithSelection(customOrders);
+  };
+
+  closeBatchScheduleModal = (): void => {
+    appSession.clearConflictReview('batch_schedule');
+    this.isBatchScheduleModalOpen = false;
+    if (this.batchSourceOrders) {
+      this.batchSourceOrders = null;
+      this.clearBatchSelection();
+    }
+  };
+
+  private openBatchUnassignWithSelection(customOrders?: WorkOrder[]): void {
+    this.initializeBatchSelection(customOrders);
     if (this.selectedOrderIds.size === 0) return;
     appSession.clearConflictReview('batch_unassign');
     this.batchExpectedVersions =
@@ -1486,6 +1530,27 @@ export class OrdersStore {
     this.batchUnassignMctStatusId = '';
     this.batchUnassignNotes = '';
     this.isBatchUnassignModalOpen = true;
+  }
+
+  openBatchUnassignModal = (): void => {
+    this.openBatchUnassignWithSelection();
+  };
+
+  openBatchUnassignModalForOrders = (customOrders: WorkOrder[]): void => {
+    if (customOrders.length === 0) return;
+    this.openBatchUnassignWithSelection(customOrders);
+  };
+
+  closeBatchUnassignModal = (): void => {
+    appSession.clearConflictReview('batch_unassign');
+    this.isBatchUnassignModalOpen = false;
+    this.batchUnassignWasInRoute = null;
+    this.batchUnassignMctStatusId = '';
+    this.batchUnassignNotes = '';
+    if (this.batchSourceOrders) {
+      this.batchSourceOrders = null;
+      this.clearBatchSelection();
+    }
   };
 
   handleBatchSchedule = async (): Promise<void> => {
@@ -1582,6 +1647,7 @@ export class OrdersStore {
         'Programación Exitosa'
       );
       appSession.clearConflictReview('batch_schedule');
+      this.batchSourceOrders = null;
       this.clearBatchSelection();
       this.batchNotes = '';
       this.batchAllowException = false;
@@ -1646,6 +1712,7 @@ export class OrdersStore {
         'Lote Desasignado'
       );
       appSession.clearConflictReview('batch_unassign');
+      this.batchSourceOrders = null;
       this.clearBatchSelection();
       this.isBatchUnassignModalOpen = false;
       this.batchUnassignWasInRoute = null;

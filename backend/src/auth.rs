@@ -485,9 +485,13 @@ pub const MODULE_PERMISSION_KEYS: &[&str] = &[
     "can_move_out_of_ense",
     "can_delete_orders",
     "can_view_catalogs_masters",
+    "can_view_catalog_technicians",
     "can_manage_catalog_technicians",
+    "can_view_catalog_companies",
     "can_manage_catalog_companies",
+    "can_view_catalog_order_types",
     "can_manage_catalog_order_types",
+    "can_view_catalog_mct_statuses",
     "can_manage_catalog_mct_statuses",
     "can_view_governance",
     "can_manage_governance",
@@ -503,11 +507,11 @@ pub const DASHBOARD_TAB_KEYS: &[&str] = &[
     "can_view_dashboard_warranties",
 ];
 
-pub const CATALOG_SUB_KEYS: &[&str] = &[
-    "can_manage_catalog_technicians",
-    "can_manage_catalog_companies",
-    "can_manage_catalog_order_types",
-    "can_manage_catalog_mct_statuses",
+pub const CATALOG_SUB_PAIRS: &[(&str, &str)] = &[
+    ("can_view_catalog_technicians", "can_manage_catalog_technicians"),
+    ("can_view_catalog_companies", "can_manage_catalog_companies"),
+    ("can_view_catalog_order_types", "can_manage_catalog_order_types"),
+    ("can_view_catalog_mct_statuses", "can_manage_catalog_mct_statuses"),
 ];
 
 pub const DEFAULT_ORDERS_TAB_ORDER: &[&str] = &[
@@ -578,9 +582,13 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
         }
         "can_view_import" | "can_view_technicians_monitor" | "can_view_coverage_map" => true,
         "can_view_catalogs_masters"
+        | "can_view_catalog_technicians"
         | "can_manage_catalog_technicians"
+        | "can_view_catalog_companies"
         | "can_manage_catalog_companies"
+        | "can_view_catalog_order_types"
         | "can_manage_catalog_order_types"
+        | "can_view_catalog_mct_statuses"
         | "can_manage_catalog_mct_statuses"
         | "can_view_activity_logs" => hierarchy_rank >= 80,
         _ => false,
@@ -600,10 +608,23 @@ pub fn normalized_permissions(
         .get("can_view_field_visibility")
         .and_then(|v| v.as_bool())
         .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_field_visibility"));
-    let cat_master = raw
+    let raw_cat_master = raw
         .get("can_view_catalogs_masters")
-        .and_then(|v| v.as_bool())
-        .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_catalogs_masters"));
+        .and_then(|v| v.as_bool());
+    let any_cat_sub_specified = CATALOG_SUB_PAIRS
+        .iter()
+        .any(|(vk, mk)| raw.get(*vk).is_some() || raw.get(*mk).is_some());
+    let cat_master = if raw_cat_master == Some(false) {
+        false
+    } else {
+        raw_cat_master.unwrap_or_else(|| {
+            if any_cat_sub_specified {
+                true
+            } else {
+                perm_default(hierarchy_rank, "can_view_catalogs_masters")
+            }
+        })
+    };
     let raw_view_gov = raw.get("can_view_governance").and_then(|v| v.as_bool());
     let raw_manage_gov = raw.get("can_manage_governance").and_then(|v| v.as_bool());
     let manage_gov = if hierarchy_rank < 100 || raw_view_gov == Some(false) {
@@ -622,6 +643,12 @@ pub fn normalized_permissions(
     });
 
     for &key in MODULE_PERMISSION_KEYS {
+        let is_catalog_sub = CATALOG_SUB_PAIRS
+            .iter()
+            .any(|(vk, mk)| *vk == key || *mk == key);
+        if is_catalog_sub {
+            continue;
+        }
         let val = if key == "can_delete_orders" {
             if hierarchy_rank < 100 {
                 false
@@ -656,12 +683,6 @@ pub fn normalized_permissions(
             } else {
                 raw.get(key).and_then(|v| v.as_bool()).unwrap_or(dash_master)
             }
-        } else if CATALOG_SUB_KEYS.contains(&key) {
-            if !cat_master {
-                false
-            } else {
-                raw.get(key).and_then(|v| v.as_bool()).unwrap_or(cat_master)
-            }
         } else {
             raw.get(key)
                 .and_then(|v| v.as_bool())
@@ -670,15 +691,53 @@ pub fn normalized_permissions(
         map.insert(key.to_string(), serde_json::Value::Bool(val));
     }
 
+    for &(view_key, manage_key) in CATALOG_SUB_PAIRS {
+        let (view_val, manage_val) = if !cat_master {
+            (false, false)
+        } else {
+            let raw_view = raw.get(view_key).and_then(|v| v.as_bool());
+            let raw_manage = raw.get(manage_key).and_then(|v| v.as_bool());
+            let manage_val = if raw_view == Some(false) {
+                false
+            } else if let Some(m) = raw_manage {
+                m
+            } else if raw_view == Some(true) {
+                false
+            } else if !any_cat_sub_specified && raw_cat_master == Some(true) {
+                true
+            } else {
+                perm_default(hierarchy_rank, manage_key)
+            };
+            let view_val = if manage_val {
+                true
+            } else if let Some(v) = raw_view {
+                v
+            } else if raw_manage == Some(false) {
+                false
+            } else if !any_cat_sub_specified && raw_cat_master == Some(true) {
+                true
+            } else {
+                perm_default(hierarchy_rank, view_key)
+            };
+            (view_val, manage_val)
+        };
+        map.insert(view_key.to_string(), serde_json::Value::Bool(view_val));
+        map.insert(manage_key.to_string(), serde_json::Value::Bool(manage_val));
+    }
+
     // Si alguien activa alguna sub-pestaña de Dashboard/Catálogos pero deja al menos una activa,
     // el maestro ya controla acceso; si todas las sub-pestañas están apagadas, reflejar consistencia
     if dash_master && !DASHBOARD_TAB_KEYS.iter().any(|k| map.get(*k).and_then(|v| v.as_bool()).unwrap_or(false)) {
         map.insert("can_view_dashboard".to_string(), serde_json::Value::Bool(false));
         map.insert("can_export_dashboard_excel".to_string(), serde_json::Value::Bool(false));
     }
-    if cat_master && !CATALOG_SUB_KEYS.iter().any(|k| map.get(*k).and_then(|v| v.as_bool()).unwrap_or(false)) {
-        map.insert("can_view_catalogs_masters".to_string(), serde_json::Value::Bool(false));
-    }
+    let any_cat_view = CATALOG_SUB_PAIRS
+        .iter()
+        .any(|(vk, _)| map.get(*vk).and_then(|v| v.as_bool()).unwrap_or(false));
+    map.insert(
+        "can_view_catalogs_masters".to_string(),
+        serde_json::Value::Bool(cat_master && any_cat_view),
+    );
 
     serde_json::Value::Object(map)
 }
@@ -758,15 +817,40 @@ impl AuthenticatedUser {
                 .and_then(|v| v.as_bool())
                 .unwrap_or_else(|| self.has_perm("can_view_dashboard"));
         }
-        if CATALOG_SUB_KEYS.contains(&key) {
-            if !self.has_perm("can_view_catalogs_masters") {
-                return false;
+        for &(view_key, manage_key) in CATALOG_SUB_PAIRS {
+            if key == view_key {
+                if !self.has_perm("can_view_catalogs_masters") {
+                    return false;
+                }
+                if self.permissions.get(manage_key).and_then(|v| v.as_bool()) == Some(true)
+                    && self.permissions.get(view_key).and_then(|v| v.as_bool()) != Some(false)
+                {
+                    return true;
+                }
+                if let Some(v) = self.permissions.get(view_key).and_then(|v| v.as_bool()) {
+                    return v;
+                }
+                return self
+                    .permissions
+                    .get(manage_key)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| self.has_perm("can_view_catalogs_masters"));
             }
-            return self
-                .permissions
-                .get(key)
-                .and_then(|v| v.as_bool())
-                .unwrap_or_else(|| self.has_perm("can_view_catalogs_masters"));
+            if key == manage_key {
+                if !self.has_perm("can_view_catalogs_masters") {
+                    return false;
+                }
+                if self.permissions.get(view_key).and_then(|v| v.as_bool()) == Some(false) {
+                    return false;
+                }
+                if let Some(m) = self.permissions.get(manage_key).and_then(|v| v.as_bool()) {
+                    return m;
+                }
+                if self.permissions.get(view_key).and_then(|v| v.as_bool()) == Some(true) {
+                    return false;
+                }
+                return self.has_perm("can_view_catalogs_masters");
+            }
         }
         self.permissions
             .get(key)
@@ -1853,12 +1937,93 @@ mod tests {
         );
         assert_eq!(vis_off_export_on["can_export_field_visibility"], false);
         assert!(!supervisor.has_perm("can_view_catalogs_masters"));
+        assert!(!supervisor.has_perm("can_view_catalog_mct_statuses"));
         assert!(!supervisor.has_perm("can_manage_catalog_technicians"));
+        assert!(!supervisor.has_perm("can_manage_catalog_mct_statuses"));
         assert!(!supervisor.has_perm("can_view_governance"));
+
+        // Solo vista en Situaciones MCT: habilita vista del módulo y esa pestaña, bloquea creación/gestión
+        let sup_mct_readonly = AuthenticatedUser {
+            permissions: normalized_permissions(
+                50,
+                &serde_json::json!({
+                    "can_view_catalog_mct_statuses": true,
+                    "can_manage_catalog_mct_statuses": false
+                }),
+            ),
+            ..supervisor.clone()
+        };
+        assert!(sup_mct_readonly.has_perm("can_view_catalogs_masters"));
+        assert!(sup_mct_readonly.has_perm("can_view_catalog_mct_statuses"));
+        assert!(!sup_mct_readonly.has_perm("can_manage_catalog_mct_statuses"));
+        assert!(!sup_mct_readonly.has_perm("can_view_catalog_technicians"));
+        assert!(!sup_mct_readonly.has_perm("can_manage_catalog_technicians"));
+
+        // Invariante: intentar activar can_manage sin can_view en esa pestaña queda bloqueado
+        let invalid_manage_without_view = normalized_permissions(
+            80,
+            &serde_json::json!({
+                "can_view_catalogs_masters": true,
+                "can_view_catalog_mct_statuses": false,
+                "can_manage_catalog_mct_statuses": true
+            }),
+        );
+        assert_eq!(invalid_manage_without_view["can_view_catalog_mct_statuses"], false);
+        assert_eq!(invalid_manage_without_view["can_manage_catalog_mct_statuses"], false);
+
+        // Si un rol posee Solo vista, validate_role_grantable permite delegar Solo vista pero bloquea Ver y crear
+        let mut jefe_view_only_mct = sample_auth_user(80, false, vec![]);
+        jefe_view_only_mct.can_manage_roles = true;
+        jefe_view_only_mct.permissions = normalized_permissions(
+            80,
+            &serde_json::json!({
+                "can_view_catalog_mct_statuses": true,
+                "can_manage_catalog_mct_statuses": false
+            }),
+        );
+        assert!(jefe_view_only_mct
+            .validate_role_grantable(
+                "Supervisor Vista MCT",
+                50,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_catalogs_masters": true,
+                    "can_view_catalog_technicians": false,
+                    "can_manage_catalog_technicians": false,
+                    "can_view_catalog_companies": false,
+                    "can_manage_catalog_companies": false,
+                    "can_view_catalog_order_types": false,
+                    "can_manage_catalog_order_types": false,
+                    "can_view_catalog_mct_statuses": true,
+                    "can_manage_catalog_mct_statuses": false
+                })
+            )
+            .is_ok());
+        assert!(jefe_view_only_mct
+            .validate_role_grantable(
+                "Supervisor Crear MCT",
+                50,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_catalogs_masters": true,
+                    "can_view_catalog_mct_statuses": true,
+                    "can_manage_catalog_mct_statuses": true
+                })
+            )
+            .is_err());
 
         let jefe = sample_auth_user(80, false, vec![]);
         assert!(jefe.has_perm("can_view_catalogs_masters"));
+        assert!(jefe.has_perm("can_view_catalog_technicians"));
         assert!(jefe.has_perm("can_manage_catalog_technicians"));
+        assert!(jefe.has_perm("can_view_catalog_mct_statuses"));
+        assert!(jefe.has_perm("can_manage_catalog_mct_statuses"));
         assert!(!jefe.has_perm("can_view_governance"));
         assert!(!jefe.has_perm("can_manage_governance"));
         assert!(!jefe.has_perm("can_delete_orders"));

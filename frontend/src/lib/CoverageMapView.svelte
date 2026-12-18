@@ -36,6 +36,7 @@
   } from './types';
   import { sanitizeHexColor } from './filterUtils';
   import { LeafletHeatCanvasLayer, parseCoordinateInput } from './mapUtils';
+  import { onDomainEvent } from './state/domainEvents';
 
   interface Props {
     isDarkMode?: boolean;
@@ -150,6 +151,7 @@
   let searchQuery = $state<string>('');
   let hiddenSectorIds = $state<Set<string>>(new Set());
   let selectedSectorId = $state<string | null>(null);
+  let unsubOrdersReload: (() => void) | null = null;
 
   // Filtro por Tipos de OT y Subcategorías JANTRAR
   let localOrderTypes = $state<OrderTypeConfig[]>([]);
@@ -603,6 +605,9 @@
 
         marker.on('click', () => {
           if (placingColoniaName) return;
+          if (selectedSectorId) {
+            closeSectorInspector();
+          }
           if (onOpenColoniaDrilldown) {
             onOpenColoniaDrilldown(
               pin.colonia_name,
@@ -780,6 +785,26 @@
     renderMapLayers(false);
   }
 
+  function closeSectorInspector() {
+    selectedSectorId = null;
+    confirmDeleteId = null;
+    renderMapLayers(false);
+  }
+
+  function openSectorDrilldownFromCard(category?: string) {
+    const sector = selectedSector;
+    if (!sector) return;
+    closeSectorInspector();
+    onOpenSectorDrilldown?.(sector.name, sector.base_name, category, statusScope);
+  }
+
+  function openColoniaDrilldownFromCard(colName: string) {
+    const sector = selectedSector;
+    if (!sector) return;
+    closeSectorInspector();
+    onOpenColoniaDrilldown?.(colName, sector.base_name, undefined, statusScope);
+  }
+
   async function loadDocsKmlCatalog() {
     try {
       docsKmlFiles = await fetchDocsKmlFiles();
@@ -846,6 +871,9 @@
     if (canEditMap) {
       loadDocsKmlCatalog();
     }
+    unsubOrdersReload = onDomainEvent('dashboard:techProdReload', () => {
+      if (!isDestroyed) void loadMapData(false);
+    });
 
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
@@ -863,6 +891,8 @@
 
   onDestroy(() => {
     isDestroyed = true;
+    unsubOrdersReload?.();
+    unsubOrdersReload = null;
     mapLoadAbortController?.abort();
     mapLoadAbortController = null;
     locateAbortController?.abort();
@@ -2325,7 +2355,7 @@
             </div>
             <button
               type="button"
-              onclick={() => { selectedSectorId = null; confirmDeleteId = null; renderMapLayers(false); }}
+              onclick={closeSectorInspector}
               class="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
               title="Cerrar inspector"
             >
@@ -2352,21 +2382,21 @@
           <div class="grid grid-cols-3 gap-1.5 text-center text-[10px] font-mono">
             <button
               type="button"
-              onclick={() => onOpenSectorDrilldown?.(selectedSector!.name, selectedSector!.base_name, 'INSTALACION', statusScope)}
+              onclick={() => openSectorDrilldownFromCard('INSTALACION')}
               class="py-1 rounded-lg bg-sky-500/10 text-sky-400 hover:bg-sky-500 hover:text-white transition cursor-pointer font-bold"
             >
               {selectedSector.installations_count} Inst.
             </button>
             <button
               type="button"
-              onclick={() => onOpenSectorDrilldown?.(selectedSector!.name, selectedSector!.base_name, 'REPARACION', statusScope)}
+              onclick={() => openSectorDrilldownFromCard('REPARACION')}
               class="py-1 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500 hover:text-white transition cursor-pointer font-bold"
             >
               {selectedSector.repairs_count} Rep.
             </button>
             <button
               type="button"
-              onclick={() => onOpenSectorDrilldown?.(selectedSector!.name, selectedSector!.base_name, 'DESCONEXION_POR_RETIRO', statusScope)}
+              onclick={() => openSectorDrilldownFromCard('DESCONEXION_POR_RETIRO')}
               class="py-1 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500 hover:text-white transition cursor-pointer font-bold"
             >
               {selectedSector.retiros_count} Ret.
@@ -2376,7 +2406,7 @@
           <div class="flex items-center gap-2">
             <button
               type="button"
-              onclick={() => onOpenSectorDrilldown?.(selectedSector!.name, selectedSector!.base_name, undefined, statusScope)}
+              onclick={() => openSectorDrilldownFromCard(undefined)}
               class="flex-1 py-2 rounded-xl bg-[#0080FF] hover:bg-sky-500 text-white text-xs font-bold transition cursor-pointer"
             >
               Ver OTs del Sector
@@ -2482,7 +2512,7 @@
                 {#each selectedSector.linked_colonias as colName}
                   <button
                     type="button"
-                    onclick={() => onOpenColoniaDrilldown?.(colName, selectedSector!.base_name, undefined, statusScope)}
+                    onclick={() => openColoniaDrilldownFromCard(colName)}
                     class="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-[#0080FF] text-[10px] text-slate-200 hover:text-white transition cursor-pointer"
                   >
                     {colName}

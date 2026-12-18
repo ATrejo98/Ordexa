@@ -26,7 +26,11 @@ export function formatShortEsDate(
 ): string {
   if (!dStr) return emptyLabel;
   try {
-    const d = new Date(dStr);
+    const trimmed = dStr.trim();
+    const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    const d = dateOnlyMatch
+      ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
+      : new Date(trimmed);
     if (isNaN(d.getTime())) return dStr;
     return d.toLocaleDateString('es-HN', {
       day: '2-digit',

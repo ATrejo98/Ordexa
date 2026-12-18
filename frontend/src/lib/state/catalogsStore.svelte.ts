@@ -859,7 +859,7 @@ export class CatalogsStore {
   };
 
   goToTechniciansForBase = (baseId: string): void => {
-    if (!appSession.canManageCatTechs) return;
+    if (!appSession.canViewCatTechs) return;
     appSession.activeView = 'catalogs';
     appSession.adminScope = 'masters';
     appSession.adminMasterSubtab = 'technicians';
@@ -1686,6 +1686,7 @@ export class CatalogsStore {
   };
 
   handleCreateCompany = async (): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('companies', 'registrar nuevas empresas')) return;
     if (!this.newCompanyName.trim()) return;
     this.isSavingCompany = true;
     try {
@@ -1706,6 +1707,7 @@ export class CatalogsStore {
   };
 
   handleDeleteCompany = (comp: Company): void => {
+    if (!appSession.ensureCanManageCatalog('companies', 'eliminar empresas')) return;
     appSession.requestDeleteConfirmation(
       '¿Eliminar Empresa / Proveedor?',
       `¿Confirmas la eliminación de la empresa "${comp.name}"? Los técnicos asociados quedarán sin proveedor asignado.`,
@@ -1723,6 +1725,7 @@ export class CatalogsStore {
   };
 
   openEditCompanyModal = (comp: Company): void => {
+    if (!appSession.ensureCanManageCatalog('companies', 'editar reglas de empresas')) return;
     this.editingCompany = comp;
     this.editCompanyName = comp.name;
     this.editCompanyAllowMixed = comp.allow_mixed_categories;
@@ -1892,6 +1895,7 @@ export class CatalogsStore {
   };
 
   handleCreateTechnician = async (): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('technicians', 'registrar técnicos')) return;
     if (!this.newTechName.trim()) {
       appSession.showNotification('El nombre completo del técnico es OBLIGATORIO.', 'warning', 'Validación');
       return;
@@ -1951,6 +1955,7 @@ export class CatalogsStore {
   };
 
   openEditTechnician = (tech: Technician): void => {
+    if (!appSession.ensureCanManageCatalog('technicians', 'editar técnicos')) return;
     this.editingTechnician = tech;
     this.editTechName = tech.full_name;
     this.editTechDni = tech.code || '';
@@ -2026,6 +2031,7 @@ export class CatalogsStore {
   };
 
   handleUnlinkTechnicianBase = (tech: Technician): void => {
+    if (!appSession.ensureCanManageCatalog('technicians', 'desvincular técnicos de su base')) return;
     if (!tech.base_id) return;
     if (!appSession.currentUser?.all_bases) {
       appSession.showNotification(
@@ -2055,6 +2061,7 @@ export class CatalogsStore {
   };
 
   handleDeleteTechnician = (tech: Technician): void => {
+    if (!appSession.ensureCanManageCatalog('technicians', 'eliminar técnicos')) return;
     appSession.requestDeleteConfirmation(
       '¿Eliminar Técnico de Campo?',
       `¿Confirmas la eliminación del técnico "${tech.full_name}" (DNI: ${tech.code || 'SIN DNI'})? Se desvinculará de las órdenes donde figure asignado.`,
@@ -2135,6 +2142,7 @@ export class CatalogsStore {
   };
 
   handleCreateStatus = async (): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('mct_statuses', 'crear situaciones MCT')) return;
     if (!this.newStatusName.trim()) {
       appSession.showNotification('Ingresa un nombre para la situación MCT.', 'warning', 'Nombre Requerido');
       return;
@@ -2169,6 +2177,7 @@ export class CatalogsStore {
   };
 
   openEditStatusModal = (s: MctTrackingStatus): void => {
+    if (!appSession.ensureCanManageCatalog('mct_statuses', 'editar situaciones MCT')) return;
     this.editingStatus = s;
     this.editStatusName = s.name;
     this.editStatusColor = s.color_hex;
@@ -2214,6 +2223,7 @@ export class CatalogsStore {
   };
 
   openDeleteStatusModal = async (s: MctTrackingStatus): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('mct_statuses', 'eliminar situaciones MCT')) return;
     this.deletingStatus = s;
     try {
       const freshStatuses = await fetchStatuses();
@@ -2509,6 +2519,7 @@ export class CatalogsStore {
   };
 
   handleToggleOrderType = async (ot: OrderTypeConfig): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'modificar tipos de orden')) return;
     this.updatingTypeId = ot.id;
     try {
       const updated = await updateOrderType(ot.id, !ot.is_ense_applicable);
@@ -2523,6 +2534,7 @@ export class CatalogsStore {
   };
 
   handleCategoryChange = async (ot: OrderTypeConfig, newCategory: string): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'reclasificar tipos de orden')) return;
     this.updatingCategoryTypeId = ot.id;
     try {
       const categoryVal = newCategory === 'SIN_CATEGORIA' || !newCategory ? null : newCategory;
@@ -2552,6 +2564,7 @@ export class CatalogsStore {
   };
 
   handleSaveUnifiedType = async (ot: OrderTypeConfig, rawValue: string): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'modificar agrupación de labores')) return;
     const cleanNext = rawValue.trim() || null;
     const currentVal = ot.unified_type_name?.trim() || null;
     if (cleanNext === currentVal) {
@@ -2608,6 +2621,7 @@ export class CatalogsStore {
   };
 
   handleDeleteSingleOrderType = (ot: OrderTypeConfig): void => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'eliminar tipos de orden')) return;
     if ((ot.orders_count || 0) > 0) {
       appSession.showNotification(
         `No se puede eliminar la labor "${ot.name}" porque tiene ${ot.orders_count} orden(es) de trabajo asociadas.`,
@@ -2635,6 +2649,7 @@ export class CatalogsStore {
   };
 
   handleBatchDeleteOrderTypes = (): void => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'eliminar tipos de orden en lote')) return;
     const ids = Array.from(this.selectedOrderTypeIds);
     if (ids.length === 0) return;
     appSession.requestDeleteConfirmation(
@@ -2661,6 +2676,7 @@ export class CatalogsStore {
   };
 
   handlePurgeUnusedOrderTypes = (): void => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'limpiar tipos de orden sin uso')) return;
     if (this.unusedOrderTypesCount === 0) return;
     appSession.requestDeleteConfirmation(
       '¿Limpiar Todas las Labores sin Órdenes?',
@@ -2686,6 +2702,7 @@ export class CatalogsStore {
   };
 
   handleCreateSubcategory = async (): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'crear subclasificaciones')) return;
     if (!this.newSubcatName.trim()) {
       appSession.showNotification(
         'El Nombre de la subclasificación es obligatorio.',
@@ -2722,6 +2739,7 @@ export class CatalogsStore {
   };
 
   openEditSubcategory = (subcat: OperationSubcategory): void => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'editar subclasificaciones')) return;
     this.editingSubcategory = subcat;
     this.editSubcatCode = subcat.code;
     this.editSubcatName = subcat.name;
@@ -2767,6 +2785,7 @@ export class CatalogsStore {
   };
 
   handleDeleteSubcategory = async (subcat: OperationSubcategory): Promise<void> => {
+    if (!appSession.ensureCanManageCatalog('order_types', 'eliminar subclasificaciones')) return;
     appSession.requestDeleteConfirmation(
       '¿Eliminar Subclasificación?',
       `¿Deseas eliminar la subclasificación "${subcat.name}" (${subcat.code})? Los tipos de orden asignados pasarán a "(Sin Subclasificar)".`,

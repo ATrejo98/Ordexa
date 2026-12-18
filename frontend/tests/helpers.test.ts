@@ -19,6 +19,7 @@ import {
   formatEtaSeconds,
   formatIsoDate,
   formatLastLogin,
+  formatShortEsDate,
 } from '../src/lib/dateFormat.ts';
 import { isValidUsernameFormat, sanitizeUsernameInput } from '../src/lib/username.ts';
 import {
@@ -33,6 +34,7 @@ import {
   canConfirmOperationalReset,
   classifyOrderLogCategory,
   computeActiveSweepSummary,
+  drilldownOrderToWorkOrder,
   formatCleanPhones,
   formatShortName,
   mergeSelectedOrderVersions,
@@ -147,6 +149,9 @@ test('tabOrderUtils normalizes custom orders and prevents invalid or no-op reord
 test('dateFormat & username helpers normalize dates and strict uppercase usernames', () => {
   assert.equal(formatIsoDate('2026-12-08T14:30:00Z'), '08/12/2026');
   assert.equal(formatIsoDate(null, 'N/A'), 'N/A');
+  assert.match(formatShortEsDate('2026-12-17'), /17.*dic.*2026/i);
+  assert.doesNotMatch(formatShortEsDate('2026-12-17'), /16/);
+  assert.equal(formatShortEsDate(null), '---');
   assert.equal(formatEtaSeconds(45), '45s');
   assert.equal(formatEtaSeconds(125), '2m 5s');
   assert.equal(formatEtaSeconds(undefined), 'Calculando...');
@@ -580,4 +585,43 @@ test('buildTechnicianFilterOptions separa conteo de sistemas en Abiertas vs past
       sublabelTone: 'muted',
     }
   );
+});
+
+test('drilldownOrderToWorkOrder maps drilldown rows to valid WorkOrder objects for scheduling modals', () => {
+  const mapped = drilldownOrderToWorkOrder({
+    id: 'wo-1',
+    internal_number: 402,
+    customer_code: '15539',
+    sequential: '000000375',
+    customer_name: 'CELSO OMAR MARTINEZ',
+    order_type: 'REPARACION CAJA DIGITAL',
+    operation_category: 'REPARACION',
+    colonia: 'CIUDAD PLANETA #1',
+    sector: 'LIMA-S01',
+    base_name: 'SAN PEDRO SULA',
+    origin_registered_at: '2026-12-16T14:00:00Z',
+    created_at: '2026-12-16T14:05:00Z',
+    scheduled_date: '2026-12-17',
+    scheduled_technician_id: 'tech-1',
+    scheduled_technician_name: 'DAUBRIN YEXEL PAZ BUESO',
+    jireh_official_tech: 'PAZ BUESO DAUBRIN YEXEL',
+    source_system: 'JIREH_SPS',
+    mct_status_code: 'PROGRAMADA',
+    mct_status_name: 'Programada',
+    jireh_official_status: 'PENDIENTE',
+    operational_category: 'ABIERTA',
+    priority_level: 3,
+    version: 5,
+    antiquity_days: 1,
+  });
+
+  assert.equal(mapped.id, 'wo-1');
+  assert.equal(mapped.internal_number, 402);
+  assert.equal(mapped.scheduled_technician_id, 'tech-1');
+  assert.equal(mapped.scheduled_date, '2026-12-17');
+  assert.equal(mapped.version, 5);
+  assert.equal(mapped.operational_category, 'ABIERTA');
+  assert.equal(mapped.jireh_official_tech, 'PAZ BUESO DAUBRIN YEXEL');
+  assert.equal(mapped.priority_level, 3);
+  assert.equal(mapped.sectorization, 'LIMA-S01');
 });

@@ -145,7 +145,7 @@
   let selectedTechForDrilldown = $state<TechnicianOpsCard | null>(null);
   let drilldownOrders = $state<WorkOrder[]>([]);
   let drilldownLoading = $state<boolean>(false);
-  let drilldownStatusTab = $state<'all' | 'open' | 'completed' | 'canceled'>('all');
+  let drilldownStatusTab = $state<'all' | 'open' | 'completed'>('all');
   let drilldownSearchQuery = $state<string>('');
 
   // INICIALIZACIÓN DE FECHAS
@@ -203,6 +203,7 @@
         date_field: dateFieldMode,
         only_with_orders: onlyWithOrders,
         only_mapped: onlyMappedTechs,
+        carryover_open: activePeriodPreset === 'today' ? true : undefined,
       };
 
       if (selectedContractors.size > 0) {
@@ -258,6 +259,7 @@
     try {
       const params: any = {
         date_field: dateFieldMode,
+        carryover_open: activePeriodPreset === 'today' ? true : undefined,
       };
 
       if (drilldownStatusTab !== 'all') {
@@ -459,15 +461,23 @@
     return list;
   });
 
+  const CLOSED_COMPLETED_STATUSES = ['TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO'];
+  const CLOSED_CANCELED_STATUSES = ['ANULADO', 'CANCELADO'];
+  function classifyDrilldownCategory(o: WorkOrder): 'open' | 'completed' | 'canceled' {
+    const cat = (o.operational_category || '').trim().toUpperCase();
+    const raw = (o.jireh_official_status || '').trim().toUpperCase();
+    if (cat === 'EJECUTADA' || CLOSED_COMPLETED_STATUSES.includes(raw)) return 'completed';
+    if (cat === 'ANULADA' || CLOSED_CANCELED_STATUSES.includes(raw)) return 'canceled';
+    return 'open';
+  }
+
   // ÓRDENES DEL DRILLDOWN FILTRADAS POR PESTAÑA LOCAL
   let filteredDrilldownOrders = $derived.by<WorkOrder[]>(() => {
     let list = drilldownOrders;
     if (drilldownStatusTab === 'open') {
-      list = list.filter(o => o.operational_category === 'ABIERTA' || !['TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO', 'ANULADO', 'CANCELADO'].includes(o.jireh_official_status || ''));
+      list = list.filter(o => classifyDrilldownCategory(o) === 'open');
     } else if (drilldownStatusTab === 'completed') {
-      list = list.filter(o => o.operational_category === 'EJECUTADA' || ['TERMINADO', 'FINALIZADO', 'CERRADO', 'CONTROL DE CALIDAD', 'REALIZADO', 'LIQUIDADO'].includes(o.jireh_official_status || ''));
-    } else if (drilldownStatusTab === 'canceled') {
-      list = list.filter(o => o.operational_category === 'ANULADA' || ['ANULADO', 'CANCELADO'].includes(o.jireh_official_status || ''));
+      list = list.filter(o => classifyDrilldownCategory(o) === 'completed');
     }
     if (drilldownSearchQuery.trim()) {
       const q = drilldownSearchQuery.toLowerCase();
@@ -1072,16 +1082,13 @@
                 </div>
                 <div
                   class={`h-2 w-full rounded-full overflow-hidden flex ${isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`}
-                  title={`Cerradas: ${tech.completed_orders} · Abiertas: ${tech.open_orders} · Anuladas: ${tech.canceled_orders}`}
+                  title={`Cerradas: ${tech.completed_orders} · Abiertas: ${tech.open_orders}`}
                 >
                   {#if progress.completedPct > 0}
                     <div class="h-full bg-emerald-500 transition-all duration-300" style={`width: ${progress.completedPct}%`}></div>
                   {/if}
                   {#if progress.openPct > 0}
                     <div class="h-full bg-amber-400 transition-all duration-300" style={`width: ${progress.openPct}%`}></div>
-                  {/if}
-                  {#if progress.canceledPct > 0}
-                    <div class="h-full bg-rose-500/70 transition-all duration-300" style={`width: ${progress.canceledPct}%`}></div>
                   {/if}
                 </div>
               </div>
@@ -1114,15 +1121,6 @@
                   }`}>
                     Cerradas {tech.completed_orders}
                   </span>
-                  {#if tech.canceled_orders > 0}
-                    <span class={`px-2.5 py-1 rounded-full font-bold border ${
-                      isDarkMode
-                        ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
-                        : 'bg-rose-50 text-rose-700 border-rose-300'
-                    }`}>
-                      Anuladas {tech.canceled_orders}
-                    </span>
-                  {/if}
                 </div>
 
                 <button
@@ -1297,7 +1295,6 @@
                 <th class="py-2.5 px-2 text-center">Total</th>
                 <th class="py-2.5 px-2 text-center text-amber-400">Abiertas</th>
                 <th class="py-2.5 px-2 text-center text-emerald-400">Ejecutadas</th>
-                <th class="py-2.5 px-2 text-center text-rose-400">Anuladas</th>
                 <th class="py-2.5 px-2 text-center">Efectiv.</th>
                 <th class="py-2.5 px-2.5 text-right">Acción</th>
               </tr>
@@ -1357,9 +1354,6 @@
                   </td>
                   <td class="py-2 px-2 text-center font-mono font-bold text-emerald-400 text-xs">
                     {tech.completed_orders}
-                  </td>
-                  <td class="py-2 px-2 text-center font-mono text-slate-400 text-xs">
-                    {tech.canceled_orders}
                   </td>
                   <td class="py-2 px-2 text-center">
                     <span class={`font-mono font-bold text-xs ${tech.completion_rate >= 70 ? 'text-emerald-400' : tech.completion_rate >= 40 ? 'text-amber-400' : 'text-slate-400'}`}>

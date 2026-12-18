@@ -4285,6 +4285,10 @@ async fn oleada4_dashboard_sql_parameterization_parity() {
         }
         if results["drilldown"].as_array().map(|a| a.len()) != Some(2)
             || results["drilldown"][0]["base_name"].as_str() != Some("O'Connor Base")
+            || results["drilldown"][0]["internal_number"].as_i64().unwrap_or(0) <= 0
+            || results["drilldown"][0]["scheduled_technician_id"].as_str() != Some(&t1_id.to_string())
+            || results["drilldown"][0]["version"].as_i64() != Some(1)
+            || results["drilldown"][0]["priority_level"].as_i64().is_none()
         {
             return Err(format!("drilldown inesperado: {}", results["drilldown"]));
         }
@@ -6649,7 +6653,7 @@ async fn db_wave5b_catalog_and_filter_equivalence() {
             return Err(format!("jireh-mappings omitió técnico válido: {}", body));
         }
 
-        // 9) realtime-tracking: global T1=3 (O3 una sola vez + O7 + O11, sin O12), T2=1 (O7); sub_user (solo B1) ve T1=2 (sin O11)
+        // 9) realtime-tracking (Opción A sin ANULADAS): ABIERTA solo cuenta si tiene técnico ORDEXA y las ANULADAS no entran; global T1=2 (O3 + O7, sin O11 por ser ANULADA ni O12 por exclusión), T2=0; sub_user (solo B1) ve T1=2
         let (st, _, body) = http_req(addr, "GET", &format!("/api/technicians/realtime-tracking?bases={},{}&contractors={}", b1_code, b2_code, c1_id), Some(&adm_tok), &[], None).await;
         if st != StatusCode::OK { return Err(format!("realtime-tracking admin failed: {} {}", st, body)); }
         let rt_adm: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
@@ -6661,7 +6665,7 @@ async fn db_wave5b_catalog_and_filter_equivalence() {
                 t["completed_orders"].as_i64().unwrap_or(-1),
             ))
         };
-        if rt_cnt(techs_adm, t1_id) != Some((3, 1, 1)) || rt_cnt(techs_adm, t2_id) != Some((1, 1, 0)) {
+        if rt_cnt(techs_adm, t1_id) != Some((2, 1, 1)) || rt_cnt(techs_adm, t2_id) != Some((0, 0, 0)) {
             return Err(format!("realtime-tracking admin inesperado: {:?}", techs_adm));
         }
 
@@ -9108,6 +9112,594 @@ async fn test_programadas_tech_mismatch_warning_and_audit_filter() {
         .execute(&pool)
         .await;
     tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn test_realtime_tracking_option_a_ordexa_open_and_carryover() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+    let uname = format!("MONOPTA{}", tag);
+    let adm_pat = format!("ADM_MON_{}", tag);
+    let jir_map_a = format!("JIR_MON_A_{}", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: format!("MONCUST{}", tag),
+        usernames: vec![uname.clone()],
+        ..Default::default()
+    };
+
+    let test_res: Result<(), String> = async {
+        let base_code = format!("MA{}", &tag[..4]);
+        let base_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(&base_code)
+        .bind(format!("BASE MON OPTA {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.base_ids.push(base_id);
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ($1, TRUE) RETURNING id",
+        )
+        .bind(format!("EMP MON OPTA {}", tag))
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.contractor_ids.push(contractor_id);
+
+        sqlx::query("INSERT INTO origin_admin_queue_patterns (pattern, match_mode, is_active) VALUES ($1, 'EXACT', TRUE)")
+            .bind(&adm_pat)
+            .execute(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let ger_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let pw_hash = hash_password("ClaveMon2026!").map_err(|e| e.to_string())?;
+        let uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Mon Option A Tester', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&uname)
+        .bind(&pw_hash)
+        .bind(ger_role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(uid);
+
+        let (tok, _) = create_user_session(&pool, uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut tech_ids = Vec::new();
+        for suffix in ["A", "B"] {
+            let (st, _, body) = http_req(
+                addr,
+                "POST",
+                "/api/technicians",
+                Some(&tok),
+                &[],
+                Some(
+                    json!({
+                        "full_name": format!("TEC MON {} {}", suffix, tag),
+                        "code": format!("O{}{}", suffix, &tag[..4]),
+                        "base_id": base_id,
+                        "contractor_id": contractor_id,
+                    })
+                    .to_string()
+                    .as_bytes(),
+                ),
+            )
+            .await;
+            if st != StatusCode::OK {
+                return Err(format!("POST /api/technicians {} failed: {} {}", suffix, st, body));
+            }
+            let val: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+            tech_ids.push(Uuid::parse_str(val["id"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?);
+        }
+        let tech_a_id = tech_ids[0];
+        let tech_b_id = tech_ids[1];
+        tracker.tech_ids.extend([tech_a_id, tech_b_id]);
+
+        for origin_name in [&jir_map_a, &adm_pat] {
+            sqlx::query("INSERT INTO jireh_technician_mappings (jireh_tech_name, technician_id) VALUES ($1, $2)")
+                .bind(origin_name)
+                .bind(tech_a_id)
+                .execute(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+
+        let today = chrono::Utc::now().date_naive();
+        let yesterday = today.pred_opt().ok_or("yesterday date")?;
+        let tomorrow = today.succ_opt().ok_or("tomorrow date")?;
+        let today_ts = today.and_hms_opt(15, 0, 0).ok_or("today_ts")?.and_utc();
+        let yesterday_ts = yesterday.and_hms_opt(18, 0, 0).ok_or("yesterday_ts")?.and_utc();
+
+        let insert_mon_wo = |seq: &str,
+                             status: &str,
+                             resolved_tab: &str,
+                             sched_tech: Option<Uuid>,
+                             sched_date: Option<chrono::NaiveDate>,
+                             jireh_tech: Option<&str>,
+                             comp_at: Option<chrono::DateTime<chrono::Utc>>,
+                             orig_at: chrono::DateTime<chrono::Utc>| {
+            let cust_code = format!("{}{}", tracker.cust_prefix, seq);
+            let seq_owned = seq.to_string();
+            let status_owned = status.to_string();
+            let tab_owned = resolved_tab.to_string();
+            let jtech_owned = jireh_tech.map(str::to_string);
+            let pool_ref = &pool;
+            async move {
+                sqlx::query_as::<_, (Uuid, i32)>(
+                    r#"
+                    INSERT INTO work_orders (
+                        customer_code, sequential, customer_name, base_id, order_type,
+                        jireh_official_status, jireh_official_tech, scheduled_technician_id,
+                        scheduled_date, jireh_completed_at, origin_registered_at,
+                        source_system, resolved_tab, is_excluded_from_ense, priority_level
+                    )
+                    VALUES ($1, $2, 'Cliente Mon', $3, 'REPARACION DE INTERNET', $4, $5, $6, $7, $8, $9, 'JIREH_SPS', $10, FALSE, 3)
+                    RETURNING id, version
+                    "#,
+                )
+                .bind(cust_code)
+                .bind(seq_owned)
+                .bind(base_id)
+                .bind(status_owned)
+                .bind(jtech_owned)
+                .bind(sched_tech)
+                .bind(sched_date)
+                .bind(comp_at)
+                .bind(orig_at)
+                .bind(tab_owned)
+                .fetch_one(pool_ref)
+                .await
+                .map_err(|e| e.to_string())
+            }
+        };
+
+        // 101, 102: abiertas asignadas en ORDEXA para hoy (102 también tiene JIR_MON_A para validar desasignación)
+        let (wo101_id, _) = insert_mon_wo("101", "PENDIENTE", "ABIERTA", Some(tech_a_id), Some(today), None, None, today_ts).await?;
+        let (wo102_id, wo102_ver) = insert_mon_wo("102", "PENDIENTE", "ABIERTA", Some(tech_a_id), Some(today), Some(&jir_map_a), None, today_ts).await?;
+        // 103: abierta asignada de ayer (arrastre visible en Hoy, y visible en Ayer)
+        let (wo103_id, _) = insert_mon_wo("103", "PENDIENTE", "ABIERTA", Some(tech_a_id), Some(yesterday), None, None, yesterday_ts).await?;
+        // 104: abierta programada a futuro -> NO debe salir en Hoy
+        let (wo104_id, _) = insert_mon_wo("104", "PENDIENTE", "ABIERTA", Some(tech_a_id), Some(tomorrow), None, None, today_ts).await?;
+        // 105: abierta SIN asignar en ORDEXA aunque JIREH tenga técnico homologado y sea de hoy (caso OT 7014) -> NO debe contar
+        let (wo105_id, _) = insert_mon_wo("105", "PENDIENTE", "ABIERTA", None, None, Some(&jir_map_a), None, today_ts).await?;
+        // 106: abierta asignada en ORDEXA a Tech B aunque JIREH diga Tech A -> solo cuenta para Tech B
+        let (wo106_id, _) = insert_mon_wo("106", "PENDIENTE", "ABIERTA", Some(tech_b_id), Some(today), Some(&jir_map_a), None, today_ts).await?;
+        // 107: ejecutada hoy sin técnico ORDEXA, atribuida por JIREH homologado -> cuenta en Hoy
+        let (wo107_id, _) = insert_mon_wo("107", "TERMINADO", "EJECUTADA", None, None, Some(&jir_map_a), Some(today_ts), yesterday_ts).await?;
+        // 108: programada ayer pero liquidada hoy -> cuenta en Hoy, NO en Ayer
+        let (wo108_id, _) = insert_mon_wo("108", "FINALIZADO", "EJECUTADA", Some(tech_a_id), Some(yesterday), None, Some(today_ts), yesterday_ts).await?;
+        // 109: ejecutada ayer -> excluida de Hoy, incluida en Ayer
+        let (wo109_id, _) = insert_mon_wo("109", "TERMINADO", "EJECUTADA", Some(tech_a_id), Some(yesterday), Some(&jir_map_a), Some(yesterday_ts), yesterday_ts).await?;
+        // 110: anulada hoy con JIREH homologado -> NO entra en monitoreo
+        let (wo110_id, _) = insert_mon_wo("110", "ANULADO", "ANULADA", None, None, Some(&jir_map_a), Some(today_ts), today_ts).await?;
+        // 111: anulada hoy asignada en ORDEXA a Tech A -> tampoco debe entrar en monitoreo
+        let (wo111_id, _) = insert_mon_wo("111", "CANCELADO", "ANULADA", Some(tech_a_id), Some(today), Some(&jir_map_a), Some(today_ts), today_ts).await?;
+        // 112: ejecutada hoy con patrón administrativo aunque exista fila en jtm -> excluida
+        let (wo112_id, _) = insert_mon_wo("112", "TERMINADO", "EJECUTADA", None, None, Some(&adm_pat), Some(today_ts), today_ts).await?;
+        tracker.wo_ids.extend([
+            wo101_id, wo102_id, wo103_id, wo104_id, wo105_id,
+            wo106_id, wo107_id, wo108_id, wo109_id, wo110_id,
+            wo111_id, wo112_id,
+        ]);
+
+        let today_str = today.format("%Y-%m-%d").to_string();
+        let yesterday_str = yesterday.format("%Y-%m-%d").to_string();
+
+        let extract_counts = |list: &[Value], tid: Uuid| -> Option<(i64, i64, i64, i64)> {
+            list.iter().find(|t| t["id"].as_str() == Some(&tid.to_string())).map(|t| (
+                t["total_orders"].as_i64().unwrap_or(-1),
+                t["open_orders"].as_i64().unwrap_or(-1),
+                t["completed_orders"].as_i64().unwrap_or(-1),
+                t["canceled_orders"].as_i64().unwrap_or(-1),
+            ))
+        };
+
+        // 1) Vista HOY con carryover_open=true: Tech A = (5, 3 open [101,102,103], 2 comp [107,108], 0 canc), Tech B = (1, 1, 0, 0)
+        let hoy_url = format!(
+            "/api/technicians/realtime-tracking?bases={}&date_from={}&date_to={}&carryover_open=true",
+            base_code, today_str, today_str
+        );
+        let (st_hoy, _, body_hoy) = http_req(addr, "GET", &hoy_url, Some(&tok), &[], None).await;
+        if st_hoy != StatusCode::OK {
+            return Err(format!("GET hoy tracking failed: {} {}", st_hoy, body_hoy));
+        }
+        let hoy_json: Value = serde_json::from_str(&body_hoy).map_err(|e| e.to_string())?;
+        let hoy_techs = hoy_json["technicians"].as_array().ok_or("hoy technicians")?;
+        if extract_counts(hoy_techs, tech_a_id) != Some((5, 3, 2, 0))
+            || extract_counts(hoy_techs, tech_b_id) != Some((1, 1, 0, 0))
+        {
+            return Err(format!("Conteos HOY inesperados antes de desasignar: {:?}", hoy_techs));
+        }
+
+        // Paridad exacta en /api/technicians/{tech_a}/orders para HOY
+        let (st_ord, _, body_ord) = http_req(
+            addr,
+            "GET",
+            &format!(
+                "/api/technicians/{}/orders?bases={}&date_from={}&date_to={}&carryover_open=true",
+                tech_a_id, base_code, today_str, today_str
+            ),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_ord != StatusCode::OK {
+            return Err(format!("GET tech orders hoy failed: {} {}", st_ord, body_ord));
+        }
+        let ord_json: Vec<Value> = serde_json::from_str(&body_ord).map_err(|e| e.to_string())?;
+        let mut seqs: Vec<&str> = ord_json.iter().filter_map(|o| o["sequential"].as_str()).collect();
+        seqs.sort();
+        if seqs != vec!["101", "102", "103", "107", "108"] {
+            return Err(format!("Drilldown HOY debía traer [101,102,103,107,108], trajo {:?}", seqs));
+        }
+
+        // 2) Desasignar 102 en ORDEXA debe descontarla inmediatamente de abiertas (3 -> 2), sin reactivarla por JIR_MON_A
+        let (st_un, _, body_un) = http_req(
+            addr,
+            "POST",
+            "/api/orders/batch-unassign",
+            Some(&tok),
+            &[],
+            Some(
+                json!({
+                    "order_ids": [wo102_id],
+                    "notes": "Prueba desasignacion monitoreo",
+                    "expected_versions": { wo102_id.to_string(): wo102_ver },
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_un != StatusCode::OK {
+            return Err(format!("batch-unassign 102 failed: {} {}", st_un, body_un));
+        }
+
+        let (st_hoy2, _, body_hoy2) = http_req(addr, "GET", &hoy_url, Some(&tok), &[], None).await;
+        if st_hoy2 != StatusCode::OK {
+            return Err(format!("GET hoy2 failed: {} {}", st_hoy2, body_hoy2));
+        }
+        let hoy2_json: Value = serde_json::from_str(&body_hoy2).map_err(|e| e.to_string())?;
+        let hoy2_techs = hoy2_json["technicians"].as_array().ok_or("hoy2 technicians")?;
+        if extract_counts(hoy2_techs, tech_a_id) != Some((4, 2, 2, 0)) {
+            return Err(format!("Tras desasignar 102 esperaba Tech A (4,2,2,0), obtuvo {:?}", hoy2_techs));
+        }
+        let tech_a_rate = hoy2_techs
+            .iter()
+            .find(|t| t["id"].as_str() == Some(&tech_a_id.to_string()))
+            .and_then(|t| t["completion_rate"].as_f64());
+        if tech_a_rate != Some(50.0) {
+            return Err(format!("Sin anuladas la efectividad de Tech A debía ser 50.0%, obtuvo {:?}", tech_a_rate));
+        }
+
+        let (st_canc, _, body_canc) = http_req(
+            addr,
+            "GET",
+            &format!(
+                "/api/technicians/{}/orders?bases={}&date_from={}&date_to={}&carryover_open=true&status_filter=canceled",
+                tech_a_id, base_code, today_str, today_str
+            ),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_canc != StatusCode::OK {
+            return Err(format!("GET canceled filter failed: {} {}", st_canc, body_canc));
+        }
+        let canc_json: Vec<Value> = serde_json::from_str(&body_canc).map_err(|e| e.to_string())?;
+        if !canc_json.is_empty() {
+            return Err(format!("status_filter=canceled en monitoreo debía retornar [], trajo {:?}", canc_json));
+        }
+
+        let (st_open, _, body_open) = http_req(
+            addr,
+            "GET",
+            &format!(
+                "/api/technicians/{}/orders?bases={}&date_from={}&date_to={}&carryover_open=true&status_filter=open",
+                tech_a_id, base_code, today_str, today_str
+            ),
+            Some(&tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_open != StatusCode::OK {
+            return Err(format!("GET open orders after unassign failed: {} {}", st_open, body_open));
+        }
+        let open_json: Vec<Value> = serde_json::from_str(&body_open).map_err(|e| e.to_string())?;
+        let mut open_seqs: Vec<&str> = open_json.iter().filter_map(|o| o["sequential"].as_str()).collect();
+        open_seqs.sort();
+        if open_seqs != vec!["101", "103"] {
+            return Err(format!("Drilldown open tras desasignar 102 esperaba [101,103], trajo {:?}", open_seqs));
+        }
+
+        // 3) Vista AYER (sin carryover): Tech A = (2, 1 open [103], 1 comp [109], 0 canc), Tech B = (0,0,0,0)
+        let ayer_url = format!(
+            "/api/technicians/realtime-tracking?bases={}&date_from={}&date_to={}",
+            base_code, yesterday_str, yesterday_str
+        );
+        let (st_ayer, _, body_ayer) = http_req(addr, "GET", &ayer_url, Some(&tok), &[], None).await;
+        if st_ayer != StatusCode::OK {
+            return Err(format!("GET ayer tracking failed: {} {}", st_ayer, body_ayer));
+        }
+        let ayer_json: Value = serde_json::from_str(&body_ayer).map_err(|e| e.to_string())?;
+        let ayer_techs = ayer_json["technicians"].as_array().ok_or("ayer technicians")?;
+        if extract_counts(ayer_techs, tech_a_id) != Some((2, 1, 1, 0))
+            || extract_counts(ayer_techs, tech_b_id) != Some((0, 0, 0, 0))
+        {
+            return Err(format!("Conteos AYER inesperados: {:?}", ayer_techs));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query("DELETE FROM jireh_technician_mappings WHERE jireh_tech_name IN ($1, $2)")
+        .bind(&jir_map_a)
+        .bind(&adm_pat)
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM origin_admin_queue_patterns WHERE pattern = $1")
+        .bind(&adm_pat)
+        .execute(&pool)
+        .await;
+    tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn test_catalog_view_only_vs_create_permissions() {
+    let pool = connect_test_pool().await;
+    let tag = alpha_tag();
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+    let sup_uname = format!("SUPCAT{}", tag);
+    let mut tracker = CleanupTracker {
+        cust_prefix: format!("CATPERM{}", tag),
+        usernames: vec![sup_uname.clone()],
+        ..Default::default()
+    };
+    let mut created_role_id: Option<Uuid> = None;
+    let mut created_status_id: Option<Uuid> = None;
+
+    let test_res: Result<(), String> = async {
+        let ger_role_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let ger_uname = format!("GERCAT{}", tag);
+        tracker.usernames.push(ger_uname.clone());
+        let pw_hash = hash_password("ClaveCat2026!").map_err(|e| e.to_string())?;
+        let ger_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Ger Cat Tester', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&ger_uname)
+        .bind(&pw_hash)
+        .bind(ger_role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(ger_uid);
+        let (ger_tok, _) = create_user_session(&pool, ger_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        // 1) Crear nivel con Situaciones MCT, Técnicos y Tipos OT en Solo Vista, Empresas Sin Acceso
+        let (st_role, _, body_role) = http_req(
+            addr,
+            "POST",
+            "/api/roles",
+            Some(&ger_tok),
+            &[],
+            Some(
+                json!({
+                    "name": format!("SUPERVISOR VISTA MCT {}", tag),
+                    "hierarchy_rank": 55,
+                    "permissions": {
+                        "can_view_catalogs_masters": true,
+                        "can_view_catalog_technicians": true,
+                        "can_manage_catalog_technicians": false,
+                        "can_view_catalog_companies": false,
+                        "can_manage_catalog_companies": false,
+                        "can_view_catalog_order_types": true,
+                        "can_manage_catalog_order_types": false,
+                        "can_view_catalog_mct_statuses": true,
+                        "can_manage_catalog_mct_statuses": false
+                    }
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_role != StatusCode::OK {
+            return Err(format!("POST /api/roles failed: {} {}", st_role, body_role));
+        }
+        let role_json: Value = serde_json::from_str(&body_role).map_err(|e| e.to_string())?;
+        let rid = Uuid::parse_str(role_json["id"].as_str().unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+        created_role_id = Some(rid);
+
+        if role_json["permissions"]["can_view_catalogs_masters"] != true
+            || role_json["permissions"]["can_view_catalog_mct_statuses"] != true
+            || role_json["permissions"]["can_manage_catalog_mct_statuses"] != false
+            || role_json["permissions"]["can_view_catalog_companies"] != false
+        {
+            return Err(format!("Permisos de rol inesperados: {}", role_json["permissions"]));
+        }
+
+        let sup_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Sup Solo Vista', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&sup_uname)
+        .bind(&pw_hash)
+        .bind(rid)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(sup_uid);
+        let (sup_tok, _) = create_user_session(&pool, sup_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        // 2) Supervisor puede consultar GET /api/statuses, /api/technicians y /api/order-types
+        for ep in ["/api/statuses", "/api/technicians", "/api/order-types"] {
+            let (st_get, _, body_get) = http_req(addr, "GET", ep, Some(&sup_tok), &[], None).await;
+            if st_get != StatusCode::OK {
+                return Err(format!("GET {} con Solo Vista falló: {} {}", ep, st_get, body_get));
+            }
+        }
+
+        // 3) Mutaciones en catálogos de Solo Vista y Sin Acceso responden 403 FORBIDDEN
+        let (st_create_status, _, _) = http_req(
+            addr,
+            "POST",
+            "/api/statuses",
+            Some(&sup_tok),
+            &[],
+            Some(json!({ "name": format!("MCT BLOQUEADA {}", tag) }).to_string().as_bytes()),
+        )
+        .await;
+        if st_create_status != StatusCode::FORBIDDEN {
+            return Err(format!("POST /api/statuses debió dar 403, dio {}", st_create_status));
+        }
+
+        let (st_create_comp, _, _) = http_req(
+            addr,
+            "POST",
+            "/api/companies",
+            Some(&sup_tok),
+            &[],
+            Some(json!({ "name": format!("EMP BLOQUEADA {}", tag) }).to_string().as_bytes()),
+        )
+        .await;
+        if st_create_comp != StatusCode::FORBIDDEN {
+            return Err(format!("POST /api/companies debió dar 403, dio {}", st_create_comp));
+        }
+
+        let (st_create_subcat, _, _) = http_req(
+            addr,
+            "POST",
+            "/api/order-types/subcategories",
+            Some(&sup_tok),
+            &[],
+            Some(json!({ "name": format!("SUB BLOQUEADA {}", tag) }).to_string().as_bytes()),
+        )
+        .await;
+        if st_create_subcat != StatusCode::FORBIDDEN {
+            return Err(format!("POST /api/order-types/subcategories debió dar 403, dio {}", st_create_subcat));
+        }
+
+        // 4) Gerente habilita Ver y crear SOLO en Situaciones MCT (dejando Técnicos en Solo Vista)
+        let (st_upd_role, _, body_upd_role) = http_req(
+            addr,
+            "PUT",
+            &format!("/api/roles/{}", rid),
+            Some(&ger_tok),
+            &[],
+            Some(
+                json!({
+                    "permissions": {
+                        "can_view_catalogs_masters": true,
+                        "can_view_catalog_mct_statuses": true,
+                        "can_manage_catalog_mct_statuses": true
+                    }
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        )
+        .await;
+        if st_upd_role != StatusCode::OK {
+            return Err(format!("PUT /api/roles failed: {} {}", st_upd_role, body_upd_role));
+        }
+
+        // La edición del rol revoca la sesión anterior y la nueva sesión hereda el permiso
+        let (st_revoked, _, _) = http_req(
+            addr,
+            "GET",
+            "/api/statuses",
+            Some(&sup_tok),
+            &[],
+            None,
+        )
+        .await;
+        if st_revoked != StatusCode::UNAUTHORIZED {
+            return Err(format!("La sesión previa debió revocarse (401), dio {}", st_revoked));
+        }
+        let (sup_tok2, _) = create_user_session(&pool, sup_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let (st_create_status_ok, _, body_status_ok) = http_req(
+            addr,
+            "POST",
+            "/api/statuses",
+            Some(&sup_tok2),
+            &[],
+            Some(json!({ "name": format!("MCT PERMITIDA {}", tag) }).to_string().as_bytes()),
+        )
+        .await;
+        if st_create_status_ok != StatusCode::OK {
+            return Err(format!(
+                "POST /api/statuses tras habilitar crear debió dar 200, dio {}: {}",
+                st_create_status_ok, body_status_ok
+            ));
+        }
+        let status_val: Value = serde_json::from_str(&body_status_ok).map_err(|e| e.to_string())?;
+        created_status_id = Uuid::parse_str(status_val["id"].as_str().unwrap_or_default()).ok();
+
+        // Técnicos sigue en Solo Vista -> POST /api/technicians sigue dando 403
+        let (st_create_tech_403, _, _) = http_req(
+            addr,
+            "POST",
+            "/api/technicians",
+            Some(&sup_tok2),
+            &[],
+            Some(json!({ "full_name": "TEC BLOQ", "code": "0501199999999" }).to_string().as_bytes()),
+        )
+        .await;
+        if st_create_tech_403 != StatusCode::FORBIDDEN {
+            return Err(format!("POST /api/technicians en Solo Vista debió dar 403, dio {}", st_create_tech_403));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    if let Some(sid) = created_status_id {
+        let _ = sqlx::query("DELETE FROM mct_tracking_statuses WHERE id = $1")
+            .bind(sid)
+            .execute(&pool)
+            .await;
+    }
+    tracker.cleanup(&pool).await;
+    if let Some(rid) = created_role_id {
+        let _ = sqlx::query("DELETE FROM roles WHERE id = $1")
+            .bind(rid)
+            .execute(&pool)
+            .await;
+    }
     if let Err(e) = test_res {
         panic!("{}", e);
     }

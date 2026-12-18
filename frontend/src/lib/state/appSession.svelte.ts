@@ -377,31 +377,62 @@ export class AppSessionStore {
     (this.currentUser?.hierarchy_rank ?? 0) >= 100 &&
       this.hasModulePerm('can_delete_orders', true)
   );
+  private hasCatalogTabPerm(
+    viewKey: keyof RolePermissions,
+    manageKey: keyof RolePermissions,
+    mode: 'view' | 'manage'
+  ): boolean {
+    if (!this.canViewCatalogsMastersBase) return false;
+    const raw = this.currentUser?.permissions as Record<string, unknown> | undefined;
+    const rawView = typeof raw?.[viewKey] === 'boolean' ? Boolean(raw[viewKey]) : undefined;
+    const rawManage = typeof raw?.[manageKey] === 'boolean' ? Boolean(raw[manageKey]) : undefined;
+    const manage =
+      rawView === false
+        ? false
+        : rawManage !== undefined
+          ? rawManage
+          : rawView === true
+            ? false
+            : this.canViewCatalogsMastersBase;
+    if (mode === 'manage') return manage;
+    if (manage) return true;
+    if (rawView !== undefined) return rawView;
+    return this.canViewCatalogsMastersBase;
+  }
+
   canViewCatalogsMastersBase = $derived(
     this.hasModulePerm('can_view_catalogs_masters', (this.currentUser?.hierarchy_rank ?? 0) >= 80)
   );
+  canViewCatTechs = $derived(
+    this.hasCatalogTabPerm('can_view_catalog_technicians', 'can_manage_catalog_technicians', 'view')
+  );
   canManageCatTechs = $derived(
-    this.canViewCatalogsMastersBase &&
-      this.hasModulePerm('can_manage_catalog_technicians', this.canViewCatalogsMastersBase)
+    this.hasCatalogTabPerm('can_view_catalog_technicians', 'can_manage_catalog_technicians', 'manage')
+  );
+  canViewCatCompanies = $derived(
+    this.hasCatalogTabPerm('can_view_catalog_companies', 'can_manage_catalog_companies', 'view')
   );
   canManageCatCompanies = $derived(
-    this.canViewCatalogsMastersBase &&
-      this.hasModulePerm('can_manage_catalog_companies', this.canViewCatalogsMastersBase)
+    this.hasCatalogTabPerm('can_view_catalog_companies', 'can_manage_catalog_companies', 'manage')
+  );
+  canViewCatOrderTypes = $derived(
+    this.hasCatalogTabPerm('can_view_catalog_order_types', 'can_manage_catalog_order_types', 'view')
   );
   canManageCatOrderTypes = $derived(
-    this.canViewCatalogsMastersBase &&
-      this.hasModulePerm('can_manage_catalog_order_types', this.canViewCatalogsMastersBase)
+    this.hasCatalogTabPerm('can_view_catalog_order_types', 'can_manage_catalog_order_types', 'manage')
+  );
+  canViewCatStatuses = $derived(
+    this.hasCatalogTabPerm('can_view_catalog_mct_statuses', 'can_manage_catalog_mct_statuses', 'view')
   );
   canManageCatStatuses = $derived(
-    this.canViewCatalogsMastersBase &&
-      this.hasModulePerm('can_manage_catalog_mct_statuses', this.canViewCatalogsMastersBase)
+    this.hasCatalogTabPerm('can_view_catalog_mct_statuses', 'can_manage_catalog_mct_statuses', 'manage')
   );
   canViewCatalogsMasters = $derived(
     this.canViewCatalogsMastersBase &&
-      (this.canManageCatTechs ||
-        this.canManageCatCompanies ||
-        this.canManageCatOrderTypes ||
-        this.canManageCatStatuses)
+      (this.canViewCatTechs ||
+        this.canViewCatCompanies ||
+        this.canViewCatOrderTypes ||
+        this.canViewCatStatuses)
   );
   canManageGovernance = $derived(
     (this.currentUser?.hierarchy_rank ?? 0) >= 100 &&
@@ -432,6 +463,27 @@ export class AppSessionStore {
     return false;
   }
 
+  ensureCanManageCatalog(
+    subtab: AdminMasterSubtab,
+    actionLabel = 'crear o modificar registros en este catálogo'
+  ): boolean {
+    const allowed =
+      subtab === 'technicians'
+        ? this.canManageCatTechs
+        : subtab === 'companies'
+          ? this.canManageCatCompanies
+          : subtab === 'order_types'
+            ? this.canManageCatOrderTypes
+            : this.canManageCatStatuses;
+    if (allowed) return true;
+    this.showNotification(
+      `Modo solo vista: tu nivel permite consultar esta pestaña, pero no tiene permiso para ${actionLabel}.`,
+      'warning',
+      'Solo Vista (Catálogo)'
+    );
+    return false;
+  }
+
   isDashboardTabAllowed(tab: DashboardTabKey): boolean {
     if (tab === 'general') return this.canViewDashGeneral;
     if (tab === 'order_types') return this.canViewDashOrderTypes;
@@ -453,18 +505,18 @@ export class AppSessionStore {
   }
 
   isMasterSubtabAllowed(subtab: AdminMasterSubtab): boolean {
-    if (subtab === 'technicians') return this.canManageCatTechs;
-    if (subtab === 'companies') return this.canManageCatCompanies;
-    if (subtab === 'order_types') return this.canManageCatOrderTypes;
-    if (subtab === 'mct_statuses') return this.canManageCatStatuses;
+    if (subtab === 'technicians') return this.canViewCatTechs;
+    if (subtab === 'companies') return this.canViewCatCompanies;
+    if (subtab === 'order_types') return this.canViewCatOrderTypes;
+    if (subtab === 'mct_statuses') return this.canViewCatStatuses;
     return false;
   }
 
   getFirstAllowedMasterSubtab(): AdminMasterSubtab {
-    if (this.canManageCatTechs) return 'technicians';
-    if (this.canManageCatCompanies) return 'companies';
-    if (this.canManageCatOrderTypes) return 'order_types';
-    if (this.canManageCatStatuses) return 'mct_statuses';
+    if (this.canViewCatTechs) return 'technicians';
+    if (this.canViewCatCompanies) return 'companies';
+    if (this.canViewCatOrderTypes) return 'order_types';
+    if (this.canViewCatStatuses) return 'mct_statuses';
     return 'technicians';
   }
 

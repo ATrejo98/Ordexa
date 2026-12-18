@@ -69,20 +69,54 @@
     { key: 'can_view_dashboard_warranties', label: 'Auditoría de Garantías', short: 'Garantías', desc: 'Clasificar garantías reales, no aplica y ocultas' },
   ];
 
-  const CATALOG_SUB_PERM_DEFS: Array<{
-    key: keyof RolePermissions;
+  type CatalogAccessMode = 'none' | 'view' | 'manage';
+  interface CatalogSubPermDef {
+    id: string;
+    viewKey: keyof RolePermissions;
+    manageKey: keyof RolePermissions;
     label: string;
     short: string;
     desc: string;
-  }> = [
-    { key: 'can_manage_catalog_technicians', label: 'Técnicos de Campo', short: 'Técnicos', desc: 'Crear, editar y gestionar técnicos y cupos' },
-    { key: 'can_manage_catalog_companies', label: 'Empresas / Proveedores', short: 'Empresas', desc: 'Registrar contratistas y reglas por empresa' },
-    { key: 'can_manage_catalog_order_types', label: 'Tipos de Orden (Labores)', short: 'Tipos OT', desc: 'Homologar tipos de orden y categorías JANTRAR' },
-    { key: 'can_manage_catalog_mct_statuses', label: 'Situaciones MCT', short: 'Situaciones', desc: 'Configurar estados operativos internos de seguimiento' },
+  }
+
+  const CATALOG_SUB_PERM_DEFS: CatalogSubPermDef[] = [
+    {
+      id: 'technicians',
+      viewKey: 'can_view_catalog_technicians',
+      manageKey: 'can_manage_catalog_technicians',
+      label: 'Técnicos de Campo',
+      short: 'Técnicos',
+      desc: 'Consultar personal operativo o crear, editar y desvincular técnicos',
+    },
+    {
+      id: 'companies',
+      viewKey: 'can_view_catalog_companies',
+      manageKey: 'can_manage_catalog_companies',
+      label: 'Empresas / Proveedores',
+      short: 'Empresas',
+      desc: 'Consultar contratistas o registrar empresas, reglas y topes diarios',
+    },
+    {
+      id: 'order_types',
+      viewKey: 'can_view_catalog_order_types',
+      manageKey: 'can_manage_catalog_order_types',
+      label: 'Tipos de Orden (Labores)',
+      short: 'Tipos OT',
+      desc: 'Consultar labores o crear subclasificaciones, agrupar y excluir',
+    },
+    {
+      id: 'mct_statuses',
+      viewKey: 'can_view_catalog_mct_statuses',
+      manageKey: 'can_manage_catalog_mct_statuses',
+      label: 'Situaciones MCT',
+      short: 'Situaciones MCT',
+      desc: 'Consultar estados de seguimiento o crear, editar y eliminar',
+    },
   ];
 
   const DASHBOARD_TAB_KEYS = DASHBOARD_TAB_PERM_DEFS.map(d => d.key);
-  const CATALOG_SUB_KEYS = CATALOG_SUB_PERM_DEFS.map(d => d.key);
+  const CATALOG_VIEW_KEYS = CATALOG_SUB_PERM_DEFS.map(d => d.viewKey);
+  const CATALOG_MANAGE_KEYS = CATALOG_SUB_PERM_DEFS.map(d => d.manageKey);
 
   const MODULAR_PERMISSION_DEFS: Array<{
     key: keyof RolePermissions;
@@ -102,7 +136,7 @@
     { key: 'can_edit_coverage_map', label: 'Modificar Mapa de Cobertura', short: 'Editar Mapa', desc: 'Dibujar polígonos, pines KML/colonias', group: 'ops' },
     { key: 'can_move_out_of_ense', label: 'Mover Fuera de Área', short: 'Fuera de Área', desc: 'Trasladar o reincorporar órdenes del área operativa', group: 'ops' },
     { key: 'can_delete_orders', label: 'Eliminar Órdenes de Trabajo', short: 'Eliminar OT', desc: 'Borrado definitivo de órdenes de trabajo (solo Gerencia)', group: 'ops', ownerOnly: true },
-    { key: 'can_view_catalogs_masters', label: 'Catálogos Maestros', short: 'Catálogos', desc: 'Sub-catálogos operativos configurables (acceso y creación)', group: 'admin' },
+    { key: 'can_view_catalogs_masters', label: 'Catálogos Maestros', short: 'Catálogos', desc: 'Sub-catálogos operativos configurables por pestaña (Sin acceso / Solo vista / Ver y crear)', group: 'admin' },
     { key: 'can_view_governance', label: 'Consultar Gobernanza (Solo Lectura)', short: 'Ver Gobernanza', desc: 'Visualizar sistemas, homologaciones, SLA y reglas sin modificar configuraciones globales', group: 'admin' },
     { key: 'can_manage_governance', label: 'Administrar Gobernanza Global', short: 'Admin. Gobernanza', desc: 'Exclusivo Gerencia / Dueño (rango 100 + Todas las Bases/Sistemas): editar sistemas, bases, SLA y reglas', group: 'admin', ownerOnly: true },
     { key: 'can_view_activity_logs', label: 'Logs de Actividad (SmartOLT)', short: 'Logs Sistema', desc: 'Panel general e historial de movimientos por agente', group: 'admin' },
@@ -137,9 +171,13 @@
       can_move_out_of_ense: rank >= 50,
       can_delete_orders: isOwner,
       can_view_catalogs_masters: catOn,
+      can_view_catalog_technicians: catOn,
       can_manage_catalog_technicians: catOn,
+      can_view_catalog_companies: catOn,
       can_manage_catalog_companies: catOn,
+      can_view_catalog_order_types: catOn,
       can_manage_catalog_order_types: catOn,
+      can_view_catalog_mct_statuses: catOn,
       can_manage_catalog_mct_statuses: catOn,
       can_view_governance: isOwner,
       can_manage_governance: isOwner,
@@ -154,8 +192,42 @@
       typeof raw[k] === 'boolean' ? Boolean(raw[k]) : fallback;
     const dashMaster = boolOr('can_view_dashboard', def.can_view_dashboard);
     const fieldVisMaster = boolOr('can_view_field_visibility', Boolean(def.can_view_field_visibility));
-    const catMaster = boolOr('can_view_catalogs_masters', def.can_view_catalogs_masters);
+    const anyCatSub = CATALOG_SUB_PERM_DEFS.some(
+      d => typeof raw[d.viewKey] === 'boolean' || typeof raw[d.manageKey] === 'boolean'
+    );
+    const catMaster = boolOr('can_view_catalogs_masters', anyCatSub ? true : def.can_view_catalogs_masters);
     const isOwner = lvl.hierarchy_rank >= 100;
+
+    const catPerms: Partial<RolePermissions> = {};
+    for (const cd of CATALOG_SUB_PERM_DEFS) {
+      if (!catMaster) {
+        catPerms[cd.viewKey] = false;
+        catPerms[cd.manageKey] = false;
+      } else {
+        const rv = typeof raw[cd.viewKey] === 'boolean' ? Boolean(raw[cd.viewKey]) : undefined;
+        const rm = typeof raw[cd.manageKey] === 'boolean' ? Boolean(raw[cd.manageKey]) : undefined;
+        const manageVal =
+          rv === false
+            ? false
+            : rm !== undefined
+              ? rm
+              : rv === true
+                ? false
+                : catMaster;
+        const viewVal =
+          manageVal
+            ? true
+            : rv !== undefined
+              ? rv
+              : rm === false
+                ? false
+                : catMaster;
+        catPerms[cd.viewKey] = viewVal;
+        catPerms[cd.manageKey] = manageVal;
+      }
+    }
+    const finalCatMaster = catMaster && CATALOG_VIEW_KEYS.some(vk => Boolean(catPerms[vk]));
+
     return {
       can_view_dashboard: dashMaster,
       can_export_dashboard_excel: dashMaster && boolOr('can_export_dashboard_excel', Boolean(def.can_export_dashboard_excel)),
@@ -173,11 +245,8 @@
       can_edit_coverage_map: boolOr('can_edit_coverage_map', def.can_edit_coverage_map),
       can_move_out_of_ense: boolOr('can_move_out_of_ense', def.can_move_out_of_ense),
       can_delete_orders: isOwner ? boolOr('can_delete_orders', Boolean(def.can_delete_orders)) : false,
-      can_view_catalogs_masters: catMaster,
-      can_manage_catalog_technicians: catMaster && boolOr('can_manage_catalog_technicians', catMaster),
-      can_manage_catalog_companies: catMaster && boolOr('can_manage_catalog_companies', catMaster),
-      can_manage_catalog_order_types: catMaster && boolOr('can_manage_catalog_order_types', catMaster),
-      can_manage_catalog_mct_statuses: catMaster && boolOr('can_manage_catalog_mct_statuses', catMaster),
+      can_view_catalogs_masters: finalCatMaster,
+      ...catPerms,
       can_view_governance: boolOr('can_view_governance', def.can_view_governance) || (isOwner && boolOr('can_manage_governance', Boolean(def.can_manage_governance ?? def.can_view_governance))),
       can_manage_governance: isOwner
         ? (boolOr('can_view_governance', def.can_view_governance) &&
@@ -191,8 +260,77 @@
     return keys.filter(k => Boolean(perms[k])).length;
   }
 
+  function callerCanCatalogView(def: CatalogSubPermDef): boolean {
+    if (!currentUser.permissions?.can_view_catalogs_masters) return false;
+    return Boolean(currentUser.permissions?.[def.viewKey] ?? currentUser.permissions?.[def.manageKey]);
+  }
+
+  function callerCanCatalogManage(def: CatalogSubPermDef): boolean {
+    if (!currentUser.permissions?.can_view_catalogs_masters) return false;
+    return Boolean(currentUser.permissions?.[def.manageKey]);
+  }
+
+  function getCatalogSubMode(perms: RolePermissions, def: CatalogSubPermDef): CatalogAccessMode {
+    if (!perms.can_view_catalogs_masters || !perms[def.viewKey]) return 'none';
+    return perms[def.manageKey] ? 'manage' : 'view';
+  }
+
+  function setCatalogSubMode(def: CatalogSubPermDef, mode: CatalogAccessMode) {
+    const next: RolePermissions = { ...levelPerms };
+    next[def.viewKey] = mode !== 'none';
+    next[def.manageKey] = mode === 'manage';
+    next.can_view_catalogs_masters = CATALOG_VIEW_KEYS.some(vk => Boolean(next[vk]));
+    levelPerms = next;
+  }
+
+  function toggleCatalogMaster(checked: boolean) {
+    const next: RolePermissions = { ...levelPerms, can_view_catalogs_masters: checked };
+    const defaultManage = Number(levelRank) >= 80;
+    for (const def of CATALOG_SUB_PERM_DEFS) {
+      if (!checked) {
+        next[def.viewKey] = false;
+        next[def.manageKey] = false;
+      } else if (CATALOG_VIEW_KEYS.every(vk => !next[vk])) {
+        if (callerCanCatalogView(def)) {
+          next[def.viewKey] = true;
+          next[def.manageKey] = defaultManage && callerCanCatalogManage(def);
+        }
+      }
+    }
+    next.can_view_catalogs_masters = checked && CATALOG_VIEW_KEYS.some(vk => Boolean(next[vk]));
+    levelPerms = next;
+  }
+
+  function formatCatalogLevelSummary(perms: RolePermissions): { text: string; title: string } {
+    const parts: string[] = [];
+    let viewOnly = 0;
+    let manage = 0;
+    for (const def of CATALOG_SUB_PERM_DEFS) {
+      const m = getCatalogSubMode(perms, def);
+      if (m === 'manage') {
+        manage += 1;
+        parts.push(`${def.short}: Ver y crear`);
+      } else if (m === 'view') {
+        viewOnly += 1;
+        parts.push(`${def.short}: Solo vista`);
+      } else {
+        parts.push(`${def.short}: Sin acceso`);
+      }
+    }
+    if (manage === CATALOG_SUB_PERM_DEFS.length) {
+      return { text: '', title: parts.join(' · ') };
+    }
+    if (manage > 0 && viewOnly > 0) {
+      return { text: ` (${manage} crear, ${viewOnly} vista)`, title: parts.join(' · ') };
+    }
+    if (viewOnly > 0) {
+      return { text: ` (${viewOnly} solo vista)`, title: parts.join(' · ') };
+    }
+    return { text: ` (${manage}/${CATALOG_SUB_PERM_DEFS.length} crear)`, title: parts.join(' · ') };
+  }
+
   function togglePermSubgroup(
-    masterKey: 'can_view_dashboard' | 'can_view_catalogs_masters',
+    masterKey: 'can_view_dashboard',
     subKeys: Array<keyof RolePermissions>,
     subKey: keyof RolePermissions | 'MASTER',
     checked: boolean
@@ -212,15 +350,13 @@
           (next as any)[k] = Boolean(currentUser.permissions?.[k] ?? true);
         }
       }
-      if (masterKey === 'can_view_dashboard') {
-        next.can_export_dashboard_excel = checked
-          ? Boolean(next.can_export_dashboard_excel ?? (Number(levelRank) >= 50 && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? true)))
-          : false;
-      }
+      next.can_export_dashboard_excel = checked
+        ? Boolean(next.can_export_dashboard_excel ?? (Number(levelRank) >= 50 && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? true)))
+        : false;
     } else {
       (next as any)[subKey] = checked;
       (next as any)[masterKey] = subKeys.some(sk => Boolean((next as any)[sk]));
-      if (masterKey === 'can_view_dashboard' && !next.can_view_dashboard) {
+      if (!next.can_view_dashboard) {
         next.can_export_dashboard_excel = false;
       }
     }
@@ -448,8 +584,15 @@
     const isOwnerRank = numericRank >= 100;
     const anyDashTab = DASHBOARD_TAB_KEYS.some(k => Boolean(levelPerms[k]));
     const dashMaster = Boolean(levelPerms.can_view_dashboard) && anyDashTab;
-    const anyCatSub = CATALOG_SUB_KEYS.some(k => Boolean(levelPerms[k]));
+    const anyCatSub = CATALOG_VIEW_KEYS.some(k => Boolean(levelPerms[k]));
     const catMaster = Boolean(levelPerms.can_view_catalogs_masters) && anyCatSub;
+    const sanitizedCatPerms: Partial<RolePermissions> = {};
+    for (const cd of CATALOG_SUB_PERM_DEFS) {
+      const m = catMaster && Boolean(levelPerms[cd.manageKey]);
+      const v = catMaster && (m || Boolean(levelPerms[cd.viewKey]));
+      sanitizedCatPerms[cd.viewKey] = v;
+      sanitizedCatPerms[cd.manageKey] = m;
+    }
     const sanitizedPerms: RolePermissions = {
       ...levelPerms,
       can_view_dashboard: dashMaster,
@@ -462,10 +605,7 @@
       can_view_dashboard_warranties: dashMaster && Boolean(levelPerms.can_view_dashboard_warranties),
       can_export_field_visibility: Boolean(levelPerms.can_view_field_visibility) && Boolean(levelPerms.can_export_field_visibility),
       can_view_catalogs_masters: catMaster,
-      can_manage_catalog_technicians: catMaster && Boolean(levelPerms.can_manage_catalog_technicians),
-      can_manage_catalog_companies: catMaster && Boolean(levelPerms.can_manage_catalog_companies),
-      can_manage_catalog_order_types: catMaster && Boolean(levelPerms.can_manage_catalog_order_types),
-      can_manage_catalog_mct_statuses: catMaster && Boolean(levelPerms.can_manage_catalog_mct_statuses),
+      ...sanitizedCatPerms,
       can_delete_orders: isOwnerRank ? Boolean(levelPerms.can_delete_orders) : false,
       can_view_governance: Boolean(levelPerms.can_view_governance) || (isOwnerRank && Boolean(levelPerms.can_manage_governance)),
       can_manage_governance:
@@ -1288,20 +1428,18 @@
               {#each MODULAR_PERMISSION_DEFS as def (def.key)}
                 {@const extracted = extractLevelPerms(lvl)}
                 {@const enabled = extracted[def.key]}
+                {@const catSum = def.key === 'can_view_catalogs_masters' && enabled ? formatCatalogLevelSummary(extracted) : null}
                 {@const subCountText =
                   def.key === 'can_view_dashboard' && enabled
                     ? (() => {
                         const c = countEnabledPerms(extracted, DASHBOARD_TAB_KEYS);
                         return c < DASHBOARD_TAB_KEYS.length ? ` (${c}/${DASHBOARD_TAB_KEYS.length})` : '';
                       })()
-                    : def.key === 'can_view_catalogs_masters' && enabled
-                      ? (() => {
-                          const c = countEnabledPerms(extracted, CATALOG_SUB_KEYS);
-                          return c < CATALOG_SUB_KEYS.length ? ` (${c}/${CATALOG_SUB_KEYS.length})` : '';
-                        })()
+                    : catSum
+                      ? catSum.text
                       : ''}
                 <span
-                  title={def.desc}
+                  title={catSum ? `${def.desc} · ${catSum.title}` : def.desc}
                   class={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                     enabled
                       ? def.group === 'admin'
@@ -1706,51 +1844,129 @@
             {/each}
           </div>
 
-          <!-- 3. Catálogos Maestros (Acceso y Creación por Sub-Catálogo) -->
-          <div class={`p-2.5 rounded-lg border space-y-2 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
+          <!-- 3. Catálogos Maestros (Acceso y Creación / Solo Vista por Pestaña) -->
+          <div class={`p-2.5 rounded-lg border space-y-2.5 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_catalogs_masters) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
                 <input
                   type="checkbox"
                   checked={Boolean(levelPerms.can_view_catalogs_masters)}
                   disabled={!Boolean(currentUser.permissions?.can_view_catalogs_masters) || Boolean(editingLevel?.is_system)}
-                  onchange={(ev) => togglePermSubgroup('can_view_catalogs_masters', CATALOG_SUB_KEYS, 'MASTER', (ev.currentTarget as HTMLInputElement).checked)}
+                  onchange={(ev) => toggleCatalogMaster((ev.currentTarget as HTMLInputElement).checked)}
                   class="accent-[#0080FF]"
                 />
-                <span class="font-semibold text-[11px]">3. Catálogos Maestros — Acceso y creación por catálogo</span>
+                <span class="font-semibold text-[11px]">3. Catálogos Maestros — Acceso y permisos por pestaña</span>
               </label>
               <span class="text-[10px] font-mono text-sky-400 font-semibold">
-                {levelPerms.can_view_catalogs_masters ? `${countEnabledPerms(levelPerms, CATALOG_SUB_KEYS)}/${CATALOG_SUB_KEYS.length} catálogos` : 'Oculto'}
+                {#if levelPerms.can_view_catalogs_masters}
+                  {countEnabledPerms(levelPerms, CATALOG_VIEW_KEYS)}/{CATALOG_SUB_PERM_DEFS.length} pestañas · {countEnabledPerms(levelPerms, CATALOG_MANAGE_KEYS)} con creación
+                {:else}
+                  Oculto
+                {/if}
               </span>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-4">
-              {#each CATALOG_SUB_PERM_DEFS as catDef (catDef.key)}
-                {@const catCaller = Boolean(currentUser.permissions?.can_view_catalogs_masters) && Boolean(currentUser.permissions?.[catDef.key] ?? true)}
-                <label
+            <div class="text-[10px] text-slate-400 pl-4 leading-relaxed">
+              Configura para cada pestaña si el nivel tiene <strong class="text-slate-300">Sin acceso</strong>, <strong class="text-sky-400">Solo vista</strong> (consulta sin botones de crear/editar/eliminar) o <strong class="text-emerald-400">Ver y crear</strong>.
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-4">
+              {#each CATALOG_SUB_PERM_DEFS as catDef (catDef.id)}
+                {@const canGrantView = callerCanCatalogView(catDef)}
+                {@const canGrantManage = callerCanCatalogManage(catDef)}
+                {@const curMode = getCatalogSubMode(levelPerms, catDef)}
+                {@const isLocked = Boolean(editingLevel?.is_system)}
+                <div
                   title={catDef.desc}
-                  class={`px-2 py-1.5 rounded border flex items-start gap-1.5 transition-colors ${
-                    levelPerms[catDef.key] && levelPerms.can_view_catalogs_masters
+                  class={`p-2 rounded-lg border space-y-2 transition-colors ${
+                    curMode === 'manage'
                       ? isDarkMode
-                        ? 'bg-[#0c1324] border-sky-500/35 text-slate-100'
-                        : 'bg-sky-50/70 border-sky-300 text-slate-900'
-                      : isDarkMode
-                        ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
-                        : 'bg-slate-50 border-slate-200 text-slate-500'
-                  } ${!catCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                        ? 'bg-[#0c1324] border-emerald-500/40 text-slate-100'
+                        : 'bg-emerald-50/60 border-emerald-300 text-slate-900'
+                      : curMode === 'view'
+                        ? isDarkMode
+                          ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
+                          : 'bg-sky-50/70 border-sky-300 text-slate-900'
+                        : isDarkMode
+                          ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                  }`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(levelPerms[catDef.key]) && Boolean(levelPerms.can_view_catalogs_masters)}
-                    disabled={!catCaller || Boolean(editingLevel?.is_system)}
-                    onchange={(ev) => togglePermSubgroup('can_view_catalogs_masters', CATALOG_SUB_KEYS, catDef.key, (ev.currentTarget as HTMLInputElement).checked)}
-                    class="mt-0.5 accent-[#0080FF]"
-                  />
                   <div class="min-w-0 leading-tight">
-                    <div class="font-semibold text-[11px]">{catDef.label}</div>
-                    <div class="text-[9px] text-slate-400">{catDef.desc}</div>
+                    <div class="flex items-center justify-between gap-1.5">
+                      <span class="font-semibold text-[11px]">{catDef.label}</span>
+                      <span
+                        class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
+                          curMode === 'manage'
+                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                            : curMode === 'view'
+                              ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
+                              : isDarkMode
+                                ? 'bg-slate-800 text-slate-500 border border-slate-700'
+                                : 'bg-slate-200 text-slate-500 border border-slate-300'
+                        }`}
+                      >
+                        {curMode === 'manage' ? 'Ver y crear' : curMode === 'view' ? 'Solo vista' : 'Sin acceso'}
+                      </span>
+                    </div>
+                    <div class="text-[9px] text-slate-400 mt-0.5">{catDef.desc}</div>
                   </div>
-                </label>
+
+                  <div
+                    role="group"
+                    aria-label={`Permiso para ${catDef.label}`}
+                    class={`grid grid-cols-3 gap-1 p-0.5 rounded-md border ${
+                      isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onclick={() => setCatalogSubMode(catDef, 'none')}
+                      class={`py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
+                        isLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
+                        curMode === 'none'
+                          ? isDarkMode
+                            ? 'bg-slate-700 text-white'
+                            : 'bg-white text-slate-800 shadow-xs'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Sin acceso
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canGrantView || isLocked}
+                      onclick={() => setCatalogSubMode(catDef, 'view')}
+                      title={!canGrantView ? 'Tu nivel no tiene acceso a esta pestaña' : 'Permitir entrar a la pestaña en modo lectura'}
+                      class={`py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
+                        !canGrantView || isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
+                        curMode === 'view'
+                          ? 'bg-[#0080FF] text-white shadow-xs'
+                          : 'text-slate-400 hover:text-sky-300'
+                      }`}
+                    >
+                      Solo vista
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canGrantManage || isLocked}
+                      onclick={() => setCatalogSubMode(catDef, 'manage')}
+                      title={!canGrantManage ? 'Tu nivel solo tiene vista en esta pestaña' : 'Permitir consultar, crear, editar y eliminar'}
+                      class={`py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
+                        !canGrantManage || isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
+                        curMode === 'manage'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-slate-400 hover:text-emerald-300'
+                      }`}
+                    >
+                      Ver y crear
+                    </button>
+                  </div>
+                </div>
               {/each}
             </div>
           </div>

@@ -137,6 +137,7 @@ pub struct TopSubcategoryType {
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
 pub struct DashboardDrilldownOrder {
     pub id: Uuid,
+    pub internal_number: i64,
     pub customer_code: String,
     pub sequential: Option<String>,
     pub customer_name: Option<String>,
@@ -146,11 +147,18 @@ pub struct DashboardDrilldownOrder {
     pub sector: Option<String>,
     pub base_name: String,
     pub origin_registered_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
     pub scheduled_date: Option<NaiveDate>,
+    pub scheduled_technician_id: Option<Uuid>,
     pub scheduled_technician_name: Option<String>,
+    pub jireh_official_tech: Option<String>,
+    pub source_system: Option<String>,
     pub mct_status_code: Option<String>,
     pub mct_status_name: Option<String>,
     pub jireh_official_status: Option<String>,
+    pub operational_category: Option<String>,
+    pub priority_level: i32,
+    pub version: i32,
     pub antiquity_days: i32,
 }
 

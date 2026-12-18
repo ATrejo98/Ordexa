@@ -237,6 +237,7 @@ pub struct TechnicianOpsFilterParams {
     pub only_with_orders: Option<bool>,
     pub only_mapped: Option<bool>,
     pub date_field: Option<String>,
+    pub carryover_open: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Clone, Default)]
@@ -249,6 +250,7 @@ pub struct TechnicianOrdersQueryParams {
     pub status_filter: Option<String>,
     pub search: Option<String>,
     pub date_field: Option<String>,
+    pub carryover_open: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }

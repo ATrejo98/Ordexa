@@ -829,7 +829,7 @@
                         </button>
                       {/if}
 
-                      {#if appSession.canViewCatalogsMasters && store.importPreviewData?.skipped_types}
+                      {#if appSession.canManageCatOrderTypes && store.importPreviewData?.skipped_types}
                         {@const matchType = store.importPreviewData.skipped_types.find(st => st.name.trim().toUpperCase() === order.order_type.trim().toUpperCase())}
                         {#if matchType}
                           <button

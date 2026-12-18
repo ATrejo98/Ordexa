@@ -29,6 +29,9 @@
     void catalogsStore.ensureGovernanceLoaded();
     void catalogsStore.ensureDashboardSettingsLoaded();
     void catalogsStore.ensureWarrantyRulesLoaded();
+    if (appSession.canViewCatOrderTypes) {
+      void catalogsStore.loadSubcategories();
+    }
   });
 </script>
 
@@ -36,8 +39,8 @@
           <!-- BARRA DE SUBPESTAÑAS HOMOGÉNEA Y 100% VISIBLE (SIN RECORTE HORIZONTAL) -->
           <div class={`flex flex-wrap items-center gap-1 border-b pb-1 ${appSession.isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
             {#if appSession.adminScope === 'masters' && appSession.canViewCatalogsMasters}
-              <!-- SUBTABS: CATÁLOGOS MAESTROS OPERATIVOS (SEGÚN PERMISO DE CREACIÓN/ACCESO POR NIVEL) -->
-              {#if appSession.canManageCatTechs}
+              <!-- SUBTABS: CATÁLOGOS MAESTROS OPERATIVOS (SOLO VISTA O CREAR/EDITAR SEGÚN NIVEL) -->
+              {#if appSession.canViewCatTechs}
                 <button 
                   type="button"
                   onclick={() => { appSession.adminMasterSubtab = 'technicians'; appSession.adminCatalogSubtab = 'technicians'; }}
@@ -52,10 +55,13 @@
                   <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-[#0080FF] font-mono font-semibold">
                     {catalogsStore.technicians.length}
                   </span>
+                  {#if !appSession.canManageCatTechs}
+                    <span class="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">Vista</span>
+                  {/if}
                 </button>
               {/if}
 
-              {#if appSession.canManageCatCompanies}
+              {#if appSession.canViewCatCompanies}
                 <button 
                   type="button"
                   onclick={() => { appSession.adminMasterSubtab = 'companies'; appSession.adminCatalogSubtab = 'companies'; }}
@@ -70,10 +76,13 @@
                   <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-[#0080FF] font-mono font-semibold">
                     {catalogsStore.companies.length}
                   </span>
+                  {#if !appSession.canManageCatCompanies}
+                    <span class="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">Vista</span>
+                  {/if}
                 </button>
               {/if}
 
-              {#if appSession.canManageCatOrderTypes}
+              {#if appSession.canViewCatOrderTypes}
                 <button 
                   type="button"
                   onclick={() => { appSession.adminMasterSubtab = 'order_types'; appSession.adminCatalogSubtab = 'order_types'; catalogsStore.loadSubcategories(); catalogsStore.loadOrderTypes(); }}
@@ -88,10 +97,13 @@
                   <span class="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-400 font-mono font-semibold">
                     {catalogsStore.orderTypes.length}
                   </span>
+                  {#if !appSession.canManageCatOrderTypes}
+                    <span class="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">Vista</span>
+                  {/if}
                 </button>
               {/if}
 
-              {#if appSession.canManageCatStatuses}
+              {#if appSession.canViewCatStatuses}
                 <button 
                   type="button"
                   onclick={() => { appSession.adminMasterSubtab = 'mct_statuses'; appSession.adminCatalogSubtab = 'mct_statuses'; catalogsStore.loadStatuses(); }}
@@ -106,6 +118,9 @@
                   <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-[#0080FF] font-mono font-semibold">
                     {catalogsStore.statuses.length}
                   </span>
+                  {#if !appSession.canManageCatStatuses}
+                    <span class="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">Vista</span>
+                  {/if}
                 </button>
               {/if}
 
@@ -949,7 +964,7 @@
                             {b.code}
                           </span>
                           <div class="flex items-center gap-1.5 text-slate-400 text-[10px]">
-                            {#if (b.technicians_count || 0) > 0 && appSession.canManageCatTechs}
+                            {#if (b.technicians_count || 0) > 0 && appSession.canViewCatTechs}
                               <button
                                 type="button"
                                 onclick={() => catalogsStore.goToTechniciansForBase(b.id)}
@@ -999,7 +1014,7 @@
                             </td>
                             <td class="p-2.5 font-mono text-sky-400 font-bold">{b.code}</td>
                             <td class="p-2.5 text-center font-mono font-bold text-emerald-400">
-                              {#if (b.technicians_count || 0) > 0 && appSession.canManageCatTechs}
+                              {#if (b.technicians_count || 0) > 0 && appSession.canViewCatTechs}
                                 <button
                                   type="button"
                                   onclick={() => catalogsStore.goToTechniciansForBase(b.id)}
@@ -1248,8 +1263,9 @@
           {/if}
 
           <!-- SUBTAB: TÉCNICOS DE CAMPO (CATÁLOGO MAESTRO) -->
-          {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'technicians' && appSession.canManageCatTechs}
+          {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'technicians' && appSession.canViewCatTechs}
             <div class="space-y-4">
+              {#if appSession.canManageCatTechs}
               <!-- REGISTRO DE NUEVO TÉCNICO -->
               <div class={`border rounded-lg p-4 shadow-sm ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
                 <h3 class={`text-xs font-bold uppercase tracking-wider mb-3 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
@@ -1332,6 +1348,12 @@
                   </div>
                 </div>
               </div>
+              {:else}
+                <div class={`border rounded-lg px-4 py-2.5 text-xs flex items-center gap-2 ${appSession.isDarkMode ? 'bg-sky-500/10 border-sky-500/30 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-800'}`}>
+                  <span class="px-2 py-0.5 rounded bg-sky-500/20 font-bold text-[10px] uppercase">Solo vista</span>
+                  <span>Tu nivel de acceso permite consultar el catálogo de Técnicos de Campo, pero no crear, editar ni desvincular registros.</span>
+                </div>
+              {/if}
 
               <!-- LISTADO DE TÉCNICOS -->
               <div class={`border rounded-lg p-5 shadow-sm transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
@@ -1452,32 +1474,34 @@
                               <span class="text-emerald-400 font-semibold">{t.active_orders_count ?? 0} act</span> • <span class="text-slate-300">{t.completed_orders_count ?? 0} fin</span>
                             </div>
                           </div>
-                          {#if t.base_id && appSession.currentUser?.all_bases}
-                            <button
+                          {#if appSession.canManageCatTechs}
+                            {#if t.base_id && appSession.currentUser?.all_bases}
+                              <button
+                                type="button"
+                                onclick={() => catalogsStore.handleUnlinkTechnicianBase(t)}
+                                class="p-1 rounded text-amber-400 hover:bg-amber-500/10 hover:text-amber-300 transition-colors cursor-pointer"
+                                title={`Desvincular de la base ${t.base_name || ''}`}
+                              >
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1M4 4l16 16"/></svg>
+                              </button>
+                            {/if}
+                            <button 
                               type="button"
-                              onclick={() => catalogsStore.handleUnlinkTechnicianBase(t)}
-                              class="p-1 rounded text-amber-400 hover:bg-amber-500/10 hover:text-amber-300 transition-colors cursor-pointer"
-                              title={`Desvincular de la base ${t.base_name || ''}`}
+                              onclick={() => catalogsStore.openEditTechnician(t)}
+                              class="p-1 rounded text-sky-400 hover:bg-sky-500/10 hover:text-sky-300 transition-colors cursor-pointer"
+                              title="Editar datos del técnico"
                             >
-                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1M4 4l16 16"/></svg>
+                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                            </button>
+                            <button 
+                              type="button"
+                              onclick={() => catalogsStore.handleDeleteTechnician(t)}
+                              class="p-1 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors cursor-pointer"
+                              title="Eliminar técnico del catálogo"
+                            >
+                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                             </button>
                           {/if}
-                          <button 
-                            type="button"
-                            onclick={() => catalogsStore.openEditTechnician(t)}
-                            class="p-1 rounded text-sky-400 hover:bg-sky-500/10 hover:text-sky-300 transition-colors cursor-pointer"
-                            title="Editar datos del técnico"
-                          >
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
-                          </button>
-                          <button 
-                            type="button"
-                            onclick={() => catalogsStore.handleDeleteTechnician(t)}
-                            class="p-1 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors cursor-pointer"
-                            title="Eliminar técnico del catálogo"
-                          >
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                          </button>
                         </div>
                       </div>
                     {/each}
@@ -1488,8 +1512,9 @@
           {/if}
 
           <!-- SUBTAB: EMPRESAS Y PROVEEDORES (CATÁLOGO MAESTRO) -->
-          {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'companies' && appSession.canManageCatCompanies}
+          {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'companies' && appSession.canViewCatCompanies}
             <div class="space-y-4">
+              {#if appSession.canManageCatCompanies}
               <!-- REGISTRO DE NUEVA EMPRESA -->
               <div class={`border rounded-lg p-4 shadow-sm ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
                 <h3 class={`text-xs font-bold uppercase tracking-wider mb-3 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
@@ -1512,6 +1537,12 @@
                   </button>
                 </div>
               </div>
+              {:else}
+                <div class={`border rounded-lg px-4 py-2.5 text-xs flex items-center gap-2 ${appSession.isDarkMode ? 'bg-sky-500/10 border-sky-500/30 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-800'}`}>
+                  <span class="px-2 py-0.5 rounded bg-sky-500/20 font-bold text-[10px] uppercase">Solo vista</span>
+                  <span>Tu nivel de acceso permite consultar Empresas / Proveedores y sus topes, pero no crear ni modificar reglas.</span>
+                </div>
+              {/if}
 
               <!-- LISTADO DE EMPRESAS -->
               <div class={`border rounded-lg p-5 shadow-sm transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
@@ -1534,24 +1565,26 @@
                         <div>
                           <div class="flex items-start justify-between gap-2">
                             <div class={`font-bold text-sm ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{comp.name}</div>
-                            <div class="flex items-center gap-1 flex-shrink-0">
-                              <button
-                                type="button"
-                                onclick={() => catalogsStore.openEditCompanyModal(comp)}
-                                class="px-2 py-1 rounded-lg bg-blue-500/15 text-[#0080FF] hover:bg-[#0080FF] hover:text-white text-[11px] font-bold transition-colors cursor-pointer"
-                                title="Configurar topes diarios y política anti-mixteo"
-                              >
-                                Reglas
-                              </button>
-                              <button 
-                                type="button"
-                                onclick={() => catalogsStore.handleDeleteCompany(comp)}
-                                class="p-1 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors cursor-pointer"
-                                title="Eliminar empresa"
-                              >
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                              </button>
-                            </div>
+                            {#if appSession.canManageCatCompanies}
+                              <div class="flex items-center gap-1 flex-shrink-0">
+                                <button
+                                  type="button"
+                                  onclick={() => catalogsStore.openEditCompanyModal(comp)}
+                                  class="px-2 py-1 rounded-lg bg-blue-500/15 text-[#0080FF] hover:bg-[#0080FF] hover:text-white text-[11px] font-bold transition-colors cursor-pointer"
+                                  title="Configurar topes diarios y política anti-mixteo"
+                                >
+                                  Reglas
+                                </button>
+                                <button 
+                                  type="button"
+                                  onclick={() => catalogsStore.handleDeleteCompany(comp)}
+                                  class="p-1 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors cursor-pointer"
+                                  title="Eliminar empresa"
+                                >
+                                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                </button>
+                              </div>
+                            {/if}
                           </div>
 
                           <div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
@@ -1905,8 +1938,14 @@
           {/if}
 
           <!-- SUBTAB: TIPOS DE ORDEN (CATÁLOGO MAESTRO) -->
-          {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'order_types' && appSession.canManageCatOrderTypes}
+          {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'order_types' && appSession.canViewCatOrderTypes}
           <div class="space-y-4">
+            {#if !appSession.canManageCatOrderTypes}
+              <div class={`border rounded-lg px-4 py-2.5 text-xs flex items-center gap-2 ${appSession.isDarkMode ? 'bg-sky-500/10 border-sky-500/30 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-800'}`}>
+                <span class="px-2 py-0.5 rounded bg-sky-500/20 font-bold text-[10px] uppercase">Solo vista</span>
+                <span>Tu nivel de acceso permite consultar Subclasificaciones y Labores, pero no crear, reclasificar ni eliminar registros.</span>
+              </div>
+            {/if}
             
             <!-- PANEL 1: SUBCLASIFICACIONES OPERATIVAS DINÁMICAS (CATÁLOGO PROPIO) -->
             <div class={`border rounded-xl p-4 shadow-sm transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
@@ -1930,27 +1969,29 @@
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onclick={() => catalogsStore.isSubcatFormCollapsed = !catalogsStore.isSubcatFormCollapsed}
-                  class={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm ${
-                    !catalogsStore.isSubcatFormCollapsed 
-                      ? 'bg-slate-700 hover:bg-slate-600 text-slate-200' 
-                      : 'bg-[#0080FF] hover:bg-[#0080FF]/90 text-white'
-                  }`}
-                >
-                  {#if catalogsStore.isSubcatFormCollapsed}
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                    <span>+ Nueva Subclasificación</span>
-                  {:else}
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                    <span>Cerrar Formulario</span>
-                  {/if}
-                </button>
+                {#if appSession.canManageCatOrderTypes}
+                  <button
+                    type="button"
+                    onclick={() => catalogsStore.isSubcatFormCollapsed = !catalogsStore.isSubcatFormCollapsed}
+                    class={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm ${
+                      !catalogsStore.isSubcatFormCollapsed 
+                        ? 'bg-slate-700 hover:bg-slate-600 text-slate-200' 
+                        : 'bg-[#0080FF] hover:bg-[#0080FF]/90 text-white'
+                    }`}
+                  >
+                    {#if catalogsStore.isSubcatFormCollapsed}
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                      <span>+ Nueva Subclasificación</span>
+                    {:else}
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                      <span>Cerrar Formulario</span>
+                    {/if}
+                  </button>
+                {/if}
               </div>
 
               <!-- FORMULARIO DESPLEGABLE DE CREACIÓN -->
-              {#if !catalogsStore.isSubcatFormCollapsed}
+              {#if appSession.canManageCatOrderTypes && !catalogsStore.isSubcatFormCollapsed}
                 <div class={`mb-4 p-3.5 rounded-lg border transition-all ${
                   appSession.isDarkMode ? 'bg-[#060a14]/80 border-[#0080FF]/30' : 'bg-slate-50 border-slate-300'
                 }`}>
@@ -2072,26 +2113,28 @@
                             {subcat.name}
                           </span>
                         </div>
-                        <div class="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onclick={() => catalogsStore.openEditSubcategory(subcat)}
-                            title="Editar Subclasificación"
-                            aria-label={`Editar ${subcat.name}`}
-                            class="text-slate-400 hover:text-sky-400 transition-colors p-1 rounded hover:bg-sky-500/10 cursor-pointer"
-                          >
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                          </button>
-                          <button
-                            type="button"
-                            onclick={() => catalogsStore.handleDeleteSubcategory(subcat)}
-                            title="Eliminar Subclasificación"
-                            aria-label={`Eliminar ${subcat.name}`}
-                            class="text-slate-400 hover:text-rose-400 transition-colors p-1 rounded hover:bg-rose-500/10 cursor-pointer"
-                          >
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                          </button>
-                        </div>
+                        {#if appSession.canManageCatOrderTypes}
+                          <div class="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onclick={() => catalogsStore.openEditSubcategory(subcat)}
+                              title="Editar Subclasificación"
+                              aria-label={`Editar ${subcat.name}`}
+                              class="text-slate-400 hover:text-sky-400 transition-colors p-1 rounded hover:bg-sky-500/10 cursor-pointer"
+                            >
+                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                            </button>
+                            <button
+                              type="button"
+                              onclick={() => catalogsStore.handleDeleteSubcategory(subcat)}
+                              title="Eliminar Subclasificación"
+                              aria-label={`Eliminar ${subcat.name}`}
+                              class="text-slate-400 hover:text-rose-400 transition-colors p-1 rounded hover:bg-rose-500/10 cursor-pointer"
+                            >
+                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                            </button>
+                          </div>
+                        {/if}
                       </div>
                       <div class="flex items-center justify-between gap-1">
                         <span class="text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold text-slate-400 bg-slate-800/60 border border-slate-700/50 truncate" title={`Código: ${subcat.code}`}>
@@ -2144,7 +2187,7 @@
                     Sin Asignar: {catalogsStore.orderTypes.filter(t => !t.operation_category).length}
                   </span>
 
-                  {#if catalogsStore.selectedOrderTypeIds.size > 0}
+                  {#if appSession.canManageCatOrderTypes && catalogsStore.selectedOrderTypeIds.size > 0}
                     <button
                       type="button"
                       onclick={catalogsStore.handleBatchDeleteOrderTypes}
@@ -2156,7 +2199,7 @@
                     </button>
                   {/if}
 
-                  {#if catalogsStore.unusedOrderTypesCount > 0}
+                  {#if appSession.canManageCatOrderTypes && catalogsStore.unusedOrderTypesCount > 0}
                     <button
                       type="button"
                       onclick={catalogsStore.handlePurgeUnusedOrderTypes}
@@ -2242,15 +2285,17 @@
                 <table class="w-full text-left text-xs border-collapse">
                   <thead class="sticky top-0 z-10">
                     <tr class={`border-b font-semibold ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-                      <th class="p-2.5 w-8 text-center">
-                        <input
-                          type="checkbox"
-                          checked={catalogsStore.isAllEligibleOrderTypesSelected}
-                          onchange={catalogsStore.toggleSelectAllOrderTypes}
-                          class="rounded text-[#0080FF] focus:ring-0 cursor-pointer"
-                          title="Seleccionar todas las labores sin órdenes de trabajo"
-                        />
-                      </th>
+                      {#if appSession.canManageCatOrderTypes}
+                        <th class="p-2.5 w-8 text-center">
+                          <input
+                            type="checkbox"
+                            checked={catalogsStore.isAllEligibleOrderTypesSelected}
+                            onchange={catalogsStore.toggleSelectAllOrderTypes}
+                            class="rounded text-[#0080FF] focus:ring-0 cursor-pointer"
+                            title="Seleccionar todas las labores sin órdenes de trabajo"
+                          />
+                        </th>
+                      {/if}
                       <th class="p-2.5">Labor / Tipo de Orden en Archivo</th>
                       <th class="p-2.5">Sistema(s) Origen</th>
                       <th class="p-2.5 text-center">Órdenes OT</th>
@@ -2259,29 +2304,33 @@
                       <th class="p-2.5" title="Agrupa múltiples nombres de sistemas externos bajo un único tipo consolidado en ORDEXA (ej. Sin Internet)">
                         Tipo Unificado ORDEXA
                       </th>
-                      <th class="p-2.5 text-right">Acciones</th>
+                      {#if appSession.canManageCatOrderTypes}
+                        <th class="p-2.5 text-right">Acciones</th>
+                      {/if}
                     </tr>
                   </thead>
                   <tbody class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800/60 text-slate-200' : 'divide-slate-200 text-slate-800'}`}>
                     {#if catalogsStore.filteredOrderTypesForAdmin.length === 0}
                       <tr>
-                        <td colspan="8" class="p-8 text-center text-slate-400">
+                        <td colspan={appSession.canManageCatOrderTypes ? 8 : 6} class="p-8 text-center text-slate-400">
                           No se encontraron tipos de orden con los criterios de búsqueda aplicados.
                         </td>
                       </tr>
                     {:else}
                       {#each catalogsStore.filteredOrderTypesForAdmin as ot}
                         <tr class={`transition-colors ${appSession.isDarkMode ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'}`}>
-                          <td class="p-2.5 text-center">
-                            <input
-                              type="checkbox"
-                              checked={catalogsStore.selectedOrderTypeIds.has(ot.id)}
-                              disabled={(ot.orders_count || 0) > 0}
-                              onchange={() => catalogsStore.toggleSelectOrderType(ot.id)}
-                              class="rounded text-[#0080FF] focus:ring-0 cursor-pointer disabled:opacity-20 disabled:cursor-not-allowed"
-                              title={(ot.orders_count || 0) > 0 ? 'Tiene órdenes de trabajo activas' : 'Seleccionar para eliminar'}
-                            />
-                          </td>
+                          {#if appSession.canManageCatOrderTypes}
+                            <td class="p-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                checked={catalogsStore.selectedOrderTypeIds.has(ot.id)}
+                                disabled={(ot.orders_count || 0) > 0}
+                                onchange={() => catalogsStore.toggleSelectOrderType(ot.id)}
+                                class="rounded text-[#0080FF] focus:ring-0 cursor-pointer disabled:opacity-20 disabled:cursor-not-allowed"
+                                title={(ot.orders_count || 0) > 0 ? 'Tiene órdenes de trabajo activas' : 'Seleccionar para eliminar'}
+                              />
+                            </td>
+                          {/if}
                           <td class="p-2.5 font-bold font-mono text-slate-200">
                             {ot.name}
                           </td>
@@ -2319,9 +2368,9 @@
                             <div class="flex items-center gap-2">
                               <select
                                 value={ot.operation_category || 'SIN_CATEGORIA'}
-                                disabled={catalogsStore.updatingCategoryTypeId === ot.id}
+                                disabled={!appSession.canManageCatOrderTypes || catalogsStore.updatingCategoryTypeId === ot.id}
                                 onchange={(e) => catalogsStore.handleCategoryChange(ot, (e.currentTarget as HTMLSelectElement).value)}
-                                class={`px-2 py-1 text-xs rounded border font-medium transition-colors cursor-pointer ${
+                                class={`px-2 py-1 text-xs rounded border font-medium transition-colors ${appSession.canManageCatOrderTypes ? 'cursor-pointer' : 'opacity-75 cursor-not-allowed'} ${
                                   appSession.isDarkMode 
                                     ? 'bg-[#060a14] border-slate-700 text-white focus:border-[#0080FF]' 
                                     : 'bg-white border-slate-300 text-slate-800 focus:border-[#0080FF]'
@@ -2357,9 +2406,9 @@
                                 type="text"
                                 list="ordexa-unified-type-options"
                                 maxlength="120"
-                                disabled={catalogsStore.updatingUnifiedTypeId === ot.id}
+                                disabled={!appSession.canManageCatOrderTypes || catalogsStore.updatingUnifiedTypeId === ot.id}
                                 value={catalogsStore.unifiedTypeDrafts[ot.id] ?? ot.unified_type_name ?? ''}
-                                placeholder="Sin agrupar (usa origen)"
+                                placeholder={appSession.canManageCatOrderTypes ? 'Sin agrupar (usa origen)' : '—'}
                                 oninput={(e) => catalogsStore.setUnifiedTypeDraft(ot.id, (e.currentTarget as HTMLInputElement).value)}
                                 onblur={(e) => void catalogsStore.handleSaveUnifiedType(ot, (e.currentTarget as HTMLInputElement).value)}
                                 onkeydown={(e) => {
@@ -2368,14 +2417,14 @@
                                     (e.currentTarget as HTMLInputElement).blur();
                                   }
                                 }}
-                                title="Asigna un nombre consolidado en ORDEXA para agrupar labores equivalentes (Enter o clic fuera para guardar)"
-                                class={`w-44 px-2 py-1 text-xs rounded border transition-colors ${
+                                title={appSession.canManageCatOrderTypes ? 'Asigna un nombre consolidado en ORDEXA para agrupar labores equivalentes (Enter o clic fuera para guardar)' : 'Solo vista'}
+                                class={`w-44 px-2 py-1 text-xs rounded border transition-colors ${!appSession.canManageCatOrderTypes ? 'opacity-75 cursor-not-allowed' : ''} ${
                                   appSession.isDarkMode
                                     ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500 focus:border-[#0080FF]'
                                     : 'bg-white border-slate-300 text-slate-800 placeholder-slate-400 focus:border-[#0080FF]'
                                 }`}
                               />
-                              {#if ot.unified_type_name}
+                              {#if appSession.canManageCatOrderTypes && ot.unified_type_name}
                                 <button
                                   type="button"
                                   disabled={catalogsStore.updatingUnifiedTypeId === ot.id}
@@ -2391,35 +2440,37 @@
                               {/if}
                             </div>
                           </td>
-                          <td class="p-2.5 text-right">
-                            <div class="flex items-center justify-end gap-1.5">
-                              <button 
-                                disabled={catalogsStore.updatingTypeId === ot.id}
-                                onclick={() => catalogsStore.handleToggleOrderType(ot)}
-                                class={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
-                                  ot.is_ense_applicable 
-                                    ? 'bg-rose-600/80 hover:bg-rose-600 text-white' 
-                                    : 'bg-emerald-600/80 hover:bg-emerald-600 text-white'
-                                }`}
-                              >
-                                {catalogsStore.updatingTypeId === ot.id ? '...' : ot.is_ense_applicable ? 'Excluir' : 'Habilitar'}
-                              </button>
-                              {#if (ot.orders_count || 0) === 0}
-                                <button
-                                  type="button"
-                                  onclick={() => catalogsStore.handleDeleteSingleOrderType(ot)}
-                                  class="p-1 text-slate-400 hover:text-rose-400 rounded hover:bg-rose-500/10 transition cursor-pointer"
-                                  title="Eliminar labor sin órdenes"
+                          {#if appSession.canManageCatOrderTypes}
+                            <td class="p-2.5 text-right">
+                              <div class="flex items-center justify-end gap-1.5">
+                                <button 
+                                  disabled={catalogsStore.updatingTypeId === ot.id}
+                                  onclick={() => catalogsStore.handleToggleOrderType(ot)}
+                                  class={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                                    ot.is_ense_applicable 
+                                      ? 'bg-rose-600/80 hover:bg-rose-600 text-white' 
+                                      : 'bg-emerald-600/80 hover:bg-emerald-600 text-white'
+                                  }`}
                                 >
-                                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                  {catalogsStore.updatingTypeId === ot.id ? '...' : ot.is_ense_applicable ? 'Excluir' : 'Habilitar'}
                                 </button>
-                              {:else}
-                                <span class="p-1 text-slate-600 opacity-30 cursor-not-allowed" title="No se puede eliminar: tiene órdenes activas">
-                                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                                </span>
-                              {/if}
-                            </div>
-                          </td>
+                                {#if (ot.orders_count || 0) === 0}
+                                  <button
+                                    type="button"
+                                    onclick={() => catalogsStore.handleDeleteSingleOrderType(ot)}
+                                    class="p-1 text-slate-400 hover:text-rose-400 rounded hover:bg-rose-500/10 transition cursor-pointer"
+                                    title="Eliminar labor sin órdenes"
+                                  >
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                  </button>
+                                {:else}
+                                  <span class="p-1 text-slate-600 opacity-30 cursor-not-allowed" title="No se puede eliminar: tiene órdenes activas">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                  </span>
+                                {/if}
+                              </div>
+                            </td>
+                          {/if}
                         </tr>
                       {/each}
                     {/if}
@@ -4262,7 +4313,7 @@
         {/if}
 
         <!-- SUBTAB: CATÁLOGO DE SITUACIONES MCT (CATÁLOGO MAESTRO) -->
-        {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'mct_statuses' && appSession.canManageCatStatuses}
+        {#if appSession.adminScope === 'masters' && appSession.adminMasterSubtab === 'mct_statuses' && appSession.canViewCatStatuses}
           <div class="space-y-6">
 
             <!-- PANEL SUPERIOR: INFORMACIÓN Y ESTADÍSTICAS -->
@@ -4302,6 +4353,7 @@
                 </div>
               </div>
 
+              {#if appSession.canManageCatStatuses}
               <!-- FORMULARIO DE CREACIÓN DE NUEVA SITUACIÓN MCT -->
               <div class={`p-4 rounded-xl border mb-6 ${appSession.isDarkMode ? 'bg-[#060a14]/80 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
                 <div class="flex items-center justify-between mb-3">
@@ -4437,6 +4489,12 @@
                   </div>
                 </form>
               </div>
+              {:else}
+                <div class={`border rounded-lg px-4 py-2.5 mb-5 text-xs flex items-center gap-2 ${appSession.isDarkMode ? 'bg-sky-500/10 border-sky-500/30 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-800'}`}>
+                  <span class="px-2 py-0.5 rounded bg-sky-500/20 font-bold text-[10px] uppercase">Solo vista</span>
+                  <span>Tu nivel de acceso permite consultar Situaciones MCT y su conteo de órdenes, pero no crear, editar ni eliminar situaciones.</span>
+                </div>
+              {/if}
 
               <!-- BUSCADOR Y LISTADO DE SITUACIONES MCT -->
               <div class="space-y-3">
@@ -4465,7 +4523,9 @@
                         <th class="p-3 text-center">Tipo de Estado</th>
                         <th class="p-3 text-center">Órdenes Asignadas</th>
                         <th class="p-3 text-center">Naturaleza</th>
-                        <th class="p-3 text-right">Acciones</th>
+                        {#if appSession.canManageCatStatuses}
+                          <th class="p-3 text-right">Acciones</th>
+                        {/if}
                       </tr>
                     </thead>
                     <tbody class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800/60 text-slate-200' : 'divide-slate-200 text-slate-800'}`}>
@@ -4532,29 +4592,31 @@
                           </td>
 
                           <!-- Acciones -->
-                          <td class="p-3 text-right">
-                            <div class="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onclick={() => catalogsStore.openEditStatusModal(s)}
-                                class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-                                title="Editar nombre, color u orden"
-                                aria-label={`Editar situación ${s.name}`}
-                              >
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
-                              </button>
+                          {#if appSession.canManageCatStatuses}
+                            <td class="p-3 text-right">
+                              <div class="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onclick={() => catalogsStore.openEditStatusModal(s)}
+                                  class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                                  title="Editar nombre, color u orden"
+                                  aria-label={`Editar situación ${s.name}`}
+                                >
+                                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                                </button>
 
-                              <button
-                                type="button"
-                                onclick={() => catalogsStore.openDeleteStatusModal(s)}
-                                class="p-1.5 rounded-lg text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer"
-                                title={Number(s.orders_count || 0) > 0 ? `Eliminar etiqueta (limpiará etiqueta en ${s.orders_count} OTs)` : "Eliminar situación"}
-                                aria-label={`Eliminar situación ${s.name}`}
-                              >
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                              </button>
-                            </div>
-                          </td>
+                                <button
+                                  type="button"
+                                  onclick={() => catalogsStore.openDeleteStatusModal(s)}
+                                  class="p-1.5 rounded-lg text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer"
+                                  title={Number(s.orders_count || 0) > 0 ? `Eliminar etiqueta (limpiará etiqueta en ${s.orders_count} OTs)` : "Eliminar situación"}
+                                  aria-label={`Eliminar situación ${s.name}`}
+                                >
+                                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                </button>
+                              </div>
+                            </td>
+                          {/if}
                         </tr>
                       {/each}
                     </tbody>
