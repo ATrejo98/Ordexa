@@ -7,6 +7,7 @@ import {
   fetchCurrentUser,
   hasClientSessionHint,
   logoutUser,
+  touchSessionActivity,
   updateMyThemePreferences,
 } from '../api';
 import {
@@ -183,9 +184,13 @@ export class AppSessionStore {
   bootstrapRoleName = $state<string>('Gerente de ENSE');
   currentUser = $state<AuthUserProfile | null>(null);
   sessionGeneration = $state<number>(0);
+  sessionNotice = $state<string | null>(null);
   health = $state<HealthResponse | null>(null);
   healthLoading = $state<boolean>(true);
   errorMsg = $state<string | null>(null);
+  private lastUserInteractionAt = 0;
+  private lastServerTouchAt = Date.now();
+  private activityTouchInFlight: Promise<void> | null = null;
 
   isChangePasswordModalOpen = $state<boolean>(false);
   cpCurrentPassword = $state<string>('');
@@ -1139,6 +1144,8 @@ export class AppSessionStore {
   handleAuthenticated = async (resp: LoginResponse): Promise<void> => {
     this.clearAllSensitiveSessionState(false);
     clearLegacyStoredAuthTokens();
+    this.sessionNotice = null;
+    this.resetActivityTracking();
     this.currentUser = resp.user;
     this.applyUserThemePreferences(resp.user);
     this.cpCurrentPassword = '';
@@ -1186,6 +1193,8 @@ export class AppSessionStore {
       try {
         await logoutUser();
       } finally {
+        this.sessionNotice = null;
+        this.resetActivityTracking();
         this.currentUser = null;
         this.applyUserThemePreferences(null);
         this.clearAllSensitiveSessionState(true);
@@ -1196,6 +1205,45 @@ export class AppSessionStore {
     } finally {
       this.logoutInFlight = null;
     }
+  };
+
+  resetActivityTracking = (): void => {
+    this.lastUserInteractionAt = 0;
+    this.lastServerTouchAt = Date.now();
+  };
+
+  markUserInteraction = (): void => {
+    if (!this.currentUser) return;
+    const now = Date.now();
+    if (now - this.lastUserInteractionAt >= 5_000) {
+      this.lastUserInteractionAt = now;
+    }
+  };
+
+  markServerActivityTouched = (): void => {
+    this.lastServerTouchAt = Date.now();
+  };
+
+  syncSessionActivityIfActive = async (): Promise<void> => {
+    if (!this.currentUser || this.activityTouchInFlight) return;
+    const now = Date.now();
+    if (
+      this.lastUserInteractionAt <= this.lastServerTouchAt ||
+      now - this.lastServerTouchAt < 4 * 60_000
+    ) {
+      return;
+    }
+    const run = (async () => {
+      try {
+        await touchSessionActivity();
+      } catch {
+        // 401 es manejado por el interceptor global de sesión
+      } finally {
+        this.activityTouchInFlight = null;
+      }
+    })();
+    this.activityTouchInFlight = run;
+    await run;
   };
 
   refreshCurrentProfile = async (): Promise<void> => {

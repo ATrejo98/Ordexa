@@ -10154,3 +10154,252 @@ async fn test_technicians_productivity_meta_bolsa_fields() {
         panic!("{}", e);
     }
 }
+
+#[tokio::test]
+async fn test_session_idle_30m_background_poll_and_remember_12h() {
+    let pool = connect_test_pool().await;
+    run_migrations(&pool)
+        .await
+        .expect("Migraciones fallidas en test_session_idle_30m_background_poll_and_remember_12h");
+    let cfg = Config::from_env();
+    let addr = spawn_test_server(pool.clone(), cfg).await;
+
+    let mut tracker = CleanupTracker::default();
+    let tag = alpha_tag();
+
+    let test_res: Result<(), String> = async {
+        let role_id: Uuid = sqlx::query_scalar(
+            "SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let uname = format!("SESSMODE{}", tag);
+        let raw_pw = "ClaveSesionSegura!2026";
+        let pw_hash = hash_password(raw_pw).map_err(|e| e.to_string())?;
+        let uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ($1, 'Session Mode User', $2, $3, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(&uname)
+        .bind(&pw_hash)
+        .bind(role_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        tracker.user_ids.push(uid);
+        tracker.usernames.push(uname.clone());
+
+        // 1) Login estándar (remember_session = false): cookie de sesión sin Max-Age + vence tras 30m sin actividad real
+        let login_std_body = json!({
+            "username": uname,
+            "password": raw_pw,
+            "remember_session": false,
+        });
+        let raw_std = http_req_raw(
+            addr,
+            "POST",
+            "/api/auth/login",
+            None,
+            &[],
+            Some(login_std_body.to_string().as_bytes()),
+        )
+        .await;
+        if raw_std.status != StatusCode::OK {
+            return Err(format!("Login estándar falló ({}): {}", raw_std.status, raw_std.body));
+        }
+        let tok_std = assert_cookie_login_response(&raw_std, "login remember=false")?;
+        let sess_cookie_std = extract_set_cookie_line(&raw_std.set_cookies, SESSION_COOKIE_NAME)
+            .ok_or("Falta Set-Cookie sesión estándar")?;
+        let csrf_cookie_std = extract_set_cookie_line(&raw_std.set_cookies, CSRF_COOKIE_NAME)
+            .ok_or("Falta Set-Cookie CSRF estándar")?;
+        if sess_cookie_std.contains("Max-Age=") || csrf_cookie_std.contains("Max-Age=") {
+            return Err(format!(
+                "Sesión estándar no debe persistir con Max-Age: {} / {}",
+                sess_cookie_std, csrf_cookie_std
+            ));
+        }
+
+        // Envejecer last_seen_at a hace 20 minutos
+        sqlx::query(
+            "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP - INTERVAL '20 minutes' WHERE user_id = $1",
+        )
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Consulta en segundo plano NO debe extender last_seen_at
+        let (st_bg, _, body_bg) = http_req(
+            addr,
+            "GET",
+            "/api/auth/me",
+            Some(&tok_std),
+            &[("X-Ordexa-Background", "1")],
+            None,
+        )
+        .await;
+        if st_bg != StatusCode::OK {
+            return Err(format!("Poll con <30m debió responder 200 ({}): {}", st_bg, body_bg));
+        }
+        let mins_after_bg: f64 = sqlx::query_scalar(
+            "SELECT (EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_seen_at)) / 60.0)::float8 FROM user_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(uid)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if mins_after_bg < 18.0 {
+            return Err(format!(
+                "X-Ordexa-Background no debe refrescar last_seen_at (edad quedó en {:.2} min)",
+                mins_after_bg
+            ));
+        }
+
+        // Actividad humana (POST /api/auth/activity) SÍ debe refrescar last_seen_at
+        let (st_act, _, body_act) = http_req(
+            addr,
+            "POST",
+            "/api/auth/activity",
+            Some(&tok_std),
+            &[],
+            None,
+        )
+        .await;
+        if st_act != StatusCode::OK {
+            return Err(format!("POST /api/auth/activity falló ({}): {}", st_act, body_act));
+        }
+        let secs_after_act: f64 = sqlx::query_scalar(
+            "SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_seen_at))::float8 FROM user_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(uid)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if secs_after_act > 15.0 {
+            return Err(format!(
+                "POST /api/auth/activity debió actualizar last_seen_at (quedó en {:.2}s)",
+                secs_after_act
+            ));
+        }
+
+        // Envejecer last_seen_at a 31 minutos -> debe expirar (401) y eliminar fila de BD
+        sqlx::query(
+            "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP - INTERVAL '31 minutes' WHERE user_id = $1",
+        )
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let (st_idle, _, body_idle) = http_req(
+            addr,
+            "GET",
+            "/api/auth/me",
+            Some(&tok_std),
+            &[("X-Ordexa-Background", "1")],
+            None,
+        )
+        .await;
+        if st_idle != StatusCode::UNAUTHORIZED {
+            return Err(format!(
+                "Sesión estándar inactiva 31m debió retornar 401, obtuvo {} ({})",
+                st_idle, body_idle
+            ));
+        }
+        let remaining_std: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_sessions WHERE user_id = $1",
+        )
+        .bind(uid)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if remaining_std != 0 {
+            return Err(format!(
+                "Sesión expirada por inactividad debió limpiarse de BD, quedaron {}",
+                remaining_std
+            ));
+        }
+
+        // 2) Login con remember_session = true: Max-Age=43200 (12h), sobrevive inactividad de 2h, caduca tras 12h
+        let login_rem_body = json!({
+            "username": uname,
+            "password": raw_pw,
+            "remember_session": true,
+        });
+        let raw_rem = http_req_raw(
+            addr,
+            "POST",
+            "/api/auth/login",
+            None,
+            &[],
+            Some(login_rem_body.to_string().as_bytes()),
+        )
+        .await;
+        if raw_rem.status != StatusCode::OK {
+            return Err(format!("Login 12h falló ({}): {}", raw_rem.status, raw_rem.body));
+        }
+        let tok_rem = assert_cookie_login_response(&raw_rem, "login remember=true")?;
+        let sess_cookie_rem = extract_set_cookie_line(&raw_rem.set_cookies, SESSION_COOKIE_NAME)
+            .ok_or("Falta Set-Cookie 12h")?;
+        if !sess_cookie_rem.contains("Max-Age=43200") {
+            return Err(format!("Sesión 12h debe emitir Max-Age=43200: {}", sess_cookie_rem));
+        }
+
+        // 2 horas sin actividad todavía debe seguir vigente
+        sqlx::query(
+            "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP - INTERVAL '2 hours' WHERE user_id = $1",
+        )
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let (st_rem_ok, _, body_rem_ok) = http_req(
+            addr,
+            "GET",
+            "/api/auth/me",
+            Some(&tok_rem),
+            &[("X-Ordexa-Background", "1")],
+            None,
+        )
+        .await;
+        if st_rem_ok != StatusCode::OK {
+            return Err(format!(
+                "Sesión 12h con 2h sin actividad debió seguir activa (obtuvo {}: {})",
+                st_rem_ok, body_rem_ok
+            ));
+        }
+
+        // Al superar tope de 12 horas (expires_at <= now) debe expirar
+        sqlx::query(
+            "UPDATE user_sessions SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 minute' WHERE user_id = $1",
+        )
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let (st_rem_exp, _, body_rem_exp) = http_req(
+            addr,
+            "GET",
+            "/api/auth/me",
+            Some(&tok_rem),
+            &[],
+            None,
+        )
+        .await;
+        if st_rem_exp != StatusCode::UNAUTHORIZED {
+            return Err(format!(
+                "Sesión 12h vencida debió retornar 401, obtuvo {} ({})",
+                st_rem_exp, body_rem_exp
+            ));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    tracker.cleanup(&pool).await;
+    if let Err(e) = test_res {
+        panic!("{}", e);
+    }
+}

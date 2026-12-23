@@ -13,6 +13,7 @@
   import {
     AUTH_SYNC_STORAGE_KEY,
     abortPendingApiRequests,
+    fetchCurrentUser,
     hasClientSessionHint,
   } from './lib/api';
   import type { WorkOrder } from './lib/types';
@@ -262,11 +263,31 @@
       }
     };
 
+    const handleUserActivity = () => {
+      appSession.markUserInteraction();
+    };
+
     document.addEventListener('click', handleGlobalClick);
     document.addEventListener('keydown', handleGlobalKeydown);
+    window.addEventListener('pointerdown', handleUserActivity, { passive: true });
+    window.addEventListener('keydown', handleUserActivity, { passive: true });
+    window.addEventListener('wheel', handleUserActivity, { passive: true });
+    window.addEventListener('touchstart', handleUserActivity, { passive: true });
+    document.addEventListener('input', handleUserActivity, { passive: true });
     window.addEventListener('hashchange', appCoordinator.handleHashChange);
 
     void appCoordinator.initAuthAndBoot();
+
+    let lastVisibilityCheckAt = Date.now();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && appSession.currentUser) {
+        const now = Date.now();
+        if (now - lastVisibilityCheckAt >= 60_000) {
+          lastVisibilityCheckAt = now;
+          void fetchCurrentUser({ isBackgroundPoll: true }).catch(() => {});
+        }
+      }
+    };
 
     const handlePageShow = (ev: PageTransitionEvent) => {
       if (ev.persisted || !hasClientSessionHint()) {
@@ -298,24 +319,34 @@
       }
     };
 
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('storage', handleStorageSync);
 
     const alertTimer = window.setInterval(() => {
       alertsStore.alertClockTick = Date.now();
       if (appSession.currentUser && appSession.health?.database?.connected) {
-        void alertsStore.loadMctAlerts();
+        void alertsStore.loadMctAlerts({ isBackgroundPoll: true });
+      }
+      if (appSession.currentUser) {
+        void appSession.syncSessionActivityIfActive();
       }
     }, 60_000);
 
     return () => {
       window.clearInterval(alertTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('storage', handleStorageSync);
       if (mediaQuery) mediaQuery.removeEventListener('change', handleSystemThemeChange);
       window.removeEventListener('hashchange', appCoordinator.handleHashChange);
       document.removeEventListener('click', handleGlobalClick);
       document.removeEventListener('keydown', handleGlobalKeydown);
+      window.removeEventListener('pointerdown', handleUserActivity);
+      window.removeEventListener('keydown', handleUserActivity);
+      window.removeEventListener('wheel', handleUserActivity);
+      window.removeEventListener('touchstart', handleUserActivity);
+      document.removeEventListener('input', handleUserActivity);
     };
   });
 </script>
@@ -343,6 +374,7 @@
     needsSetup={appSession.authNeedsSetup}
     bootstrapRoleName={appSession.bootstrapRoleName}
     cornerLogoUrl={appSession.cornerLogoUrl}
+    sessionNotice={appSession.sessionNotice}
     onAuthenticated={(resp) => appSession.handleAuthenticated(resp)}
   />
 {:else if appSession.currentUser.must_change_password}

@@ -156,6 +156,8 @@ pub struct BootstrapGerenteRequest {
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
+    #[serde(default)]
+    pub remember_session: bool,
 }
 
 #[derive(Debug, Deserialize)]

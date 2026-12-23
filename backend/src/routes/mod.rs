@@ -53,6 +53,7 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
     let protected_routes = Router::new()
         .route("/api/auth/me", get(auth::me))
         .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/activity", post(auth::touch_session_activity))
         .route("/api/auth/change-password", put(auth::change_password))
         .route("/api/auth/preferences", put(auth::update_preferences))
         .route("/api/roles", get(roles::list_roles).post(roles::create_role))

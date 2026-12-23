@@ -9,6 +9,7 @@
     needsSetup: boolean;
     bootstrapRoleName: string;
     cornerLogoUrl?: string;
+    sessionNotice?: string | null;
     onAuthenticated: (resp: LoginResponse) => void;
   }
 
@@ -17,6 +18,7 @@
     needsSetup,
     bootstrapRoleName,
     cornerLogoUrl = DEFAULT_ORDEXA_FALLBACK_ICON,
+    sessionNotice = null,
     onAuthenticated,
   }: Props = $props();
 
@@ -31,6 +33,7 @@
   let username = $state('');
   let password = $state('');
   let showPassword = $state(false);
+  let rememberSession = $state(false);
 
   // Modo Primer Acceso (Gerente)
   let setupFullName = $state('');
@@ -77,6 +80,7 @@
       const resp = await loginUser({
         username: cleanUsername,
         password,
+        remember_session: rememberSession,
       });
       onAuthenticated(resp);
     } catch (err: any) {
@@ -317,6 +321,19 @@
             </svg>
             <span>{errorMsg}</span>
           </div>
+        {:else if sessionNotice}
+          <div
+            class={`mb-5 px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-start gap-2.5 ${
+              isDarkMode
+                ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <svg class="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>{sessionNotice}</span>
+          </div>
         {/if}
 
         {#if needsSetup}
@@ -469,6 +486,36 @@
               </div>
             </div>
 
+            <div>
+              <label
+                for="login-remember-session"
+                class={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer select-none transition-colors ${
+                  rememberSession
+                    ? isDarkMode
+                      ? 'bg-[#0080FF]/10 border-[#0080FF]/45'
+                      : 'bg-blue-50/80 border-blue-300'
+                    : isDarkMode
+                      ? 'bg-[#060a14]/60 border-slate-800 hover:border-slate-700'
+                      : 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <input
+                  id="login-remember-session"
+                  type="checkbox"
+                  bind:checked={rememberSession}
+                  class="mt-0.5 w-4 h-4 rounded border-slate-400 text-[#0080FF] focus:ring-[#0080FF] cursor-pointer shrink-0"
+                />
+                <div class="min-w-0">
+                  <div class={`text-xs font-semibold ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+                    Mantener sesión iniciada (12 horas)
+                  </div>
+                  <p class={`text-[11px] leading-snug mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Solo en equipo personal. Sin marcar, se cierra al cerrar el navegador o tras 30 min sin actividad.
+                  </p>
+                </div>
+              </label>
+            </div>
+
             <button
               type="submit"
               data-login-submit="true"
@@ -574,6 +621,36 @@
                   {/if}
                 </button>
               </div>
+            </div>
+
+            <div>
+              <label
+                for="login-remember-session"
+                class={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer select-none transition-colors ${
+                  rememberSession
+                    ? isDarkMode
+                      ? 'bg-[#0080FF]/10 border-[#0080FF]/45'
+                      : 'bg-blue-50/80 border-blue-300'
+                    : isDarkMode
+                      ? 'bg-[#060a14]/60 border-slate-800 hover:border-slate-700'
+                      : 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <input
+                  id="login-remember-session"
+                  type="checkbox"
+                  bind:checked={rememberSession}
+                  class="mt-0.5 w-4 h-4 rounded border-slate-400 text-[#0080FF] focus:ring-[#0080FF] cursor-pointer shrink-0"
+                />
+                <div class="min-w-0">
+                  <div class={`text-xs font-semibold ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+                    Mantener sesión iniciada (12 horas)
+                  </div>
+                  <p class={`text-[11px] leading-snug mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Solo en equipo personal. Sin marcar, se cierra al cerrar el navegador o tras 30 min sin actividad.
+                  </p>
+                </div>
+              </label>
             </div>
 
             <button

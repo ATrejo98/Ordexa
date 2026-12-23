@@ -12,10 +12,11 @@ use uuid::Uuid;
 
 use crate::auth::{
     append_clear_session_cookies, append_session_cookies, create_user_session,
-    extract_cookie_value, generate_session_token, hash_token, load_auth_user_profile,
-    normalize_tab_order, resolve_client_ip, validate_csrf_origin_headers, validate_password_policy,
-    validate_username, AuthenticatedUser, LoginRateLimiter, OptionalPeerIp,
-    DEFAULT_DASHBOARD_TAB_ORDER, DEFAULT_ORDERS_TAB_ORDER, SESSION_COOKIE_NAME,
+    create_user_session_with_options, extract_cookie_value, generate_session_token, hash_token,
+    load_auth_user_profile, normalize_tab_order, resolve_client_ip, validate_csrf_origin_headers,
+    validate_password_policy, validate_username, AuthenticatedUser, LoginRateLimiter,
+    OptionalPeerIp, DEFAULT_DASHBOARD_TAB_ORDER, DEFAULT_ORDERS_TAB_ORDER, SESSION_COOKIE_NAME,
+    SESSION_MAX_TTL_SECS,
 };
 use crate::config::Config;
 use crate::models::{
@@ -178,7 +179,7 @@ pub async fn bootstrap_gerente(
         .ok_or_else(|| crate::errors::internal_msg("bootstrap_gerente profile missing", "No se pudo cargar el perfil recién creado.", "created user missing"))?;
 
     let mut resp_headers = HeaderMap::new();
-    append_session_cookies(&mut resp_headers, &token, config.cookie_secure);
+    append_session_cookies(&mut resp_headers, &token, config.cookie_secure, false);
 
     Ok((
         resp_headers,
@@ -396,9 +397,11 @@ async fn login_inner(
     let ua = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok());
-    let (token, expires_at) = create_user_session(pool.as_ref(), u.id, ua)
-        .await
-        .map_err(|e| Box::new(crate::errors::db_err_resp("login create session", e)))?;
+    let remember_session = payload.remember_session;
+    let (token, expires_at) =
+        create_user_session_with_options(pool.as_ref(), u.id, ua, remember_session)
+            .await
+            .map_err(|e| Box::new(crate::errors::db_err_resp("login create session", e)))?;
 
     let profile = load_auth_user_profile(pool.as_ref(), u.id)
         .await
@@ -435,7 +438,7 @@ async fn login_inner(
     .await;
 
     let mut resp_headers = HeaderMap::new();
-    append_session_cookies(&mut resp_headers, &token, config.cookie_secure);
+    append_session_cookies(&mut resp_headers, &token, config.cookie_secure, remember_session);
 
     Ok((
         resp_headers,
@@ -463,6 +466,12 @@ pub async fn me(
         })?;
 
     Ok(Json(profile))
+}
+
+pub async fn touch_session_activity(
+    Extension(_auth_user): Extension<AuthenticatedUser>,
+) -> Json<serde_json::Value> {
+    Json(json!({ "ok": true }))
 }
 
 pub async fn logout(
@@ -550,12 +559,20 @@ pub async fn change_password(
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok());
     let (new_token, token_hash) = generate_session_token();
-    let expires_at = Utc::now() + Duration::days(7);
+    let expires_at = Utc::now() + Duration::seconds(SESSION_MAX_TTL_SECS);
 
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| crate::errors::db_err("change_password begin tx", e))?;
+
+    let remember_session = sqlx::query_scalar::<_, bool>(
+        "SELECT COALESCE((SELECT remember_session FROM user_sessions WHERE id = $1), FALSE)",
+    )
+    .bind(auth_user.session_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("change_password lookup remember_session", e))?;
 
     sqlx::query(
         r#"
@@ -581,14 +598,15 @@ pub async fn change_password(
 
     sqlx::query(
         r#"
-        INSERT INTO user_sessions (user_id, token_hash, user_agent, expires_at)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO user_sessions (user_id, token_hash, user_agent, expires_at, remember_session)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(auth_user.user_id)
     .bind(&token_hash)
     .bind(ua)
     .bind(expires_at)
+    .bind(remember_session)
     .execute(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("change_password create session", e))?;
@@ -615,7 +633,7 @@ pub async fn change_password(
         .map_err(|e| crate::errors::db_err("change_password load profile", e))?;
 
     let mut resp_headers = HeaderMap::new();
-    append_session_cookies(&mut resp_headers, &new_token, config.cookie_secure);
+    append_session_cookies(&mut resp_headers, &new_token, config.cookie_secure, remember_session);
 
     Ok((
         resp_headers,

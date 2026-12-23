@@ -1165,7 +1165,10 @@ pub fn generate_session_token() -> (String, String) {
 pub const SESSION_COOKIE_NAME: &str = "jantrar_session";
 pub const CSRF_COOKIE_NAME: &str = "jantrar_csrf";
 pub const CSRF_HEADER_NAME: &str = "x-csrf-token";
-pub const SESSION_TTL_SECS: i64 = 7 * 24 * 60 * 60;
+pub const BACKGROUND_POLL_HEADER: &str = "x-ordexa-background";
+pub const SESSION_MAX_TTL_SECS: i64 = 12 * 60 * 60;
+pub const SESSION_IDLE_TIMEOUT_SECS: i64 = 30 * 60;
+pub const SESSION_TOUCH_INTERVAL_SECS: i64 = 60;
 
 pub fn hash_token(token: &str) -> String {
     let mut hasher = Sha256::new();
@@ -1211,16 +1214,26 @@ pub fn extract_cookie_value<'a>(headers: &'a HeaderMap, cookie_name: &str) -> Op
     None
 }
 
-pub fn append_session_cookies(headers: &mut HeaderMap, raw_session_token: &str, cookie_secure: bool) {
+pub fn append_session_cookies(
+    headers: &mut HeaderMap,
+    raw_session_token: &str,
+    cookie_secure: bool,
+    remember_session: bool,
+) {
     let secure_attr = if cookie_secure { "; Secure" } else { "" };
+    let max_age_attr = if remember_session {
+        format!("; Max-Age={}", SESSION_MAX_TTL_SECS)
+    } else {
+        String::new()
+    };
     let csrf_token = derive_csrf_token(raw_session_token);
     let session_cookie = format!(
-        "{}={}; HttpOnly; SameSite=Lax; Path=/api; Max-Age={}{}",
-        SESSION_COOKIE_NAME, raw_session_token, SESSION_TTL_SECS, secure_attr
+        "{}={}; HttpOnly; SameSite=Lax; Path=/api{}{}",
+        SESSION_COOKIE_NAME, raw_session_token, max_age_attr, secure_attr
     );
     let csrf_cookie = format!(
-        "{}={}; SameSite=Lax; Path=/; Max-Age={}{}",
-        CSRF_COOKIE_NAME, csrf_token, SESSION_TTL_SECS, secure_attr
+        "{}={}; SameSite=Lax; Path=/{}{}",
+        CSRF_COOKIE_NAME, csrf_token, max_age_attr, secure_attr
     );
     if let Ok(hv) = HeaderValue::from_str(&session_cookie) {
         headers.append(header::SET_COOKIE, hv);
@@ -1361,19 +1374,31 @@ pub async fn create_user_session(
     user_id: Uuid,
     user_agent: Option<&str>,
 ) -> Result<(String, DateTime<Utc>), sqlx::Error> {
+    create_user_session_with_options(pool, user_id, user_agent, false).await
+}
+
+/// Crea una nueva sesión opaca con tope máximo de 12 horas; si `remember_session` es falso,
+/// caducará además tras 30 minutos de inactividad real y usará cookie efímera de navegador.
+pub async fn create_user_session_with_options(
+    pool: &PgPool,
+    user_id: Uuid,
+    user_agent: Option<&str>,
+    remember_session: bool,
+) -> Result<(String, DateTime<Utc>), sqlx::Error> {
     let (raw_token, token_hash) = generate_session_token();
-    let expires_at = Utc::now() + Duration::days(7);
+    let expires_at = Utc::now() + Duration::seconds(SESSION_MAX_TTL_SECS);
 
     sqlx::query(
         r#"
-        INSERT INTO user_sessions (user_id, token_hash, user_agent, expires_at)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO user_sessions (user_id, token_hash, user_agent, expires_at, remember_session)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(user_id)
     .bind(&token_hash)
     .bind(user_agent)
     .bind(expires_at)
+    .bind(remember_session)
     .execute(pool)
     .await?;
 
@@ -1605,7 +1630,9 @@ async fn require_auth_inner(
     #[derive(sqlx::FromRow)]
     struct SessionAuthRow {
         session_id: Uuid,
+        expires_at: DateTime<Utc>,
         last_seen_at: DateTime<Utc>,
+        remember_session: bool,
         user_id: Uuid,
         username: String,
         full_name: String,
@@ -1632,7 +1659,9 @@ async fn require_auth_inner(
         r#"
         SELECT
             s.id AS session_id,
+            s.expires_at,
             s.last_seen_at,
+            s.remember_session,
             u.id AS user_id,
             u.username,
             u.full_name,
@@ -1683,7 +1712,6 @@ async fn require_auth_inner(
               AND us.user_id = u.id
         ) sys_scope ON TRUE
         WHERE s.token_hash = $1
-          AND s.expires_at > CURRENT_TIMESTAMP
           AND u.is_active = TRUE
           AND r.is_active = TRUE
         "#,
@@ -1699,6 +1727,32 @@ async fn require_auth_inner(
             config.cookie_secure,
         )));
     };
+
+    let now = Utc::now();
+    if sess.expires_at <= now {
+        let _ = sqlx::query("DELETE FROM user_sessions WHERE id = $1")
+            .bind(sess.session_id)
+            .execute(pool.as_ref())
+            .await;
+        return Err(Box::new(unauthorized_cleared_response(
+            "Tu sesión alcanzó el límite de 12 horas. Inicia sesión nuevamente.",
+            config.cookie_secure,
+        )));
+    }
+
+    if !sess.remember_session
+        && now.signed_duration_since(sess.last_seen_at)
+            > Duration::seconds(SESSION_IDLE_TIMEOUT_SECS)
+    {
+        let _ = sqlx::query("DELETE FROM user_sessions WHERE id = $1")
+            .bind(sess.session_id)
+            .execute(pool.as_ref())
+            .await;
+        return Err(Box::new(unauthorized_cleared_response(
+            "Tu sesión expiró tras 30 minutos sin actividad. Vuelve a iniciar sesión.",
+            config.cookie_secure,
+        )));
+    }
 
     if is_mutating {
         let csrf_cookie = extract_cookie_value(request.headers(), CSRF_COOKIE_NAME)
@@ -1758,17 +1812,23 @@ async fn require_auth_inner(
         (sess.allowed_system_ids, sess.allowed_system_codes)
     };
 
-    if Utc::now().signed_duration_since(sess.last_seen_at) > Duration::minutes(5) {
-        let pool_bg = pool.clone();
-        let sid = sess.session_id;
-        tokio::spawn(async move {
-            let _ = sqlx::query(
-                "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = $1",
-            )
-            .bind(sid)
-            .execute(pool_bg.as_ref())
-            .await;
-        });
+    let is_background_poll = request
+        .headers()
+        .get(BACKGROUND_POLL_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+
+    if !is_background_poll
+        && now.signed_duration_since(sess.last_seen_at)
+            > Duration::seconds(SESSION_TOUCH_INTERVAL_SECS)
+    {
+        let _ = sqlx::query(
+            "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = $1",
+        )
+        .bind(sess.session_id)
+        .execute(pool.as_ref())
+        .await;
     }
 
     let resolved_perms = normalized_permissions(sess.hierarchy_rank, &sess.permissions);
@@ -1801,7 +1861,7 @@ async fn require_auth_inner(
     if must_change_pw
         && !matches!(
             req_path.as_str(),
-            "/api/auth/me" | "/api/auth/change-password" | "/api/auth/logout"
+            "/api/auth/me" | "/api/auth/activity" | "/api/auth/change-password" | "/api/auth/logout"
         )
     {
         return Err(Box::new(
@@ -2196,22 +2256,33 @@ mod tests {
         cross_sfs.insert(header::HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static("cross-site"));
         assert!(validate_csrf_origin_headers(&cfg, &cross_sfs).is_err());
 
-        let mut cookie_headers = HeaderMap::new();
-        append_session_cookies(&mut cookie_headers, "rawtok", true);
-        let cookies: Vec<String> = cookie_headers
+        let mut session_cookie_headers = HeaderMap::new();
+        append_session_cookies(&mut session_cookie_headers, "rawtok", true, false);
+        let session_cookies: Vec<String> = session_cookie_headers
             .get_all(header::SET_COOKIE)
             .iter()
             .map(|v| v.to_str().unwrap().to_string())
             .collect();
-        assert_eq!(cookies.len(), 2);
-        assert!(cookies[0].contains("jantrar_session=rawtok"));
-        assert!(cookies[0].contains("HttpOnly"));
-        assert!(cookies[0].contains("SameSite=Lax"));
-        assert!(cookies[0].contains("; Secure"));
-        assert!(cookies[1].contains("jantrar_csrf="));
-        assert!(!cookies[1].contains("HttpOnly"));
-        assert!(cookies[1].contains("SameSite=Lax"));
-        assert!(cookies[1].contains("; Secure"));
+        assert_eq!(session_cookies.len(), 2);
+        assert!(session_cookies[0].contains("jantrar_session=rawtok"));
+        assert!(session_cookies[0].contains("HttpOnly"));
+        assert!(session_cookies[0].contains("SameSite=Lax"));
+        assert!(session_cookies[0].contains("; Secure"));
+        assert!(!session_cookies[0].contains("Max-Age="));
+        assert!(session_cookies[1].contains("jantrar_csrf="));
+        assert!(!session_cookies[1].contains("HttpOnly"));
+        assert!(!session_cookies[1].contains("Max-Age="));
+
+        let mut remembered_headers = HeaderMap::new();
+        append_session_cookies(&mut remembered_headers, "rawtok", true, true);
+        let remembered_cookies: Vec<String> = remembered_headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().unwrap().to_string())
+            .collect();
+        assert_eq!(remembered_cookies.len(), 2);
+        assert!(remembered_cookies[0].contains("Max-Age=43200"));
+        assert!(remembered_cookies[1].contains("Max-Age=43200"));
     }
 }
 

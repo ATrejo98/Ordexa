@@ -202,7 +202,7 @@ export class AlertsStore {
     );
   };
 
-  loadMctAlerts = async (): Promise<void> => {
+  loadMctAlerts = async (opts?: { isBackgroundPoll?: boolean }): Promise<void> => {
     if (!appSession.health?.database?.connected || !appSession.currentUser) return;
     const basesSorted = Array.from(appSession.selectedBases).sort().join(',');
     const requestKey = `${appSession.sessionGeneration}:${appSession.baseFilterMode}:${basesSorted}`;
@@ -226,7 +226,7 @@ export class AlertsStore {
             baseMode: appSession.selectedBases.size > 0 ? appSession.baseFilterMode : undefined,
             referenceDate: getLocalTodayYYYYMMDD(),
           },
-          { signal: controller.signal }
+          { signal: controller.signal, isBackgroundPoll: opts?.isBackgroundPoll }
         );
         if (seq !== this.mctAlertsSeq || appSession.sessionGeneration !== startGen) {
           return;

@@ -194,6 +194,7 @@ pub(crate) fn build_cors_layer(origins: &[String]) -> CorsLayer {
             header::CONTENT_TYPE,
             header::ACCEPT,
             header::HeaderName::from_static("x-csrf-token"),
+            header::HeaderName::from_static("x-ordexa-background"),
         ])
         .allow_credentials(true)
 }

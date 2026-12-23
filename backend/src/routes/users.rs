@@ -73,7 +73,16 @@ async fn load_users_views_conn(
                 u.is_active,
                 u.must_change_password,
                 COALESCE(
-                    (SELECT COUNT(*)::int8 FROM user_sessions s WHERE s.user_id = u.id AND s.expires_at > CURRENT_TIMESTAMP),
+                    (
+                        SELECT COUNT(*)::int8
+                        FROM user_sessions s
+                        WHERE s.user_id = u.id
+                          AND s.expires_at > CURRENT_TIMESTAMP
+                          AND (
+                              s.remember_session = TRUE
+                              OR s.last_seen_at > CURRENT_TIMESTAMP - INTERVAL '30 minutes'
+                          )
+                    ),
                     0
                 ) AS active_sessions_count,
                 u.last_login_at,
@@ -109,7 +118,16 @@ async fn load_users_views_conn(
                 u.is_active,
                 u.must_change_password,
                 COALESCE(
-                    (SELECT COUNT(*)::int8 FROM user_sessions s WHERE s.user_id = u.id AND s.expires_at > CURRENT_TIMESTAMP),
+                    (
+                        SELECT COUNT(*)::int8
+                        FROM user_sessions s
+                        WHERE s.user_id = u.id
+                          AND s.expires_at > CURRENT_TIMESTAMP
+                          AND (
+                              s.remember_session = TRUE
+                              OR s.last_seen_at > CURRENT_TIMESTAMP - INTERVAL '30 minutes'
+                          )
+                    ),
                     0
                 ) AS active_sessions_count,
                 u.last_login_at,

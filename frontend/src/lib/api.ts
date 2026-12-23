@@ -139,7 +139,8 @@ export function logStoreLoadError(message: string, err: unknown, warn = false): 
 const DEFAULT_REQUEST_TIMEOUT_MS = 25_000;
 const HEAVY_REQUEST_TIMEOUT_MS = 120_000;
 
-let unauthorizedHandler: (() => void) | null = null;
+let unauthorizedHandler: ((reason?: string) => void) | null = null;
+let activitySyncHandler: (() => void) | null = null;
 let sessionAbortController = new AbortController();
 const activeSessionXhrs = new Set<XMLHttpRequest>();
 
@@ -214,8 +215,12 @@ export function abortPendingApiRequests(reason: string = 'session-reset'): void 
   activeSessionXhrs.clear();
 }
 
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
+export function setUnauthorizedHandler(handler: ((reason?: string) => void) | null): void {
   unauthorizedHandler = handler;
+}
+
+export function setActivitySyncHandler(handler: (() => void) | null): void {
+  activitySyncHandler = handler;
 }
 
 export class ApiHttpError extends Error {
@@ -304,11 +309,19 @@ function isHeavyUploadUrl(urlStr: string): boolean {
 async function executeResilientFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
-  options?: { skipCsrfHeader?: boolean; skipUnauthorizedHandler?: boolean; errorFallback?: string }
+  options?: {
+    skipCsrfHeader?: boolean;
+    skipUnauthorizedHandler?: boolean;
+    isBackgroundPoll?: boolean;
+    errorFallback?: string;
+  }
 ): Promise<Response> {
   const urlStr = typeof input === 'string' ? input : input.toString();
   const method = (init?.method || 'GET').toUpperCase();
   const headers = new Headers(init?.headers || {});
+  if (options?.isBackgroundPoll && !headers.has('X-Ordexa-Background')) {
+    headers.set('X-Ordexa-Background', '1');
+  }
   if (
     !options?.skipCsrfHeader &&
     method !== 'GET' &&
@@ -394,9 +407,10 @@ async function executeResilientFetch(
     urlStr.includes('/health');
 
   if (res.status === 401 && !isAuthAttempt && !options?.skipUnauthorizedHandler) {
+    const rawUnauthorizedMsg = (await res.clone().text().catch(() => '')).trim();
     let shouldInvalidateSession = true;
     if (urlStr.includes('/auth/change-password')) {
-      const msg = (await res.clone().text().catch(() => '')).toLowerCase();
+      const msg = rawUnauthorizedMsg.toLowerCase();
       // Solo cerrar sesión si el middleware rechazó la sesión; una clave actual incorrecta debe mostrarse en el formulario.
       shouldInvalidateSession =
         msg.includes('sesión') ||
@@ -408,13 +422,22 @@ async function executeResilientFetch(
       clearLegacyStoredAuthTokens();
       abortPendingApiRequests('unauthorized');
       if (unauthorizedHandler) {
-        unauthorizedHandler();
+        unauthorizedHandler(classifyApiHttpStatusMessage(401, rawUnauthorizedMsg));
       }
     }
   }
 
   if (!res.ok) {
     await throwApiError(res, options?.errorFallback || 'Error al procesar la solicitud');
+  }
+
+  if (
+    !options?.isBackgroundPoll &&
+    !isAuthAttempt &&
+    !urlStr.includes('/auth/logout') &&
+    activitySyncHandler
+  ) {
+    activitySyncHandler();
   }
 
   return res;
@@ -2458,7 +2481,7 @@ export async function fetchMctAlerts(
     baseMode?: 'include' | 'exclude';
     referenceDate?: string;
   } = {},
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal; isBackgroundPoll?: boolean }
 ): Promise<MctAlertsResponse> {
   const query = new URLSearchParams();
   if (params.bases && params.bases.length > 0) {
@@ -2466,10 +2489,13 @@ export async function fetchMctAlerts(
     if (params.baseMode) query.set('base_mode', params.baseMode);
   }
   if (params.referenceDate) query.set('reference_date', params.referenceDate);
-  const res = await fetch(
+  const res = await executeResilientFetch(
     `${BASE_URL}/orders/mct-alerts?${query.toString()}`,
     options?.signal ? { signal: options.signal } : undefined,
-    'Error al consultar alertas MCT'
+    {
+      isBackgroundPoll: Boolean(options?.isBackgroundPoll),
+      errorFallback: 'Error al consultar alertas MCT',
+    }
   );
   return res.json();
 }
@@ -2791,11 +2817,23 @@ export async function loginUser(payload: LoginRequest): Promise<LoginResponse> {
   return data;
 }
 
-export async function fetchCurrentUser(opts?: { silentAuthProbe?: boolean }): Promise<AuthUserProfile> {
+export async function fetchCurrentUser(opts?: {
+  silentAuthProbe?: boolean;
+  isBackgroundPoll?: boolean;
+}): Promise<AuthUserProfile> {
   const res = await executeResilientFetch(`${BASE_URL}/auth/me`, undefined, {
     skipUnauthorizedHandler: Boolean(opts?.silentAuthProbe),
+    isBackgroundPoll: Boolean(opts?.isBackgroundPoll),
   });
   return res.json();
+}
+
+export async function touchSessionActivity(): Promise<void> {
+  await executeResilientFetch(
+    `${BASE_URL}/auth/activity`,
+    { method: 'POST' },
+    { errorFallback: 'Error al renovar actividad de sesión' }
+  );
 }
 
 export async function logoutUser(): Promise<void> {

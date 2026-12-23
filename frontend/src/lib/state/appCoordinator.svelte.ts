@@ -5,6 +5,7 @@ import {
   fetchOrderById,
   fetchOrderLogs,
   checkHealth,
+  setActivitySyncHandler,
   setUnauthorizedHandler,
   notifyAuthSync,
 } from '../api';
@@ -487,13 +488,18 @@ export class AppCoordinator {
   initAuthAndBoot = async (): Promise<void> => {
     this.init();
     clearLegacyStoredAuthTokens();
-    setUnauthorizedHandler(() => {
+    setActivitySyncHandler(() => {
+      appSession.markServerActivityTouched();
+    });
+    setUnauthorizedHandler((reason?: string) => {
       const hadActiveUser = appSession.currentUser !== null;
       appSession.currentUser = null;
       appSession.applyUserThemePreferences(null);
       appSession.clearAllSensitiveSessionState(true);
       appSession.authNeedsSetup = false;
       if (hadActiveUser) {
+        appSession.sessionNotice =
+          reason || 'Tu sesión expiró por seguridad. Inicia sesión nuevamente.';
         notifyAuthSync('logout');
       }
     });
@@ -513,6 +519,8 @@ export class AppCoordinator {
       if (!appSession.authNeedsSetup) {
         try {
           appSession.currentUser = await fetchCurrentUser({ silentAuthProbe: true });
+          appSession.sessionNotice = null;
+          appSession.resetActivityTracking();
           appSession.applyUserThemePreferences(appSession.currentUser);
           importStore.reset();
           if (!appSession.isViewAllowed(appSession.activeView)) {

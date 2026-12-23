@@ -1876,6 +1876,7 @@ export interface BootstrapGerenteRequest {
 export interface LoginRequest {
   username: string;
   password: string;
+  remember_session?: boolean;
 }
 
 export interface ChangePasswordRequest {
