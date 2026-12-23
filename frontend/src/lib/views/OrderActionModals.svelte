@@ -32,7 +32,7 @@
     zIndexClass="z-[9998]"
     ariaLabelledby="confirm-assign-title"
     backdropClass="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-    panelClass="w-full max-w-md rounded-2xl border border-sky-500/30 bg-[#0d1424] shadow-2xl shadow-sky-950/40 p-6 space-y-4 text-white"
+    panelClass="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-sky-500/30 bg-[#0d1424] shadow-2xl shadow-sky-950/40 p-4 sm:p-6 space-y-4 text-white"
   >
       <div class="flex items-start gap-4">
         <div class={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 ${
@@ -411,7 +411,7 @@
   <ModalShell
     zIndexClass="z-[1200]"
     ariaLabelledby="reschedule-modal-title"
-    panelClass="bg-[#0f172a] border border-purple-500/50 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
+    panelClass="bg-[#0f172a] border border-purple-500/50 rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
   >
       
       <!-- CABECERA -->
@@ -616,7 +616,7 @@
 {#if store.isBatchScheduleModalOpen}
   <ModalShell
     zIndexClass="z-[1200]"
-    panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
+    panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
   >
       <div class="flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-[#0080FF]/15 text-[#0080FF] flex items-center justify-center border border-blue-500/30 flex-shrink-0">
@@ -870,7 +870,7 @@
 {#if store.isBatchUnassignModalOpen}
   <ModalShell
     zIndexClass="z-[1200]"
-    panelClass="bg-[#0f172a] border border-amber-500/40 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
+    panelClass="bg-[#0f172a] border border-amber-500/40 rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
   >
       <div class="flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center border border-amber-500/30 flex-shrink-0">
@@ -1004,7 +1004,7 @@
 {#if store.isExcludeModalOpen}
   <ModalShell
     zIndexClass="z-[1200]"
-    panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
+    panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
   >
       <div class="flex items-center gap-3">
         <div class={`w-10 h-10 rounded-xl flex items-center justify-center border flex-shrink-0 ${

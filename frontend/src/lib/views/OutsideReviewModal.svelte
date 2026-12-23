@@ -9,7 +9,7 @@
 {#if store.isReviewOutsideModalOpen}
   <ModalShell
     zIndexClass="z-[10002]"
-    panelClass={`border rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150 ${
+    panelClass={`border rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150 ${
       appSession.isDarkMode
         ? 'bg-[#0f172a] border-slate-700/80 text-white'
         : 'bg-white border-slate-200 text-slate-900'

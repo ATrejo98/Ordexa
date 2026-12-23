@@ -253,6 +253,7 @@
 
     const handleGlobalKeydown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (appSession.isMobileSidebarOpen) appSession.isMobileSidebarOpen = false;
         if (ordersStore.isScopeMenuOpen) ordersStore.isScopeMenuOpen = false;
         if (appSession.isAlertsBellOpen) appSession.isAlertsBellOpen = false;
         if (appSession.isThemeMenuOpen) appSession.isThemeMenuOpen = false;
@@ -263,12 +264,19 @@
       }
     };
 
+    const handleWindowResize = () => {
+      if (window.innerWidth >= 1024 && appSession.isMobileSidebarOpen) {
+        appSession.closeMobileSidebar();
+      }
+    };
+
     const handleUserActivity = () => {
       appSession.markUserInteraction();
     };
 
     document.addEventListener('click', handleGlobalClick);
     document.addEventListener('keydown', handleGlobalKeydown);
+    window.addEventListener('resize', handleWindowResize, { passive: true });
     window.addEventListener('pointerdown', handleUserActivity, { passive: true });
     window.addEventListener('keydown', handleUserActivity, { passive: true });
     window.addEventListener('wheel', handleUserActivity, { passive: true });
@@ -342,6 +350,7 @@
       window.removeEventListener('hashchange', appCoordinator.handleHashChange);
       document.removeEventListener('click', handleGlobalClick);
       document.removeEventListener('keydown', handleGlobalKeydown);
+      window.removeEventListener('resize', handleWindowResize);
       window.removeEventListener('pointerdown', handleUserActivity);
       window.removeEventListener('keydown', handleUserActivity);
       window.removeEventListener('wheel', handleUserActivity);
@@ -352,7 +361,7 @@
 </script>
 
 {#if !appSession.authChecked}
-  <div class={`flex h-screen w-screen items-center justify-center ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-200' : 'bg-[#f0f4f9] text-slate-700'}`}>
+  <div class={`flex min-h-screen w-full items-center justify-center p-4 ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-200' : 'bg-[#f0f4f9] text-slate-700'}`}>
     <div class="flex flex-col items-center gap-3">
       <img
         src={appSession.cornerLogoUrl}
@@ -378,7 +387,7 @@
     onAuthenticated={(resp) => appSession.handleAuthenticated(resp)}
   />
 {:else if appSession.currentUser.must_change_password}
-  <div class={`flex h-screen w-screen items-center justify-center p-4 ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-100' : 'bg-[#f0f4f9] text-slate-900'}`}>
+  <div class={`flex min-h-screen w-full items-center justify-center p-4 ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-100' : 'bg-[#f0f4f9] text-slate-900'}`}>
     <div class={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden ${appSession.isDarkMode ? 'bg-[#0c1324] border-slate-700' : 'bg-white border-slate-200'}`}>
       <div class={`px-6 py-4 border-b flex items-center justify-between ${appSession.isDarkMode ? 'border-slate-800 bg-[#091020]' : 'border-slate-200 bg-slate-50'}`}>
         <div class="flex items-center gap-2.5">
@@ -464,11 +473,15 @@
     </div>
   </div>
 {:else}
-<div class={`flex h-screen w-screen overflow-hidden font-sans transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0a0f1d] text-slate-100' : 'bg-[#f0f4f9] text-slate-800'}`}>
+<div class={`flex w-full min-h-[100dvh] lg:h-screen overflow-x-hidden lg:overflow-hidden font-sans transition-colors duration-200 ${
+  appSession.activeView === 'map' ? 'h-[100dvh] overflow-hidden' : ''
+} ${appSession.isDarkMode ? 'bg-[#0a0f1d] text-slate-100' : 'bg-[#f0f4f9] text-slate-800'}`}>
   <SidebarNav />
 
   <!-- CONTENEDOR PRINCIPAL -->
-  <main class={`relative flex-1 flex flex-col min-w-0 overflow-hidden transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0a0f1d]' : 'bg-[#f0f4f9]'}`}>
+  <main class={`relative flex-1 flex flex-col min-w-0 min-h-[100dvh] lg:min-h-0 lg:h-full ${
+    appSession.activeView === 'map' ? 'h-[100dvh] overflow-hidden' : 'lg:overflow-hidden'
+  } transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0a0f1d]' : 'bg-[#f0f4f9]'}`}>
     {#if appSession.activeThemeId === 'christmas'}
       <!-- Copos vectoriales de nieve suaves sobre el fondo invernal -->
       <div class="jantrar-snow-layer" aria-hidden="true">
@@ -505,7 +518,13 @@
     <TopHeaderBar bind:themeMenuRef bind:accountMenuRef bind:alertsBellRef />
 
     <!-- ÁREA DE CONTENIDO -->
-    <div class={`flex-1 ${appSession.activeView === 'orders' || appSession.activeView === 'map' || appSession.activeView === 'field_visibility' ? 'overflow-hidden p-3 flex flex-col' : 'overflow-auto p-5'}`}>
+    <div class={`flex-1 w-full min-w-0 min-h-0 ${
+      appSession.activeView === 'map'
+        ? 'overflow-hidden p-2 sm:p-3 flex flex-col'
+        : appSession.activeView === 'orders' || appSession.activeView === 'field_visibility'
+          ? 'p-2.5 sm:p-3 lg:overflow-hidden flex flex-col'
+          : 'p-3 sm:p-4 lg:p-5 lg:overflow-auto'
+    }`}>
       
       {#if appSession.errorMsg}
         <div class={`mb-3 flex-shrink-0 rounded-lg p-3 flex items-start gap-3 border ${appSession.isDarkMode ? 'bg-rose-950/40 border-rose-600/40 text-rose-200' : 'bg-rose-50 border-rose-300 text-rose-900'}`}>

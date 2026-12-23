@@ -356,7 +356,27 @@
   });
 </script>
 
-<div class="flex flex-col flex-1 min-h-0 gap-2">
+{#snippet fvElapsedBadge(daysElapsed: number)}
+  <span
+    class={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
+      daysElapsed >= 4
+        ? appSession.isDarkMode
+          ? 'bg-rose-500/15 text-rose-300'
+          : 'bg-rose-50 text-rose-700'
+        : daysElapsed >= 2
+          ? appSession.isDarkMode
+            ? 'bg-amber-500/15 text-amber-300'
+            : 'bg-amber-50 text-amber-700'
+          : appSession.isDarkMode
+            ? 'bg-emerald-500/15 text-emerald-300'
+            : 'bg-emerald-50 text-emerald-700'
+    }`}
+  >
+    {daysElapsed}d
+  </span>
+{/snippet}
+
+<div class="flex flex-col flex-1 lg:min-h-0 gap-2">
   <!-- PANEL COMPACTO: TÍTULO, ACCIONES, BÚSQUEDA Y FILTROS ESENCIALES -->
   <div
     class={`border rounded-xl px-3 py-2 flex flex-col gap-1.5 flex-shrink-0 ${
@@ -489,7 +509,7 @@
           e.preventDefault();
           void loadVisibility();
         }}
-        class="flex items-center gap-1 flex-1 min-w-[200px] max-w-sm"
+        class="flex items-center gap-1 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-sm"
       >
         <div class="relative flex-1">
           <input
@@ -555,7 +575,7 @@
       </div>
 
       {#if datePreset === 'range'}
-        <div class="flex items-center gap-1 text-[11px]">
+        <div class="flex flex-wrap items-center gap-1 text-[11px]">
           <input
             type="date"
             bind:value={customSchedFrom}
@@ -614,7 +634,7 @@
         onchange={() => void loadVisibility()}
       />
 
-      <div class="ml-auto flex flex-wrap items-center gap-1.5">
+      <div class="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center gap-1.5">
         <label class="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer select-none">
           <input
             type="checkbox"
@@ -629,7 +649,7 @@
         <select
           bind:value={sortKey}
           aria-label="Ordenar asignaciones"
-          class={`h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer ${
+          class={`h-7 px-2 max-w-full rounded-lg border text-[11px] font-medium cursor-pointer ${
             appSession.isDarkMode
               ? 'bg-[#060a14] border-slate-700 text-slate-200'
               : 'bg-slate-50 border-slate-300 text-slate-700'
@@ -711,7 +731,7 @@
 
   <!-- CONTENIDO PRINCIPAL -->
   <div
-    class={`flex-1 min-h-0 border rounded-xl overflow-hidden flex flex-col ${
+    class={`flex-1 lg:min-h-0 border rounded-xl overflow-hidden flex flex-col ${
       appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
     }`}
   >
@@ -731,8 +751,93 @@
         />
       </div>
     {:else if viewMode === 'flat'}
-      <!-- VISUALIZACIÓN PLANA -->
-      <div class="flex-1 min-h-0 overflow-auto">
+      <!-- VISUALIZACIÓN PLANA MÓVIL / TABLET (< 1024px) -->
+      <div class="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-2.5 p-2.5">
+        {#each sortedOrders as row, idx (row.id)}
+          <div class={`rounded-xl border p-3 space-y-2 ${
+            appSession.isDarkMode ? 'bg-[#091020] border-slate-800' : 'bg-slate-50/70 border-slate-200'
+          }`}>
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[10px] font-mono text-slate-400 tabular-nums">#{idx + 1}</span>
+                  <span class="font-bold text-[#0080FF] tabular-nums text-xs">{row.customer_code}</span>
+                  <button
+                    type="button"
+                    onclick={() => void handleCopyText(row.customer_code, `c-${row.id}`)}
+                    class="text-[10px] text-slate-400 hover:text-[#0080FF] cursor-pointer"
+                    title="Copiar código"
+                  >
+                    {copiedKey === `c-${row.id}` ? '✓' : '⧉'}
+                  </button>
+                  {#if row.source_system}
+                    <span class={`px-1.5 py-0.5 rounded-full text-[9px] font-medium ${getSystemBadgeClass(row.source_system)}`}>
+                      {row.source_system}
+                    </span>
+                  {/if}
+                </div>
+                <div class="text-[10px] text-slate-400 tabular-nums">
+                  Tk: {row.sequential || '—'} · Prog: {row.scheduled_date ? formatDate(row.scheduled_date) : 'Sin fecha'}
+                </div>
+              </div>
+              <div class="flex flex-col items-end gap-0.5 flex-shrink-0">
+                {@render fvElapsedBadge(row.days_elapsed)}
+                {#if row.mct_status_name}
+                  <span class="text-[10px] text-slate-400">{row.mct_status_name}</span>
+                {/if}
+              </div>
+            </div>
+
+            <div>
+              <div class={`font-semibold text-xs ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+                {row.customer_name || 'Sin Nombre'}
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold inline-block" style={getOrderTypeBadgeStyle(row.order_type)}>
+                  {row.order_type}
+                </span>
+                {#if row.order_reason}
+                  <span class="text-[10px] text-slate-400 truncate max-w-full">{row.order_reason}</span>
+                {/if}
+              </div>
+            </div>
+
+            <div class={`text-[11px] px-2.5 py-1.5 rounded-lg border space-y-0.5 ${
+              appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
+            }`}>
+              <div class="flex flex-wrap items-center justify-between gap-1.5">
+                <span class={`font-semibold ${row.contractor_id ? (appSession.isDarkMode ? 'text-indigo-300' : 'text-indigo-700') : (appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700')}`}>
+                  {row.contractor_name}
+                </span>
+                <span class={`font-semibold ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+                  {row.scheduled_technician_name}
+                </span>
+              </div>
+              <div class="text-[10px] text-slate-400 flex flex-wrap items-center gap-1">
+                <span class={`font-semibold ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{row.colonia || 'Sin Barrio'}</span>
+                <span>·</span>
+                <span class="text-sky-400 font-semibold">{row.base_name || row.base_code || 'Sin base'}</span>
+                <span>·</span>
+                <span>{row.sector_name || 'Sin sector'}</span>
+              </div>
+            </div>
+
+            {#if showAddressAndNotes && (row.address_detail || row.origin_notes)}
+              <div class="text-[10px] space-y-0.5">
+                {#if row.address_detail}
+                  <div class={appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}>{row.address_detail}</div>
+                {/if}
+                {#if row.origin_notes}
+                  <div class="text-amber-400/90">Obs: {row.origin_notes}</div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+
+      <!-- VISUALIZACIÓN PLANA DESKTOP (>= 1024px) -->
+      <div class="hidden lg:block flex-1 min-h-0 overflow-auto">
         <table class="w-full text-left border-collapse">
           <thead
             class={`sticky top-0 z-10 text-[10px] uppercase tracking-wider font-bold border-b ${
@@ -787,23 +892,7 @@
                   {row.scheduled_date ? formatDate(row.scheduled_date) : 'Sin fecha'}
                 </td>
                 <td class="py-2 px-3 text-center">
-                  <span
-                    class={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
-                      row.days_elapsed >= 4
-                        ? appSession.isDarkMode
-                          ? 'bg-rose-500/15 text-rose-300'
-                          : 'bg-rose-50 text-rose-700'
-                        : row.days_elapsed >= 2
-                          ? appSession.isDarkMode
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-amber-50 text-amber-700'
-                          : appSession.isDarkMode
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-emerald-50 text-emerald-700'
-                    }`}
-                  >
-                    {row.days_elapsed}d
-                  </span>
+                  {@render fvElapsedBadge(row.days_elapsed)}
                   {#if row.mct_status_name}
                     <div class="text-[10px] text-slate-400 mt-0.5">{row.mct_status_name}</div>
                   {/if}
@@ -875,10 +964,10 @@
       </div>
     {:else}
       <!-- VISTA AGRUPADA POR EMPRESA Y TÉCNICO -->
-      <div class="flex-1 min-h-0 overflow-auto p-3 space-y-4">
+      <div class="flex-1 lg:min-h-0 lg:overflow-auto p-2.5 sm:p-3 space-y-4">
         {#each groupedCompanies as comp (comp.companyKey)}
           <div class={`border rounded-xl overflow-hidden ${appSession.isDarkMode ? 'border-slate-800 bg-[#091020]' : 'border-slate-200 bg-slate-50/70'}`}>
-            <div class="px-4 py-2.5 bg-[#0F2942] text-white flex flex-wrap items-center justify-between gap-2">
+            <div class="px-3 sm:px-4 py-2.5 bg-[#0F2942] text-white flex flex-wrap items-center justify-between gap-2">
               <div class="font-bold text-xs tracking-wide">{comp.contractorName}</div>
               <div class="flex items-center gap-2 text-[11px]">
                 <span class="px-2 py-0.5 rounded-full bg-white/15 font-semibold tabular-nums">{comp.totalOrders} OT(s)</span>
@@ -886,16 +975,46 @@
               </div>
             </div>
 
-            <div class="p-3 space-y-3">
+            <div class="p-2.5 sm:p-3 space-y-3">
               {#each comp.technicians as tech (tech.technicianId)}
                 <div class={`border rounded-lg overflow-hidden ${appSession.isDarkMode ? 'border-slate-800 bg-[#0d1424]' : 'border-slate-200 bg-white'}`}>
                   <div class={`px-3 py-2 border-b flex items-center justify-between text-xs font-semibold ${
                     appSession.isDarkMode ? 'border-slate-800 bg-sky-950/30 text-sky-300' : 'border-slate-200 bg-sky-50 text-sky-900'
                   }`}>
-                    <span>{tech.technicianName}</span>
-                    <span class="text-[11px] tabular-nums">{tech.orders.length} OT(s)</span>
+                    <span class="truncate pr-2">{tech.technicianName}</span>
+                    <span class="text-[11px] tabular-nums flex-shrink-0">{tech.orders.length} OT(s)</span>
                   </div>
-                  <div class="overflow-x-auto">
+                  <!-- Móvil (< 768px): filas compactas apiladas -->
+                  <div class={`md:hidden divide-y ${appSession.isDarkMode ? 'divide-slate-800/60' : 'divide-slate-100'}`}>
+                    {#each tech.orders as r, i (r.id)}
+                      <div class="p-2.5 space-y-1 text-[11px]">
+                        <div class="flex items-center justify-between gap-2">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="text-slate-400 font-mono">#{i + 1}</span>
+                            <span class="font-semibold text-[#0080FF] tabular-nums">{r.customer_code}</span>
+                            <span class="text-slate-400 tabular-nums truncate">· Tk {r.sequential || '—'}</span>
+                          </div>
+                          <span class="tabular-nums text-[10px] font-medium flex-shrink-0">{r.scheduled_date ? formatDate(r.scheduled_date) : 'Sin fecha'}</span>
+                        </div>
+                        <div class="font-medium">{r.customer_name || 'Sin Nombre'}</div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold" style={getOrderTypeBadgeStyle(r.order_type)}>
+                            {r.order_type}
+                          </span>
+                          <span class="text-[10px] text-slate-400">
+                            {r.colonia || 'Sin Barrio'} · <span class="text-sky-400">{r.base_name || r.base_code || ''}</span>
+                          </span>
+                        </div>
+                        {#if showAddressAndNotes && (r.address_detail || r.origin_notes)}
+                          <div class="text-[10px] text-slate-400">
+                            {[r.address_detail, r.origin_notes].filter(Boolean).join(' · ')}
+                          </div>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                  <!-- Tablet y Escritorio (>= 768px) -->
+                  <div class="hidden md:block overflow-x-auto">
                     <table class="w-full text-left border-collapse text-[11px]">
                       <thead class={appSession.isDarkMode ? 'text-slate-400 bg-white/[0.02]' : 'text-slate-500 bg-slate-50'}>
                         <tr>

@@ -138,7 +138,7 @@
   {#if isOpen}
     <div
       role="listbox"
-      class={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 ${dropdownWidthClass} max-w-[90vw] max-h-64 overflow-y-auto rounded-lg shadow-lg border z-50 text-xs py-1 ${
+      class={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 ${dropdownWidthClass} max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:w-auto max-w-[calc(100vw-1.5rem)] max-h-64 overflow-y-auto rounded-lg shadow-lg border z-50 text-xs py-1 ${
         isDarkMode
           ? 'bg-[#0d1424] border-slate-700 text-slate-200 shadow-black/50'
           : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'

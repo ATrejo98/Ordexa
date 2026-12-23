@@ -16,11 +16,11 @@
     zIndexClass="z-[9998]"
     ariaLabelledby="import-preview-title"
     backdropClass="fixed inset-0 z-[9998] flex items-center justify-center p-3 md:p-6 bg-black/85 backdrop-blur-sm animate-in fade-in duration-200"
-    panelClass="w-full max-w-5xl h-[90vh] rounded-2xl border border-slate-700 bg-[#0d1424] shadow-2xl shadow-blue-950/60 flex flex-col text-white overflow-hidden animate-in zoom-in-95 duration-150"
+    panelClass="w-full max-w-5xl h-[92vh] sm:h-[90vh] rounded-2xl border border-slate-700 bg-[#0d1424] shadow-2xl shadow-blue-950/60 flex flex-col text-white overflow-hidden animate-in zoom-in-95 duration-150"
   >
       
       <!-- ENCABEZADO SUPERIOR DEL MODAL -->
-      <div class="px-6 py-4 border-b border-slate-800 bg-[#060a14] flex items-center justify-between flex-shrink-0">
+      <div class="px-3.5 sm:px-6 py-3 sm:py-4 border-b border-slate-800 bg-[#060a14] flex items-center justify-between gap-2 flex-shrink-0">
         <div class="flex items-center gap-3.5">
           <div class="w-10 h-10 rounded-xl bg-[#0080FF]/15 border border-[#0080FF]/30 flex items-center justify-center text-[#0080FF] flex-shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -66,10 +66,10 @@
       </div>
 
       <!-- BARRA DE PESTAÑAS (TABS) Y BÚSQUEDA -->
-      <div class="px-6 py-3 border-b border-slate-800 bg-[#0a101f] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+      <div class="px-3.5 sm:px-6 py-2.5 sm:py-3 border-b border-slate-800 bg-[#0a101f] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 flex-shrink-0">
         
         <!-- Pestañas homogéneas: Nuevas vs Actualizaciones vs Requieren Validación -->
-        <div class="flex items-center gap-2 border-b border-slate-700/60 pb-1">
+        <div class="w-full sm:w-auto flex items-center gap-2 border-b border-slate-700/60 pb-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onclick={() => { store.importPreviewTab = 'updated'; store.previewPage = 1; }}
@@ -146,14 +146,14 @@
         </div>
 
         <!-- Buscador y Selección Rápida -->
-        <div class="flex items-center gap-3">
-          <div class="relative">
+        <div class="w-full sm:w-auto flex flex-wrap items-center gap-2 sm:gap-3">
+          <div class="relative flex-1 sm:flex-initial">
             <input
               type="text"
               bind:value={store.previewSearchQuery}
               oninput={() => store.previewPage = 1}
               placeholder="Buscar por cliente, código, tipo..."
-              class="w-64 pl-8 pr-3 py-1.5 rounded-lg border border-slate-700 bg-[#060a14] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#0080FF]"
+              class="w-full sm:w-64 pl-8 pr-3 py-1.5 rounded-lg border border-slate-700 bg-[#060a14] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#0080FF]"
             />
             <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>

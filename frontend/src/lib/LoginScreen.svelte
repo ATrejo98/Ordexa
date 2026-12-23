@@ -136,7 +136,7 @@
 </script>
 
 <div
-  class={`min-h-screen w-screen flex items-center justify-center p-4 sm:p-6 relative overflow-hidden transition-colors duration-200 ${
+  class={`min-h-screen w-full flex items-center justify-center p-4 sm:p-6 relative overflow-hidden transition-colors duration-200 ${
     isDarkMode ? 'bg-[#050914] text-slate-100' : 'bg-[#eef3f9] text-slate-900'
   }`}
 >

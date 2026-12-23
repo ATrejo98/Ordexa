@@ -216,7 +216,7 @@
   <!-- PANEL DESPLEGABLE SMART OLT -->
   {#if isOpen}
     <div
-      class={`absolute ${dropdownAlignClass || (align === 'right' ? 'right-0' : 'left-0')} mt-1.5 ${dropdownWidthClass ? dropdownWidthClass : isFullWidth ? 'w-full' : 'w-80'} max-w-[90vw] rounded-lg shadow-lg border z-50 text-xs overflow-hidden ${
+      class={`absolute ${dropdownAlignClass || (align === 'right' ? 'right-0' : 'left-0')} mt-1.5 ${dropdownWidthClass ? dropdownWidthClass : isFullWidth ? 'w-full' : 'w-80'} ${!isFullWidth ? 'max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:w-auto' : ''} max-w-[calc(100vw-1.5rem)] rounded-lg shadow-lg border z-50 text-xs overflow-hidden ${
         isDarkMode 
           ? 'bg-[#0d1424] border-slate-700 text-slate-200 divide-slate-800' 
           : 'bg-white border-slate-300 text-slate-800 divide-slate-200'

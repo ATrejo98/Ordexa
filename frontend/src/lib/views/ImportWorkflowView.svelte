@@ -114,7 +114,7 @@
               <span class="text-xs font-semibold text-slate-300">Sistema / Gestión de Origen:</span>
               <select
                 bind:value={store.importTargetSystemCode}
-                class={`h-7 px-2.5 rounded-lg text-xs font-bold border transition focus:outline-none flex-1 min-w-[200px] max-w-xs ${
+                class={`h-7 px-2.5 rounded-lg text-xs font-bold border transition focus:outline-none w-full sm:w-auto sm:flex-1 sm:min-w-[200px] sm:max-w-xs ${
                   appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-sky-400' : 'bg-white border-slate-300 text-sky-600'
                 }`}
               >
@@ -216,7 +216,7 @@
                 <p class="text-slate-300 text-xs mb-2.5 leading-relaxed">
                   El archivo <strong class="text-white font-mono">{store.importNoChanges.fileName}</strong> fue analizado contra la base de datos de JANTRAR. Todas las órdenes operativas ya están sincronizadas al 100%.
                 </p>
-                <div class="grid grid-cols-3 gap-2 py-2 border-y border-emerald-800/40 font-mono text-center">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 py-2 border-y border-emerald-800/40 font-mono text-center">
                   <div>
                     <span class="block text-[10px] text-slate-400 uppercase">Filas Leídas</span>
                     <strong class="text-base text-white">{store.importNoChanges.totalRows}</strong>
@@ -257,7 +257,7 @@
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
                   <span>¡Importación y filtrado completados!</span>
                 </div>
-                <div class="grid grid-cols-4 gap-2 py-2 border-y border-emerald-800/40 font-mono text-center">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 py-2 border-y border-emerald-800/40 font-mono text-center">
                   <div>
                     <span class="block text-[10px] text-emerald-400 uppercase">Filas Leídas</span>
                     <strong class="text-base text-white">{store.importSummary.total_rows}</strong>
@@ -550,7 +550,7 @@
 
                 <form
                   onsubmit={(e) => { e.preventDefault(); void store.loadOutsideEnseRequests(); }}
-                  class="flex items-center gap-1.5 flex-1 min-w-[230px] max-w-sm"
+                  class="flex items-center gap-1.5 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-sm"
                 >
                   <input
                     type="text"

@@ -492,11 +492,11 @@
   });
 </script>
 
-<div class="h-full flex flex-col overflow-hidden gap-2">
+<div class="lg:h-full flex flex-col lg:overflow-hidden gap-2">
 
   <!-- PESTAÑAS HOMOGÉNEAS CON EL SISTEMA + SELECTOR LISTA / TARJETAS -->
-  <div class={`border-b flex items-center justify-between gap-2 flex-shrink-0 ${isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
-    <div class="flex items-center gap-2 pb-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+  <div class={`border-b flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 flex-shrink-0 ${isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
+    <div class="w-full sm:w-auto flex items-center gap-2 pb-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
       <button
         type="button"
         data-testid="tech-tab-monitoring"
@@ -702,7 +702,7 @@
       </div>
     {/if}
 
-    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+    <div class="w-full sm:w-auto flex flex-wrap items-center gap-1.5 text-xs">
       <SmartFilterDropdown
         label="Empresas"
         allLabel="Todas"
@@ -729,12 +729,12 @@
         onchange={() => { if (viewLayout !== 'shifts') void loadData(); }}
       />
 
-      <div class="relative">
+      <div class="relative w-full sm:w-auto">
         <input
           type="text"
           bind:value={searchTechQuery}
           placeholder="Buscar técnico o DNI..."
-          class={`h-7 pl-7 pr-2.5 text-[11px] rounded-lg border transition-colors w-44 ${
+          class={`h-7 pl-7 pr-2.5 text-[11px] rounded-lg border transition-colors w-full sm:w-44 ${
             isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 placeholder-slate-400'
           }`}
         />
@@ -772,7 +772,7 @@
           bind:value={sortMode}
           aria-label="Ordenar monitoreo de técnicos"
           title="Orden de monitoreo operativo"
-          class={`h-7 px-2 rounded-lg border text-[11px] font-semibold outline-none cursor-pointer ${
+          class={`h-7 px-2 max-w-full rounded-lg border text-[11px] font-semibold outline-none cursor-pointer ${
             isDarkMode
               ? 'bg-[#060a14] border-slate-700 text-slate-200 focus:border-[#0080FF]'
               : 'bg-slate-50 border-slate-300 text-slate-700 focus:border-[#0080FF]'
@@ -864,7 +864,7 @@
   {/if}
 
   <!-- CONTENIDO PRINCIPAL SCROLLEABLE -->
-  <div class={`flex-1 min-h-0 ${viewLayout === 'table' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}>
+  <div class={`flex-1 lg:min-h-0 ${viewLayout === 'table' ? 'flex flex-col lg:overflow-hidden' : 'lg:overflow-y-auto'}`}>
     
     {#if viewLayout === 'shifts'}
       <div class={`border rounded-xl p-3 ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
@@ -1282,7 +1282,47 @@
 
       <!-- 2. VISTA TABLA OPERATIVA (ESTILO HOMOGÉNEO) -->
       {:else if viewLayout === 'table'}
-        <div class={`flex-1 min-h-0 overflow-auto rounded-xl border shadow-sm ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
+        <!-- Móvil (< 768px): resumen compacto sin scroll lateral -->
+        <div class="md:hidden space-y-2 pb-2">
+          {#each displayTechnicians as tech (tech.id)}
+            {@const riskCount = getTechAtRiskCount(tech)}
+            <div class={`rounded-xl border p-3 space-y-2 ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class={`font-bold text-xs truncate ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{tech.full_name}</div>
+                  <div class="text-[10px] text-slate-400 font-mono truncate">{tech.contractor_name || 'Empresa Propia'} · {tech.base_name}</div>
+                </div>
+                <button
+                  type="button"
+                  onclick={() => openTechDrilldown(tech)}
+                  class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#0080FF] hover:bg-[#0070E0] text-white cursor-pointer flex-shrink-0"
+                >
+                  Ver OTs
+                </button>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5 text-center text-[10px] font-mono">
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">Total</div>
+                  <div class="font-bold text-[#0080FF]">{tech.total_orders}</div>
+                </div>
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">Abiertas</div>
+                  <div class="font-bold text-amber-400">{tech.open_orders}{riskCount > 0 ? ` (${riskCount}!)` : ''}</div>
+                </div>
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">Ejecut.</div>
+                  <div class="font-bold text-emerald-400">{tech.completed_orders}</div>
+                </div>
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">Efectiv.</div>
+                  <div class={`font-bold ${tech.completion_rate >= 70 ? 'text-emerald-400' : tech.completion_rate >= 40 ? 'text-amber-400' : 'text-slate-400'}`}>{tech.completion_rate}%</div>
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
+
+        <div class={`hidden md:block flex-1 lg:min-h-0 overflow-x-auto lg:overflow-auto rounded-xl border shadow-sm ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
           <table class="w-full text-left text-xs border-collapse">
             <thead class="sticky top-0 z-10">
               <tr class={`border-b text-[11px] font-bold uppercase tracking-wider ${
@@ -1377,7 +1417,36 @@
 
       <!-- 3. VISTA RESUMEN POR EMPRESA / CONTRATISTA -->
       {:else if viewLayout === 'contractors'}
-        <div class={`overflow-x-auto rounded-xl border shadow-sm ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
+        <div class="md:hidden space-y-2 pb-2">
+          {#each trackingData.contractors as c}
+            <div class={`rounded-xl border p-3 space-y-2 ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
+              <div class="flex items-center justify-between gap-2">
+                <span class={`font-bold text-xs truncate ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{c.contractor_name}</span>
+                <span class="text-[11px] font-mono font-bold text-[#0080FF]">{c.active_technicians_count}/{c.technicians_count} téc.</span>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5 text-center text-[10px] font-mono">
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">OTs</div>
+                  <div class="font-bold text-[#0080FF]">{c.total_orders}</div>
+                </div>
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">Abiertas</div>
+                  <div class="font-bold text-amber-400">{c.open_orders}</div>
+                </div>
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">Cerradas</div>
+                  <div class="font-bold text-emerald-400">{c.completed_orders}</div>
+                </div>
+                <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="text-slate-400">Cierre</div>
+                  <div class={`font-bold ${c.completion_rate >= 70 ? 'text-emerald-400' : c.completion_rate >= 40 ? 'text-amber-400' : 'text-slate-400'}`}>{c.completion_rate}%</div>
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
+
+        <div class={`hidden md:block overflow-x-auto rounded-xl border shadow-sm ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
           <table class="w-full text-left text-xs border-collapse">
             <thead>
               <tr class={`border-b text-[11px] font-bold uppercase tracking-wider ${
@@ -1473,7 +1542,7 @@
           <button 
             type="button" 
             onclick={closeTechDrilldown}
-            class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer flex-shrink-0"
             title="Cerrar panel de órdenes"
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -1481,9 +1550,9 @@
         </div>
 
         <!-- FILTROS Y PESTAÑAS HOMOGÉNEAS DEL DRILLDOWN -->
-        <div class={`px-4 pt-2 border-b flex flex-wrap items-center justify-between gap-3 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+        <div class={`px-3 sm:px-4 pt-2 border-b flex flex-wrap items-center justify-between gap-2 sm:gap-3 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
           
-          <div class="flex items-center gap-2 pb-1">
+          <div class="flex items-center gap-2 pb-1 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <button
               type="button"
               onclick={() => { drilldownStatusTab = 'all'; }}
@@ -1527,12 +1596,12 @@
             </button>
           </div>
 
-          <div class="relative pb-1">
+          <div class="relative pb-2 sm:pb-1 w-full sm:w-auto">
             <input
               type="text"
               bind:value={drilldownSearchQuery}
               placeholder="Buscar en órdenes del técnico..."
-              class={`h-7 pl-7 pr-3 text-xs rounded-lg border transition-colors w-56 ${
+              class={`h-7 pl-7 pr-3 text-xs rounded-lg border transition-colors w-full sm:w-56 ${
                 isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-300 placeholder-slate-400'
               }`}
             />
@@ -1556,7 +1625,52 @@
               message="No se encontraron órdenes para este técnico con los filtros seleccionados."
             />
           {:else}
-            <div class="overflow-x-auto rounded-xl border border-slate-800">
+            <!-- Móvil (< 768px): tarjetas de detalle -->
+            <div class="md:hidden space-y-2">
+              {#each filteredDrilldownOrders as order (order.id)}
+                {@const statusFallbackBg = order.operational_category === 'EJECUTADA' ? '#10B981' : order.operational_category === 'ANULADA' ? '#EF4444' : '#F59E0B'}
+                {@const statusFallbackFg = order.operational_category === 'EJECUTADA' ? '#34D399' : order.operational_category === 'ANULADA' ? '#F87171' : '#FBBF24'}
+                {@const safeStatusHex = sanitizeHexColor(order.jantrar_status_color, statusFallbackBg)}
+                {@const safeStatusFgHex = order.jantrar_status_color ? sanitizeHexColor(order.jantrar_status_color, statusFallbackFg) : statusFallbackFg}
+                <div class={`rounded-xl border p-3 space-y-2 text-xs ${isDarkMode ? 'bg-[#091020] border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="font-mono font-bold text-[#0080FF]">{order.customer_code}</span>
+                        {#if order.sequential}
+                          <span class="font-mono text-[10px] text-slate-400">Tk {order.sequential}</span>
+                        {/if}
+                      </div>
+                      <div class={`font-semibold truncate ${isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{order.customer_name || 'Sin nombre'}</div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-800 text-slate-300 border border-slate-700 flex-shrink-0">
+                      {order.days_elapsed ?? 0}d
+                    </span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-200 border border-slate-700">{order.order_type}</span>
+                    <span
+                      class="px-2 py-0.5 rounded text-[10px] font-bold border font-mono"
+                      style={`background-color: ${safeStatusHex}20; color: ${safeStatusFgHex}; border-color: ${safeStatusHex}40;`}
+                    >
+                      {order.jantrar_status_name || order.operational_category || 'ABIERTA'}
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span class="truncate">{order.colonia || 'Sin colonia'}{order.sectorization ? ` · ${order.sectorization}` : ''}</span>
+                    <button
+                      type="button"
+                      onclick={() => onOpenOrderDetail(order)}
+                      class="px-2.5 py-1 rounded text-[11px] font-semibold bg-[#0080FF] text-white flex-shrink-0 cursor-pointer"
+                    >
+                      Ver Ficha
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+
+            <div class="hidden md:block overflow-x-auto rounded-xl border border-slate-800">
               <table class="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr class="bg-slate-900/90 text-slate-400 border-b border-slate-800 text-[11px] font-bold uppercase tracking-wider">

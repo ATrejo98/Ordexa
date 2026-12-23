@@ -37,7 +37,7 @@
 </script>
 
 {#if variant === 'preview'}
-  <div class="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#060a14] border border-slate-800 text-xs mt-3">
+  <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 rounded-xl bg-[#060a14] border border-slate-800 text-xs mt-3">
     <div class="text-slate-400 text-xs">
       Página <strong class="text-white font-mono">{currentPage}</strong> de <strong class="text-white font-mono">{totalPages}</strong> ({totalItems} {itemLabel} totales)
     </div>
@@ -78,7 +78,7 @@
 
       {#if pageSizeOptions && pageSizeOptions.length > 0 && onPageSizeChange}
         {#if variant === 'pill'}
-          <div class={`flex items-center gap-1.5 pl-3 border-l ${isDarkMode ? 'border-slate-700/60' : 'border-slate-300'}`}>
+          <div class={`flex items-center gap-1.5 sm:pl-3 sm:border-l ${isDarkMode ? 'border-slate-700/60' : 'border-slate-300'}`}>
             <span class={`text-[11px] font-medium ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Mostrar:</span>
             <div class={`inline-flex rounded-full p-0.5 ${isDarkMode ? 'bg-white/[0.05]' : 'bg-slate-100'}`}>
               {#each pageSizeOptions as sizeOpt}
@@ -120,7 +120,7 @@
       {/if}
     </div>
 
-    <div class="flex items-center gap-1.5 text-xs">
+    <div class="flex items-center justify-between sm:justify-end gap-1.5 text-xs w-full sm:w-auto">
       <button
         type="button"
         disabled={isFirstPage || isLoading}

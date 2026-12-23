@@ -584,7 +584,7 @@
                     </div>
 
                     <!-- BUSCADOR -->
-                    <div class="relative min-w-[240px]">
+                    <div class="relative w-full sm:w-auto sm:min-w-[240px]">
                       <input
                         type="text"
                         bind:value={catalogsStore.mappingSearchQuery}
@@ -864,7 +864,7 @@
 
                 <!-- BARRA DE HERRAMIENTAS Y VISTAS COMPACTAS -->
                 <div class="flex flex-wrap items-center justify-between gap-2.5 mb-3">
-                  <div class="flex items-center gap-2 flex-1 min-w-[220px] max-w-md">
+                  <div class="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-md">
                     <div class="relative w-full">
                       <svg class="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -1786,7 +1786,7 @@
                     message="No se encontraron técnicos con los filtros aplicados."
                   />
                 {:else}
-                  <div class="max-h-[500px] overflow-y-auto border border-slate-700/60 rounded-xl">
+                  <div class="max-h-[500px] overflow-auto border border-slate-700/60 rounded-xl">
                     <table class="w-full text-left text-xs border-collapse">
                       <thead class="sticky top-0 z-10">
                         <tr class={`border-b font-semibold ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
@@ -2281,7 +2281,7 @@
               </datalist>
 
               <!-- TABLA DE LABORES -->
-              <div class="max-h-[500px] overflow-y-auto border border-slate-700/60 rounded-md">
+              <div class="max-h-[500px] overflow-auto border border-slate-700/60 rounded-md">
                 <table class="w-full text-left text-xs border-collapse">
                   <thead class="sticky top-0 z-10">
                     <tr class={`border-b font-semibold ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
@@ -2614,7 +2614,7 @@
 
               <!-- BARRA DE HERRAMIENTAS Y VISTAS COMPACTAS -->
               <div class="flex flex-wrap items-center justify-between gap-2.5 mb-3">
-                <div class="flex items-center gap-2 flex-1 min-w-[260px] max-w-xl">
+                <div class="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-xl">
                   <div class="relative w-full">
                     <svg class="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />

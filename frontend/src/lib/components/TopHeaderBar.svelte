@@ -27,7 +27,7 @@
 </script>
 
     <!-- ENCABEZADO SUPERIOR -->
-    <header class={`h-14 border-b px-6 flex items-center justify-between flex-shrink-0 transition-colors duration-150 relative z-[35] ${
+    <header class={`h-14 border-b px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 flex-shrink-0 transition-colors duration-150 sticky top-0 lg:relative z-[35] ${
       appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-white border-slate-200'
     }`}>
       {#if appSession.activeThemeId === 'christmas'}
@@ -166,7 +166,23 @@
           </svg>
         </div>
       {/if}
-      <div class="flex items-center gap-3 relative z-10 min-w-0" data-header-brand="true">
+      <div class="flex items-center gap-2 sm:gap-3 relative z-10 min-w-0 flex-1" data-header-brand="true">
+        <button
+          type="button"
+          onclick={appSession.toggleMobileSidebar}
+          data-mobile-menu-btn="true"
+          aria-label="Abrir menú de navegación"
+          title="Abrir menú de navegación"
+          class={`lg:hidden p-1.5 -ml-0.5 rounded-lg border transition-colors cursor-pointer flex-shrink-0 ${
+            appSession.isDarkMode
+              ? 'border-slate-700/80 bg-white/[0.05] text-slate-200 hover:bg-white/[0.12]'
+              : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+          }`}
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
         <h1 class={`text-[13px] leading-tight font-semibold truncate ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
           {#if appSession.activeView === 'orders'} Centro de Control de Trabajo
           {:else if appSession.activeView === 'technicians'} Centro de Control · Monitoreo de Técnicos
@@ -179,9 +195,9 @@
           {:else if appSession.activeView === 'access_control'} Seguridad Modular · Niveles de Acceso y Usuarios
           {/if}
         </h1>
-        <span class={appSession.isDarkMode ? 'text-slate-700' : 'text-slate-300'}>|</span>
-        <span class={`text-xs whitespace-nowrap ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-          Base: <strong class="text-[#0080FF] font-semibold">
+        <span class={`hidden sm:inline ${appSession.isDarkMode ? 'text-slate-700' : 'text-slate-300'}`}>|</span>
+        <span class={`inline-block text-[11px] sm:text-xs whitespace-nowrap truncate max-w-[95px] sm:max-w-none ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+          <span class="hidden sm:inline">Base: </span><strong class="text-[#0080FF] font-semibold">
             {#if appSession.selectedBases.size === 0}
               {#if appSession.currentUser?.all_bases}
                 Todas las bases
@@ -230,12 +246,13 @@
         </button>
       </div>
 
-      <div class="flex items-center gap-2.5 sm:gap-3 relative z-10" data-header-actions="true">
+      <div class="flex items-center gap-1.5 sm:gap-3 relative z-10 flex-shrink-0" data-header-actions="true">
         <!-- SELECTOR DE TEMAS Y APARIENCIA (CLARO / OSCURO / SISTEMA) -->
         <div class="relative" bind:this={themeMenuRef}>
           <button 
             type="button"
             onclick={() => {
+              appSession.closeMobileSidebar();
               appSession.isThemeMenuOpen = !appSession.isThemeMenuOpen;
               if (appSession.isThemeMenuOpen) {
                 appSession.isAlertsBellOpen = false;
@@ -244,7 +261,7 @@
             }}
             aria-expanded={appSession.isThemeMenuOpen}
             aria-haspopup="true"
-            class={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
+            class={`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
               appSession.isDarkMode ? 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]' : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
             }`}
             title="Configurar apariencia y temas del sistema"
@@ -254,24 +271,24 @@
                 class="w-2.5 h-2.5 rounded-full inline-block shrink-0 border border-white/30"
                 style={appSession.activeThemeMeta.swatchStyle}
               ></span>
-              <span>
+              <span class="hidden sm:inline">
                 {appSession.activeThemeMeta.shortLabel}{appSession.activeThemeMeta.modeLock === null ? ` · ${appSession.themeMode === 'dark' ? 'Oscuro' : appSession.themeMode === 'light' ? 'Claro' : 'Auto'}` : ''}
               </span>
             {:else if appSession.themeMode === 'system'}
               <svg class="w-3.5 h-3.5 text-[#0080FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
-              <span>Sistema</span>
+              <span class="hidden sm:inline">Sistema</span>
             {:else if appSession.themeMode === 'dark'}
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.03 9.03 0 008.354-5.646z"></path></svg>
-              <span>Oscuro</span>
+              <span class="hidden sm:inline">Oscuro</span>
             {:else}
               <svg class="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
-              <span>Claro</span>
+              <span class="hidden sm:inline">Claro</span>
             {/if}
             <svg class={`w-3 h-3 opacity-60 transition-transform ${appSession.isThemeMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
           </button>
 
           {#if appSession.isThemeMenuOpen}
-            <div class={`absolute right-0 mt-1.5 w-80 max-h-[82vh] overflow-y-auto rounded-lg border shadow-lg z-50 p-3 space-y-3 ${
+            <div class={`fixed sm:absolute right-2 sm:right-0 top-14 sm:top-auto sm:mt-1.5 w-[calc(100vw-1rem)] sm:w-80 max-h-[82vh] overflow-y-auto rounded-lg border shadow-lg z-50 p-3 space-y-3 ${
               appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-slate-100 shadow-black/50' : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'
             }`}>
               <div class={`flex items-center justify-between pb-2 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
@@ -462,8 +479,8 @@
         <div class="relative" bind:this={alertsBellRef}>
           <button
             type="button"
-            onclick={() => { appSession.isAlertsBellOpen = !appSession.isAlertsBellOpen; if (appSession.isAlertsBellOpen) void alertsStore.loadMctAlerts(); }}
-            class={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
+            onclick={() => { appSession.closeMobileSidebar(); appSession.isAlertsBellOpen = !appSession.isAlertsBellOpen; if (appSession.isAlertsBellOpen) void alertsStore.loadMctAlerts(); }}
+            class={`relative flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
               alertsStore.totalBellAlertsCount > 0
                 ? (alertsStore.pendingOutsideEnseCount > 0 || alertsStore.unseenOutsideDecisionsCount > 0) && alertsStore.activeReprogrammedAlertsCount === 0
                   ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
@@ -491,7 +508,7 @@
           </button>
 
           {#if appSession.isAlertsBellOpen}
-            <div class={`absolute right-0 mt-1.5 w-[410px] max-w-[92vw] rounded-lg border shadow-lg z-50 overflow-hidden ${
+            <div class={`fixed sm:absolute right-2 sm:right-0 top-14 sm:top-auto sm:mt-1.5 w-[calc(100vw-1rem)] sm:w-[410px] rounded-lg border shadow-lg z-50 overflow-hidden ${
               appSession.isDarkMode ? 'bg-[#0b1222] border-slate-700 text-slate-100 shadow-black/50' : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'
             }`}>
               <!-- Cabecera Popover -->
@@ -789,6 +806,7 @@
             type="button"
             data-user-avatar="true"
             onclick={() => {
+              appSession.closeMobileSidebar();
               appSession.isAccountMenuOpen = !appSession.isAccountMenuOpen;
               if (appSession.isAccountMenuOpen) {
                 appSession.isThemeMenuOpen = false;
@@ -811,7 +829,7 @@
           </button>
 
           {#if appSession.isAccountMenuOpen}
-            <div data-account-dropdown="true" class={`absolute right-0 mt-1.5 w-72 rounded-lg border shadow-lg z-50 overflow-hidden ${
+            <div data-account-dropdown="true" class={`fixed sm:absolute right-2 sm:right-0 top-14 sm:top-auto sm:mt-1.5 w-[calc(100vw-1rem)] sm:w-72 rounded-lg border shadow-lg z-50 overflow-hidden ${
               appSession.isDarkMode
                 ? 'bg-[#0d1424] border-slate-700 text-slate-100 shadow-black/50'
                 : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'

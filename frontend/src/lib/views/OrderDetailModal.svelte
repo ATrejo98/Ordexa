@@ -80,7 +80,7 @@
       }`}
     >
       <!-- CABECERA COMPACTA Y ALINEADA -->
-      <div class={`px-5 py-3.5 border-b flex items-center justify-between gap-4 flex-shrink-0 ${
+      <div class={`px-3.5 sm:px-5 py-3 sm:py-3.5 border-b flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 flex-shrink-0 ${
         appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
       }`}>
         <div class="flex items-center gap-3 min-w-0 flex-1">
@@ -209,10 +209,10 @@
       </div>
 
       <!-- SUBNAVEGACIÓN LIMPIA (FICHA VS HISTORIAL / LOGS) -->
-      <div data-orders-tabs="true" class={`px-5 pt-1.5 border-b flex items-center justify-between gap-3 flex-shrink-0 ${
+      <div data-orders-tabs="true" class={`px-3.5 sm:px-5 pt-1.5 border-b flex items-center justify-between gap-3 flex-shrink-0 ${
         appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800' : 'bg-slate-50/80 border-slate-200'
       }`}>
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onclick={() => { store.detailDrawerTab = 'overview'; }}

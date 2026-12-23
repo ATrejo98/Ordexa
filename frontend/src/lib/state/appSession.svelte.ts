@@ -168,6 +168,7 @@ export class AppSessionStore {
   // === NAVIGATION & VIEW SCOPE ===
   activeView = $state<ActiveView>(getInitialActiveView());
   isSidebarCollapsed = $state<boolean>(false);
+  isMobileSidebarOpen = $state<boolean>(false);
   isControlCenterExpanded = $state<boolean>(false);
   isAdminExpanded = $state<boolean>(false);
   dashboardStale = $state<boolean>(false);
@@ -545,8 +546,21 @@ export class AppSessionStore {
     }
   };
 
+  openMobileSidebar = (): void => {
+    this.isMobileSidebarOpen = true;
+  };
+
+  closeMobileSidebar = (): void => {
+    this.isMobileSidebarOpen = false;
+  };
+
+  toggleMobileSidebar = (): void => {
+    this.isMobileSidebarOpen = !this.isMobileSidebarOpen;
+  };
+
   goToBranchMappings = (): void => {
     if (!this.canViewGovernance) return;
+    this.isMobileSidebarOpen = false;
     this.activeView = 'catalogs';
     this.adminScope = 'governance';
     this.adminGovSubtab = 'branch_mappings';
@@ -556,6 +570,7 @@ export class AppSessionStore {
 
   goToStatusMappings = (): void => {
     if (!this.canViewGovernance) return;
+    this.isMobileSidebarOpen = false;
     this.activeView = 'catalogs';
     this.adminScope = 'governance';
     this.adminGovSubtab = 'status_mappings';
@@ -1104,6 +1119,7 @@ export class AppSessionStore {
     this.selectedBases = new Set();
     this.baseFilterMode = 'include';
     this.isBaseDropdownOpen = false;
+    this.isMobileSidebarOpen = false;
     this.isAlertsBellOpen = false;
     this.isAccountMenuOpen = false;
     this.isThemeMenuOpen = false;

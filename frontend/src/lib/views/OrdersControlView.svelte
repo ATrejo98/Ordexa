@@ -19,6 +19,7 @@
   import { emitDomainEvent } from '../state/domainEvents';
   import { importStore } from '../state/importStore.svelte';
   import { ordersStore as store } from '../state/ordersStore.svelte';
+  import type { WorkOrder } from '../types';
 
   const loadThemedTransferProgress = () => import('../ThemedTransferProgress.svelte');
   const openOutsideEnseRequestsModule = (status?: 'PENDING' | 'ALL') =>
@@ -61,7 +62,483 @@
   {/if}
 {/snippet}
 
-        <div data-orders-view="true" class="flex flex-col flex-1 min-h-0 gap-2">
+{#snippet orderSlaBlock(order: WorkOrder, isCard = false)}
+  {#if store.isOrderFinished(order)}
+    <span 
+      class={`inline-flex items-center gap-1.5 text-[11px] tabular-nums ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}
+      title={`Orden concluida en ${order.days_elapsed ?? 0} día(s). Registro: ${formatDate(order.origin_registered_at)} → Fin: ${formatDate(order.jireh_completed_at || order.updated_at)}`}
+    >
+      <span class="w-1.5 h-1.5 rounded-full bg-slate-500 flex-shrink-0"></span>
+      <span>{order.days_elapsed ?? 0}d · Concluida</span>
+    </span>
+  {:else if store.isOrderCanceled(order)}
+    <span 
+      class={`inline-flex items-center gap-1.5 text-[11px] tabular-nums ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}
+      title={`Orden anulada en ${order.source_system || 'origen'} tras ${order.days_elapsed ?? 0} día(s).`}
+    >
+      <span class="w-1.5 h-1.5 rounded-full bg-slate-500 flex-shrink-0"></span>
+      <span>{order.days_elapsed ?? 0}d · Anulada</span>
+    </span>
+  {:else if order.mct_status_code === 'REPROGRAMADA'}
+    {#if (order.days_elapsed ?? 0) < 0}
+      <button 
+        type="button"
+        class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+          appSession.isDarkMode
+            ? 'bg-purple-500/14 text-purple-300 hover:bg-purple-500/24'
+            : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
+        }`} 
+        title={`OT reprogramada a solicitud del cliente para el ${formatDate(order.scheduled_date)}. Faltan ${Math.abs(order.days_elapsed ?? 0)} días para la cita.`}
+        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+      >
+        <svg class="w-3 h-3 text-purple-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+        <span>Reprog. ({order.days_elapsed}d)</span>
+      </button>
+    {:else if (order.days_elapsed ?? 0) === 0}
+      <button 
+        type="button"
+        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+          appSession.isDarkMode
+            ? 'bg-purple-500/16 text-purple-300 hover:bg-purple-500/26'
+            : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
+        }`} 
+        title={`OT reprogramada para atención HOY (${formatDate(order.scheduled_date)}).`}
+        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+      >
+        <span class="w-1.5 h-1.5 rounded-full bg-purple-400 flex-shrink-0"></span>
+        <span>Reprog. (Hoy)</span>
+      </button>
+    {:else if (order.days_elapsed ?? 0) >= catalogsStore.slaSettings.red_min_days}
+      <button 
+        type="button"
+        data-sla-critical="true"
+        class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer transition-colors animate-pulse ${
+          appSession.isDarkMode
+            ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+            : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+        }`} 
+        title={`OT reprogramada vencida: ${order.days_elapsed} días de retraso respecto a la cita pactada (${formatDate(order.scheduled_date)}).`}
+        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+      >
+        <svg class="w-3 h-3 text-rose-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+        <span>Reprog. (+{order.days_elapsed}d)</span>
+      </button>
+    {:else if (order.days_elapsed ?? 0) > catalogsStore.slaSettings.green_max_days}
+      <button 
+        type="button"
+        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+          appSession.isDarkMode
+            ? 'bg-amber-500/14 text-amber-300 hover:bg-amber-500/24'
+            : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+        }`} 
+        title={`OT reprogramada en atención: ${order.days_elapsed} días de retraso respecto a la cita pactada.`}
+        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+      >
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0"></span>
+        <span>Reprog. (+{order.days_elapsed}d)</span>
+      </button>
+    {:else}
+      <button 
+        type="button"
+        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+          appSession.isDarkMode
+            ? 'bg-emerald-500/14 text-emerald-300 hover:bg-emerald-500/24'
+            : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+        }`} 
+        title={`OT reprogramada: 1 día transcurrido desde la fecha pactada.`}
+        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+      >
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
+        <span>Reprog. (+{order.days_elapsed}d)</span>
+      </button>
+    {/if}
+  {:else if !catalogsStore.slaSettings.enabled_tabs || !catalogsStore.slaSettings.enabled_tabs.includes(store.selectedTab)}
+    <span class="text-[11px] tabular-nums text-slate-400" title={`${order.days_elapsed ?? 0} días transcurridos`}>
+      {order.days_elapsed ?? 0}d
+    </span>
+  {:else if (order.days_elapsed ?? 0) >= catalogsStore.slaSettings.red_min_days}
+    <span
+      data-sla-critical="true"
+      class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums animate-pulse ${
+        appSession.isDarkMode ? 'bg-rose-500/14 text-rose-300' : 'bg-rose-50 text-rose-700'
+      }`}
+      title={`Orden crítica: ${order.days_elapsed} días sin atención (Umbral rojo ≥ ${catalogsStore.slaSettings.red_min_days}d).`}
+    >
+      <svg class="w-3 h-3 text-rose-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      <span>{order.days_elapsed}d · Crítica</span>
+    </span>
+  {:else if (order.days_elapsed ?? 0) > catalogsStore.slaSettings.green_max_days}
+    <span class={`inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums ${appSession.isDarkMode ? 'text-amber-400' : 'text-amber-700'}`} title={`Orden en atención: ${order.days_elapsed} días transcurridos (${catalogsStore.slaSettings.green_max_days + 1} a ${catalogsStore.slaSettings.yellow_max_days}d).`}>
+      <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0"></span>
+      <span>{order.days_elapsed}d · Atención</span>
+    </span>
+  {:else}
+    <span class={`inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`} title={`Orden al día: ${order.days_elapsed} días transcurridos (0 a ${catalogsStore.slaSettings.green_max_days}d).`}>
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
+      <span>{order.days_elapsed}d · Al día</span>
+    </span>
+  {/if}
+
+  {#if order.mct_status_name}
+    <div class={isCard ? '' : 'mt-1'}>
+      <span 
+        class="px-2.5 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-1"
+        style={getDynamicBadgeStyle(order.mct_status_color || '#8B5CF6')}
+        title={`Etiqueta de Bitácora MCT: ${order.mct_status_name}`}
+      >
+        <span>MCT: {order.mct_status_name}</span>
+      </span>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet orderStatusBlock(order: WorkOrder, isCard = false)}
+  <div class="flex flex-col gap-1 items-start">
+    {#if order.is_excluded_from_ense}
+      <span class={`px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-block ${
+        appSession.isDarkMode ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700'
+      }`}>
+        Fuera de Área
+      </span>
+      {#if order.exclusion_reason}
+        <span class={`text-[10px] text-slate-400 truncate ${isCard ? 'max-w-full' : 'max-w-[140px]'}`} title={order.exclusion_reason}>
+          {order.exclusion_reason}
+        </span>
+      {/if}
+    {:else}
+      {@const statusHex = order.jantrar_status_color || (order.operational_category === 'EJECUTADA' ? '#10B981' : order.operational_category === 'ANULADA' ? '#F43F5E' : '#F59E0B')}
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span
+          class={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}
+          title={`Estado homologado JANTRAR: ${order.jantrar_status_name || order.operational_category || 'ABIERTA'}`}
+        >
+          <span class="w-2 h-2 rounded-full flex-shrink-0" style={`background-color: ${statusHex};`}></span>
+          <span>{order.jantrar_status_name || (order.operational_category === 'EJECUTADA' ? 'EJECUTADA' : order.operational_category === 'ANULADA' ? 'ANULADA' : 'ABIERTA')}</span>
+        </span>
+        {#if (order.priority_level ?? 3) <= 2}
+          {@const pm = getPriorityMeta(order.priority_level)}
+          <span
+            class="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+            style={getDynamicBadgeStyle(pm.color_hex)}
+            title={`Prioridad ${pm.name}`}
+          >
+            {pm.name}
+          </span>
+        {/if}
+      </div>
+
+      <div class={`text-[10px] text-slate-500 font-medium truncate ${isCard ? 'max-w-full' : 'max-w-[160px]'}`} title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_status || 'Sin estado'}`}>
+        <span class="font-semibold">{order.source_system || 'ORIGEN'}:</span> {order.jireh_official_status || 'Sin estado'}
+      </div>
+      {#if order.pending_outside_ense_request_id}
+        <button
+          type="button"
+          onclick={(e) => { e.stopPropagation(); openOutsideEnseRequestsModule(); }}
+          class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
+            appSession.isDarkMode ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+          }`}
+          title={`Solicitud Fuera de Área pendiente de aprobación (${order.pending_outside_ense_by_name || 'Oficial'}): ${order.pending_outside_ense_reason || ''}`}
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0 animate-pulse"></span>
+          <span>Sol. Fuera Área</span>
+        </button>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet orderAssignmentBlock(order: WorkOrder, isCard = false)}
+  {#if store.selectedTab === 'pendientes' || store.selectedTab === 'programadas'}
+    <SearchableTechSelect
+      items={catalogsStore.technicians}
+      value={order.scheduled_technician_id || ''}
+      emptyLabel="-- Sin Asignar --"
+      allowClear={true}
+      variant="table"
+      commitOnSelect={false}
+      isDarkMode={appSession.isDarkMode}
+      onchange={(newTechId) => store.promptInlineAssignTechnician(order, newTechId)}
+    />
+
+    {#if order.jireh_official_tech}
+      <div class={`text-[10px] text-slate-500 mt-1 truncate ${isCard ? 'max-w-full' : 'max-w-[170px]'}`} title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_tech}`}>
+        <span class="font-medium">{order.source_system || 'ORIGEN'}:</span> {formatShortName(order.jireh_official_tech)}
+      </div>
+    {/if}
+
+    {#if store.selectedTab === 'programadas' && order.tech_completion_status === 'MISMATCH'}
+      <div class="mt-1">
+        <span
+          class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${isCard ? 'max-w-full' : 'max-w-[195px]'} ${
+            appSession.isDarkMode
+              ? 'bg-rose-500/14 text-rose-300 border border-rose-500/25'
+              : 'bg-rose-50 text-rose-700 border border-rose-200'
+          }`}
+          title={`En ${order.source_system || 'origen'} figura ${order.jireh_mapped_technician_name || order.jireh_official_tech || 'otro técnico'}, distinto al técnico asignado en ORDEXA (${order.scheduled_technician_name || 'N/A'})`}
+        >
+          <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+          <span class="truncate">Discrepancia vs {order.source_system || 'origen'}</span>
+        </span>
+      </div>
+    {/if}
+
+    <div class="mt-1 flex items-center justify-between gap-1.5 flex-wrap">
+      {#if order.mct_status_code === 'REPROGRAMADA'}
+        <span class="text-[10px] text-purple-300 font-semibold flex items-center gap-1 truncate tabular-nums" title={`Cita pactada con cliente: ${formatDate(order.scheduled_date)}`}>
+          <svg class="w-3 h-3 text-purple-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+          <span>Cita: {formatDate(order.scheduled_date)}</span>
+        </span>
+      {:else if order.scheduled_date}
+        <span class={`text-[10px] font-medium flex items-center gap-1 truncate tabular-nums ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`} title={`Fecha programada: ${formatDate(order.scheduled_date)}`}>
+          <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+          <span>Prog: {formatDate(order.scheduled_date)}</span>
+        </span>
+      {:else}
+        <span class="text-[10px] text-slate-500">Sin fecha</span>
+      {/if}
+
+      <button 
+        type="button"
+        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+        class={`text-[10px] px-2.5 py-0.5 rounded-full transition-colors font-medium flex items-center gap-1 cursor-pointer flex-shrink-0 ${
+          appSession.isDarkMode
+            ? 'bg-purple-500/14 hover:bg-purple-600 text-purple-300 hover:text-white'
+            : 'bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white'
+        }`}
+        title="Reprogramar fecha solicitada por el cliente"
+      >
+        <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+        <span>Reprogramar</span>
+      </button>
+    </div>
+
+  {:else if store.selectedTab === 'finalizadas'}
+    <div class={`font-semibold text-xs truncate ${isCard ? 'max-w-full' : 'max-w-[220px]'} ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`} title={order.jireh_official_tech || 'Sin técnico registrado'}>
+      <span class="text-slate-500 font-medium">{order.source_system || 'ORIGEN'}:</span> {order.jireh_official_tech || 'Sin técnico registrado'}
+    </div>
+
+    {#if order.is_admin_origin_tech}
+      <div class="mt-1 flex items-center gap-1.5 flex-wrap">
+        <span
+          class={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${
+            appSession.isDarkMode
+              ? 'bg-violet-500/14 text-violet-300'
+              : 'bg-violet-50 text-violet-700'
+          }`}
+          title="Cola administrativa de Mesa de Control en el sistema origen (excluida automáticamente del mapeo de técnicos de campo)"
+        >
+          Cola Administrativa (MCT)
+        </span>
+      </div>
+    {:else if order.jireh_mapped_technician_name}
+      <div class="mt-1 flex items-center gap-1.5 flex-wrap">
+        <span
+          class={`text-[10px] font-medium px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${
+            appSession.isDarkMode
+              ? 'bg-emerald-500/14 text-emerald-300'
+              : 'bg-emerald-50 text-emerald-800'
+          }`}
+          title="Técnico vinculado en catálogo"
+        >
+          <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+          Vinculado: {order.jireh_mapped_technician_name} {order.jireh_mapped_contractor_name ? `(${order.jireh_mapped_contractor_name})` : ''}
+        </span>
+      </div>
+    {:else if order.jireh_official_tech}
+      <div class="mt-1 flex items-center gap-1.5">
+        {#if appSession.canViewGovernance}
+          <button 
+            type="button"
+            onclick={(e) => {
+              e.stopPropagation();
+              appSession.activeView = 'catalogs';
+              appSession.adminScope = 'governance';
+              appSession.adminGovSubtab = 'tech_mappings';
+              appSession.adminCatalogSubtab = 'jireh_mappings';
+              catalogsStore.jirehTechSearch = order.jireh_official_tech || '';
+            }}
+            class={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              appSession.isDarkMode
+                ? 'bg-amber-500/14 hover:bg-amber-500/24 text-amber-300'
+                : 'bg-amber-50 hover:bg-amber-100 text-amber-800'
+            }`} 
+            title={`Técnico de ${order.source_system || 'origen'} sin vincular al catálogo. Haz clic para vincularlo ahora.`}
+          >
+            <svg class="w-3 h-3 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+            <span>Sin vincular al catálogo</span>
+          </button>
+        {:else}
+          <span class={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full ${
+            appSession.isDarkMode
+              ? 'bg-amber-500/14 text-amber-300'
+              : 'bg-amber-50 text-amber-800'
+          }`}>
+            Técnico sin homologar
+          </span>
+        {/if}
+      </div>
+    {/if}
+
+    {#if order.scheduled_technician_name}
+      <div class={`text-[10px] mt-1 truncate ${isCard ? 'max-w-full' : 'max-w-[200px]'} ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`} title={`Programado internamente a: ${order.scheduled_technician_name}`}>
+        <span class="text-slate-500">Prog. Interno:</span> {order.scheduled_technician_name}
+      </div>
+    {/if}
+
+    {#if order.tech_completion_status === 'MATCH'}
+      <div class="mt-1">
+        <span class={`text-[10px] font-medium px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+          appSession.isDarkMode
+            ? 'bg-emerald-500/14 text-emerald-300'
+            : 'bg-emerald-50 text-emerald-700'
+        }`}>
+          <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
+          <span>Coincide con prog.</span>
+        </span>
+      </div>
+    {:else if order.tech_completion_status === 'MISMATCH'}
+      <div class="mt-1">
+        <span
+          class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+            appSession.isDarkMode
+              ? 'bg-rose-500/14 text-rose-300'
+              : 'bg-rose-50 text-rose-700'
+          }`}
+          title={`En origen liquidó ${order.jireh_mapped_technician_name || order.jireh_official_tech || 'otro técnico'}, distinto al programado (${order.scheduled_technician_name})`}
+        >
+          <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+          <span>Discrepancia: prog. {formatShortName(order.scheduled_technician_name || '')}</span>
+        </span>
+      </div>
+    {:else if order.tech_completion_status === 'UNLINKED'}
+      <div class="mt-1">
+        <span class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+          appSession.isDarkMode
+            ? 'bg-amber-500/14 text-amber-300'
+            : 'bg-amber-50 text-amber-800'
+        }`}>
+          <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+          <span>Sin homologar vs prog.</span>
+        </span>
+      </div>
+    {:else if order.tech_completion_status === 'ADMIN_ORIGIN'}
+      <div class="mt-1">
+        <span class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+          appSession.isDarkMode
+            ? 'bg-amber-500/14 text-amber-300'
+            : 'bg-amber-50 text-amber-800'
+        }`}>
+          <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+          <span>Liquidada en Cola MCT</span>
+        </span>
+      </div>
+    {/if}
+
+  {:else if store.selectedTab === 'anuladas'}
+    <div class={`font-semibold text-xs truncate ${isCard ? 'max-w-full' : 'max-w-[200px]'} ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`} title={order.jireh_official_tech || 'Sin técnico registrado'}>
+      <span class="text-slate-500 font-medium">{order.source_system || 'ORIGEN'}:</span> {order.jireh_official_tech || 'Sin técnico'}
+    </div>
+    {#if order.scheduled_technician_name}
+      <div class={`text-[10px] text-slate-400 mt-0.5 truncate ${isCard ? 'max-w-full' : 'max-w-[200px]'}`}>
+        <span class="text-slate-500">Prog. Interno:</span> {order.scheduled_technician_name}
+      </div>
+    {/if}
+
+  {:else if store.selectedTab === 'fuera_ense'}
+    <div class={`space-y-1.5 ${isCard ? 'w-full' : 'max-w-[260px]'}`}>
+      <div class={`text-xs font-medium truncate ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`} title={order.exclusion_reason || 'Sin motivo especificado'}>
+        {order.exclusion_reason || 'Sin motivo especificado'}
+      </div>
+      <div class="flex items-center gap-1.5 flex-wrap">
+        {#if appSession.canMoveOutOfEnse || appSession.canDeleteOrders}
+          {#if appSession.canMoveOutOfEnse}
+            <button
+              type="button"
+              onclick={(e) => { e.stopPropagation(); store.handleRestoreToEnse([order.id]); }}
+              disabled={store.isRestoringToEnse}
+              class={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                appSession.isDarkMode
+                  ? 'bg-emerald-500/14 hover:bg-emerald-600 text-emerald-300 hover:text-white'
+                  : 'bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white'
+              }`}
+              title="Reincorporar esta orden a la Mesa de Control"
+            >
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg>
+              <span>Reincorporar</span>
+            </button>
+          {/if}
+          {#if appSession.canDeleteOrders}
+            <button
+              type="button"
+              onclick={(e) => { e.stopPropagation(); store.handleDeleteOrder(order); }}
+              disabled={store.isDeletingOrders}
+              class={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                appSession.isDarkMode
+                  ? 'bg-rose-500/14 hover:bg-rose-600 text-rose-300 hover:text-white'
+                  : 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white'
+              }`}
+              title="Eliminar permanentemente esta orden de la base de datos"
+            >
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+              <span>Eliminar</span>
+            </button>
+          {/if}
+        {:else}
+          <span class="text-[10px] text-slate-400">Solo lectura (Supervisión)</span>
+        {/if}
+      </div>
+    </div>
+
+  {:else}
+    {#if order.scheduled_technician_name}
+      <div class={`font-semibold text-xs text-[#0080FF] truncate ${isCard ? 'max-w-full' : 'max-w-[200px]'}`}>{order.scheduled_technician_name}</div>
+    {:else}
+      <div class="text-xs text-slate-500">-- Sin Asignar --</div>
+    {/if}
+    {#if order.jireh_official_tech}
+      <div class={`text-[10px] text-slate-400 mt-0.5 truncate ${isCard ? 'max-w-full' : 'max-w-[200px]'}`} title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_tech}`}>
+        <span class="text-slate-500 font-medium">{order.source_system || 'ORIGEN'}:</span> {formatShortName(order.jireh_official_tech)}
+      </div>
+    {/if}
+    {#if order.scheduled_date}
+      <div class={`text-[10px] font-medium mt-0.5 tabular-nums ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
+        Prog: {formatDate(order.scheduled_date)}
+      </div>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet orderActionButtons(order: WorkOrder, fullWidth = false)}
+  <div class={`flex items-center gap-1.5 ${fullWidth ? 'w-full' : 'justify-center'}`}>
+    <button 
+      type="button"
+      onclick={() => store.openOrderDetail(order, 'overview')}
+      class={`${fullWidth ? 'flex-1 py-1.5' : 'px-3 py-1'} rounded-full font-medium text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+        appSession.isDarkMode
+          ? 'bg-white/[0.07] hover:bg-[#0080FF] text-slate-200 hover:text-white'
+          : 'bg-slate-100 hover:bg-[#0080FF] text-slate-800 hover:text-white'
+      }`}
+      title="Ver ficha técnica completa, observaciones de origen y registrar gestión"
+    >
+      Ver ficha
+    </button>
+    <button
+      type="button"
+      onclick={() => store.openOrderDetail(order, 'history')}
+      class={`${fullWidth ? 'flex-1 justify-center py-1.5' : 'px-2.5 py-1'} rounded-full font-medium text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+        appSession.isDarkMode
+          ? 'bg-sky-500/12 hover:bg-sky-600 text-sky-300 hover:text-white'
+          : 'bg-sky-50 hover:bg-[#0080FF] text-sky-700 hover:text-white'
+      }`}
+      title="Ver historial completo / logs de esta OT (SmartOLT)"
+    >
+      <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      <span>Historial</span>
+    </button>
+  </div>
+{/snippet}
+
+        <div data-orders-view="true" class="flex flex-col flex-1 lg:min-h-0 gap-2">
           
           <!-- PESTAÑAS OPERATIVAS PRINCIPALES (REORDENABLES COMO NAVEGADOR) -->
           <div class={`border-b flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1 flex-shrink-0 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
@@ -218,14 +695,14 @@
           }`}>
             <!-- SECCIÓN 1: BÚSQUEDA LIMPIA + AUDITORÍA + IMPORTAR -->
             <div class="flex flex-wrap lg:flex-nowrap items-center gap-2 w-full">
-              <form onsubmit={store.handleSearch} class="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-[260px]">
-                <div class="relative flex-1 min-w-[200px] flex items-center">
+              <form onsubmit={store.handleSearch} class="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 w-full sm:w-auto min-w-0">
+                <div class="relative flex-1 min-w-0 flex items-center w-full sm:w-auto">
                 <!-- BOTÓN DESPLEGABLE DE FILTRO ESPECIAL / ÁMBITO -->
                 <div class="relative" bind:this={store.scopeDropdownRef}>
                   <button
                     type="button"
                     onclick={(e) => { e.stopPropagation(); store.isScopeMenuOpen = !store.isScopeMenuOpen; }}
-                    class={`h-8 pl-3 pr-2.5 rounded-l-full border border-r-0 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer select-none whitespace-nowrap ${
+                    class={`h-8 pl-2.5 sm:pl-3 pr-2 sm:pr-2.5 rounded-l-full border border-r-0 text-xs font-medium flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer select-none whitespace-nowrap ${
                       store.searchScope === 'notes'
                         ? 'bg-amber-500/15 border-amber-500/60 text-amber-300 font-semibold'
                         : store.searchScope !== 'all'
@@ -239,7 +716,9 @@
                     <svg class="w-3.5 h-3.5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>
                     </svg>
-                    <span>{store.searchScope === 'all' ? 'Buscar en: Todo' : `En: ${store.getCurrentScopeOption(store.searchScope).badge}`}</span>
+                    <span>
+                      <span class="hidden sm:inline">{store.searchScope === 'all' ? 'Buscar en: ' : 'En: '}</span>{store.searchScope === 'all' ? 'Todo' : store.getCurrentScopeOption(store.searchScope).badge}
+                    </span>
                     <svg class={`w-3 h-3 opacity-60 ml-0.5 transition-transform duration-150 ${store.isScopeMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
                     </svg>
@@ -247,7 +726,7 @@
 
                   {#if store.isScopeMenuOpen}
                     <div 
-                      class={`absolute left-0 top-full mt-1.5 z-40 w-64 rounded-xl border shadow-lg py-1 animate-in fade-in duration-100 ${
+                      class={`absolute left-0 top-full mt-1.5 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-xl border shadow-lg py-1 animate-in fade-in duration-100 ${
                         appSession.isDarkMode 
                           ? 'bg-[#0d1424] border-slate-700 text-slate-200 shadow-black/50' 
                           : 'bg-white border-slate-200 text-slate-800 shadow-slate-900/10'
@@ -506,8 +985,8 @@
             </div>
           </div>
 
-          <!-- TABLA CENTRAL CON ESTRUCTURA OPERATIVA SOBRIA -->
-          <div class={`flex-1 min-h-0 flex flex-col border rounded-xl overflow-hidden ${
+          <!-- TABLA CENTRAL (ESCRITORIO) Y TARJETAS TÁCTILES (MÓVIL/TABLET) -->
+          <div class={`flex-1 lg:min-h-0 flex flex-col border rounded-xl overflow-hidden ${
             appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
           }`}>
             {#if store.unlinkedBasesCount > 0}
@@ -585,7 +1064,199 @@
                 </div>
               {/if}
 
-              <div class="flex-1 min-h-0 overflow-auto">
+              <!-- VISTA TARJETAS TÁCTILES PARA MÓVIL / TABLET (< 1024px) -->
+              <div class="lg:hidden flex flex-col">
+                {#if store.ordersLoading}
+                  <div class="p-8 text-center text-slate-400">
+                    <div class="inline-block animate-spin rounded-full h-5 w-5 border-2 border-[#0080FF] border-t-transparent mb-2"></div>
+                    <div class="text-xs">Cargando órdenes de trabajo...</div>
+                  </div>
+                {:else if store.orders.length === 0}
+                  <div class="p-8 text-center">
+                    <div class="flex flex-col items-center justify-center space-y-2">
+                      <div class={`w-9 h-9 rounded-md border flex items-center justify-center mx-auto mb-1 font-mono font-semibold text-xs ${
+                        appSession.isDarkMode ? 'bg-slate-800/80 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-600'
+                      }`}>
+                        OT
+                      </div>
+                      <div class={`text-xs font-semibold ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                        No hay órdenes en la pestaña "{store.selectedTab.toUpperCase()}" con los filtros seleccionados
+                      </div>
+                      <div class="text-xs text-slate-500">
+                        Intenta ajustar los filtros seleccionados o realiza una búsqueda diferente.
+                      </div>
+                    </div>
+                  </div>
+                {:else}
+                  <div class={`px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                    appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'
+                  }`}>
+                    <label class="inline-flex items-center gap-2 font-medium cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        onchange={store.toggleSelectAllOnPage}
+                        checked={store.orders.length > 0 && store.orders.every(o => store.selectedOrderIds.has(o.id))}
+                        class="rounded accent-[#0080FF] cursor-pointer"
+                      />
+                      <span>Seleccionar página ({store.orders.length})</span>
+                    </label>
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onclick={() => store.toggleSortColumn('date')}
+                        class={`px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer ${
+                          store.sortField === 'date'
+                            ? 'border-[#0080FF] text-[#0080FF] bg-[#0080FF]/10'
+                            : appSession.isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-300 text-slate-600'
+                        }`}
+                      >
+                        Fecha {store.sortField === 'date' ? (store.sortDirection === 'desc' ? '▼' : '▲') : '↕'}
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => store.toggleSortColumn('antiquity')}
+                        class={`px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer ${
+                          store.sortField === 'antiquity'
+                            ? 'border-[#0080FF] text-[#0080FF] bg-[#0080FF]/10'
+                            : appSession.isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-300 text-slate-600'
+                        }`}
+                      >
+                        SLA {store.sortField === 'antiquity' ? (store.sortDirection === 'desc' ? '▼' : '▲') : '↕'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-2.5">
+                    {#each store.orders as order (order.id)}
+                      <div
+                        role="button"
+                        tabindex="0"
+                        onclick={() => store.openOrderDetail(order)}
+                        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.openOrderDetail(order); } }}
+                        class={`rounded-xl border p-3 space-y-2.5 transition-colors cursor-pointer text-left ${
+                          store.selectedOrderIds.has(order.id)
+                            ? appSession.isDarkMode ? 'bg-[#0080FF]/12 border-[#0080FF]/60' : 'bg-blue-50/90 border-blue-400'
+                            : appSession.isDarkMode ? 'bg-[#091020] border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <!-- Cabecera tarjeta: Checkbox + Código + Ticket + Fecha/SLA -->
+                        <div class="flex items-start justify-between gap-2">
+                          <div class="flex items-start gap-2 min-w-0">
+                            <div class="pt-0.5" onclick={(e) => e.stopPropagation()} role="none">
+                              <input
+                                type="checkbox"
+                                checked={store.selectedOrderIds.has(order.id)}
+                                onchange={(e) => store.toggleSelectOrder(order.id, e)}
+                                class="rounded accent-[#0080FF] cursor-pointer"
+                                aria-label={`Seleccionar orden ${order.customer_code}`}
+                              />
+                            </div>
+                            <div class="min-w-0">
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="font-bold tabular-nums text-[#0080FF] text-xs">{order.customer_code}</span>
+                                {#if order.customer_code}
+                                  <button
+                                    type="button"
+                                    onclick={(e) => { e.stopPropagation(); store.copyToClipboard(order.customer_code, `code-m-${order.id}`); }}
+                                    title={`Copiar código (${order.customer_code})`}
+                                    aria-label={`Copiar código ${order.customer_code}`}
+                                    class={`p-0.5 rounded-full cursor-pointer ${
+                                      store.copiedText === `code-m-${order.id}` ? 'text-emerald-400' : 'text-slate-400 hover:text-[#0080FF]'
+                                    }`}
+                                  >
+                                    {#if store.copiedText === `code-m-${order.id}`}
+                                      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
+                                    {:else}
+                                      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                                    {/if}
+                                  </button>
+                                {/if}
+                                {#if order.source_system}
+                                  <span class={`px-2 py-0.5 rounded-full text-[10px] font-medium leading-none ${getSystemBadgeClass(order.source_system)}`}>
+                                    {order.source_system}
+                                  </span>
+                                {/if}
+                              </div>
+                              <div class="text-[11px] text-slate-400 tabular-nums">
+                                Ticket: {order.sequential || '—'} · {formatDate(order.origin_registered_at)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div class="flex flex-col items-end gap-1 flex-shrink-0">
+                            {@render orderSlaBlock(order, true)}
+                          </div>
+                        </div>
+
+                        <!-- Cliente + Tipo Orden + Motivo -->
+                        <div class="space-y-1">
+                          <div class="flex items-start justify-between gap-2">
+                            <span class={`font-semibold text-xs leading-snug break-words flex-1 min-w-0 ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+                              {order.customer_name || 'Sin Nombre'}
+                            </span>
+                            {#if order.customer_name}
+                              <button
+                                type="button"
+                                onclick={(e) => { e.stopPropagation(); store.copyToClipboard(order.customer_name!, `name-m-${order.id}`); }}
+                                title={`Copiar cliente (${order.customer_name})`}
+                                class={`p-0.5 rounded-full flex-shrink-0 cursor-pointer ${
+                                  store.copiedText === `name-m-${order.id}` ? 'text-emerald-400' : 'text-slate-400 hover:text-[#0080FF]'
+                                }`}
+                              >
+                                {#if store.copiedText === `name-m-${order.id}`}
+                                  <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
+                                {:else}
+                                  <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                                {/if}
+                              </button>
+                            {/if}
+                          </div>
+
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold inline-block" style={getOrderTypeBadgeStyle(order.order_type)}>
+                              {order.order_type}
+                            </span>
+                            {@render orderStatusBlock(order, true)}
+                          </div>
+
+                          {#if order.order_reason}
+                            <div class="text-[11px] text-slate-400 line-clamp-1">Motivo: {order.order_reason}</div>
+                          {/if}
+                          {#if order.origin_notes}
+                            <div class="text-[11px] text-amber-400/90 line-clamp-2"><span class="font-semibold text-amber-400">Obs:</span> {order.origin_notes}</div>
+                          {/if}
+                        </div>
+
+                        <!-- Ubicación -->
+                        <div class={`text-[11px] flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border ${
+                          appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800/80' : 'bg-slate-50 border-slate-200/80'
+                        }`}>
+                          <span class={`font-semibold ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{order.colonia || 'Sin Barrio'}</span>
+                          <span class="text-slate-500">·</span>
+                          <span class={`font-semibold ${appSession.isDarkMode ? 'text-sky-400' : 'text-sky-700'}`}>{order.base_name || order.base_code || 'SPS'}</span>
+                          <span class="text-slate-500">·</span>
+                          <span class={`text-[10px] font-medium ${order.sectorization ? (appSession.isDarkMode ? 'text-sky-300' : 'text-sky-800') : 'text-amber-400'}`}>
+                            {order.sectorization || 'Sin sector'}
+                          </span>
+                        </div>
+
+                        <!-- Asignación / Programación -->
+                        <div class={`pt-2 border-t text-xs ${appSession.isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`} onclick={(e) => e.stopPropagation()} role="none">
+                          {@render orderAssignmentBlock(order, true)}
+                        </div>
+
+                        <!-- Acciones -->
+                        <div class="pt-1" onclick={(e) => e.stopPropagation()} role="none">
+                          {@render orderActionButtons(order, true)}
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+
+              <!-- VISTA TABLA DESKTOP (>= 1024px SIN CAMBIOS) -->
+              <div class="hidden lg:block flex-1 min-h-0 overflow-auto">
                 <table class="w-full text-left text-[11px] border-collapse whitespace-nowrap tabular-nums">
                   <thead class="sticky top-0 z-20">
                   <tr class={`border-b font-semibold text-[11px] ${
@@ -711,193 +1382,12 @@
 
                         <!-- 2. Días respecto a fecha objetivo (Antigüedad / SLA Semáforo Sobrio) -->
                         <td class="py-2.5 px-3 text-center">
-                          {#if store.isOrderFinished(order)}
-                            <span 
-                              class={`inline-flex items-center gap-1.5 text-[11px] tabular-nums ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}
-                              title={`Orden concluida en ${order.days_elapsed ?? 0} día(s). Registro: ${formatDate(order.origin_registered_at)} → Fin: ${formatDate(order.jireh_completed_at || order.updated_at)}`}
-                            >
-                              <span class="w-1.5 h-1.5 rounded-full bg-slate-500 flex-shrink-0"></span>
-                              <span>{order.days_elapsed ?? 0}d · Concluida</span>
-                            </span>
-                          {:else if store.isOrderCanceled(order)}
-                            <span 
-                              class={`inline-flex items-center gap-1.5 text-[11px] tabular-nums ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}
-                              title={`Orden anulada en ${order.source_system || 'origen'} tras ${order.days_elapsed ?? 0} día(s).`}
-                            >
-                              <span class="w-1.5 h-1.5 rounded-full bg-slate-500 flex-shrink-0"></span>
-                              <span>{order.days_elapsed ?? 0}d · Anulada</span>
-                            </span>
-                          {:else if order.mct_status_code === 'REPROGRAMADA'}
-                            <!-- RE-PROGRAMADA: Cálculo respecto a la fecha acordada con el cliente -->
-                            {#if (order.days_elapsed ?? 0) < 0}
-                              <button 
-                                type="button"
-                                class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
-                                  appSession.isDarkMode
-                                    ? 'bg-purple-500/14 text-purple-300 hover:bg-purple-500/24'
-                                    : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
-                                }`} 
-                                title={`OT reprogramada a solicitud del cliente para el ${formatDate(order.scheduled_date)}. Faltan ${Math.abs(order.days_elapsed ?? 0)} días para la cita.`}
-                                onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
-                              >
-                                <svg class="w-3 h-3 text-purple-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                                <span>Reprog. ({order.days_elapsed}d)</span>
-                              </button>
-                            {:else if (order.days_elapsed ?? 0) === 0}
-                              <button 
-                                type="button"
-                                class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
-                                  appSession.isDarkMode
-                                    ? 'bg-purple-500/16 text-purple-300 hover:bg-purple-500/26'
-                                    : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
-                                }`} 
-                                title={`OT reprogramada para atención HOY (${formatDate(order.scheduled_date)}).`}
-                                onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
-                              >
-                                <span class="w-1.5 h-1.5 rounded-full bg-purple-400 flex-shrink-0"></span>
-                                <span>Reprog. (Hoy)</span>
-                              </button>
-                            {:else if (order.days_elapsed ?? 0) >= catalogsStore.slaSettings.red_min_days}
-                              <button 
-                                type="button"
-                                data-sla-critical="true"
-                                class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer transition-colors animate-pulse ${
-                                  appSession.isDarkMode
-                                    ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
-                                    : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
-                                }`} 
-                                title={`OT reprogramada vencida: ${order.days_elapsed} días de retraso respecto a la cita pactada (${formatDate(order.scheduled_date)}).`}
-                                onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
-                              >
-                                <svg class="w-3 h-3 text-rose-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                                <span>Reprog. (+{order.days_elapsed}d)</span>
-                              </button>
-                            {:else if (order.days_elapsed ?? 0) > catalogsStore.slaSettings.green_max_days}
-                              <button 
-                                type="button"
-                                class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
-                                  appSession.isDarkMode
-                                    ? 'bg-amber-500/14 text-amber-300 hover:bg-amber-500/24'
-                                    : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
-                                }`} 
-                                title={`OT reprogramada en atención: ${order.days_elapsed} días de retraso respecto a la cita pactada.`}
-                                onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
-                              >
-                                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0"></span>
-                                <span>Reprog. (+{order.days_elapsed}d)</span>
-                              </button>
-                            {:else}
-                              <button 
-                                type="button"
-                                class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
-                                  appSession.isDarkMode
-                                    ? 'bg-emerald-500/14 text-emerald-300 hover:bg-emerald-500/24'
-                                    : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                }`} 
-                                title={`OT reprogramada: 1 día transcurrido desde la fecha pactada.`}
-                                onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
-                              >
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
-                                <span>Reprog. (+{order.days_elapsed}d)</span>
-                              </button>
-                            {/if}
-                          {:else if !catalogsStore.slaSettings.enabled_tabs || !catalogsStore.slaSettings.enabled_tabs.includes(store.selectedTab)}
-                            <span class="text-[11px] tabular-nums text-slate-400" title={`${order.days_elapsed ?? 0} días transcurridos`}>
-                              {order.days_elapsed ?? 0}d
-                            </span>
-                          {:else if (order.days_elapsed ?? 0) >= catalogsStore.slaSettings.red_min_days}
-                            <span
-                              data-sla-critical="true"
-                              class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums animate-pulse ${
-                                appSession.isDarkMode ? 'bg-rose-500/14 text-rose-300' : 'bg-rose-50 text-rose-700'
-                              }`}
-                              title={`Orden crítica: ${order.days_elapsed} días sin atención (Umbral rojo ≥ ${catalogsStore.slaSettings.red_min_days}d).`}
-                            >
-                              <svg class="w-3 h-3 text-rose-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                              <span>{order.days_elapsed}d · Crítica</span>
-                            </span>
-                          {:else if (order.days_elapsed ?? 0) > catalogsStore.slaSettings.green_max_days}
-                            <span class={`inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums ${appSession.isDarkMode ? 'text-amber-400' : 'text-amber-700'}`} title={`Orden en atención: ${order.days_elapsed} días transcurridos (${catalogsStore.slaSettings.green_max_days + 1} a ${catalogsStore.slaSettings.yellow_max_days}d).`}>
-                              <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0"></span>
-                              <span>{order.days_elapsed}d · Atención</span>
-                            </span>
-                          {:else}
-                            <span class={`inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`} title={`Orden al día: ${order.days_elapsed} días transcurridos (0 a ${catalogsStore.slaSettings.green_max_days}d).`}>
-                              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
-                              <span>{order.days_elapsed}d · Al día</span>
-                            </span>
-                          {/if}
-
-                          <!-- Etiqueta de Bitácora / Situación MCT debajo del SLA (Opcional, sólo si existe) -->
-                          {#if order.mct_status_name}
-                            <div class="mt-1">
-                              <span 
-                                class="px-2.5 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-1"
-                                style={getDynamicBadgeStyle(order.mct_status_color || '#8B5CF6')}
-                                title={`Etiqueta de Bitácora MCT: ${order.mct_status_name}`}
-                              >
-                                <span>MCT: {order.mct_status_name}</span>
-                              </span>
-                            </div>
-                          {/if}
+                          {@render orderSlaBlock(order, false)}
                         </td>
 
                         <!-- 3. Estado de OT (Indicador de punto • + Estado de Origen discreto) -->
                         <td class="py-2.5 px-3">
-                          <div class="flex flex-col gap-1 items-start">
-                            {#if order.is_excluded_from_ense}
-                              <span class={`px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-block ${
-                                appSession.isDarkMode ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700'
-                              }`}>
-                                Fuera de Área
-                              </span>
-                              {#if order.exclusion_reason}
-                                <span class="text-[10px] text-slate-400 truncate max-w-[140px]" title={order.exclusion_reason}>
-                                  {order.exclusion_reason}
-                                </span>
-                              {/if}
-                            {:else}
-                              {@const statusHex = order.jantrar_status_color || (order.operational_category === 'EJECUTADA' ? '#10B981' : order.operational_category === 'ANULADA' ? '#F43F5E' : '#F59E0B')}
-                              <!-- Indicador Estado Oficial JANTRAR + Micro-píldora Prioridad solo Urgente/Alta -->
-                              <div class="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  class={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}
-                                  title={`Estado homologado JANTRAR: ${order.jantrar_status_name || order.operational_category || 'ABIERTA'}`}
-                                >
-                                  <span class="w-2 h-2 rounded-full flex-shrink-0" style={`background-color: ${statusHex};`}></span>
-                                  <span>{order.jantrar_status_name || (order.operational_category === 'EJECUTADA' ? 'EJECUTADA' : order.operational_category === 'ANULADA' ? 'ANULADA' : 'ABIERTA')}</span>
-                                </span>
-                                {#if (order.priority_level ?? 3) <= 2}
-                                  {@const pm = getPriorityMeta(order.priority_level)}
-                                  <span
-                                    class="px-2 py-0.5 rounded-full text-[10px] font-semibold"
-                                    style={getDynamicBadgeStyle(pm.color_hex)}
-                                    title={`Prioridad ${pm.name}`}
-                                  >
-                                    {pm.name}
-                                  </span>
-                                {/if}
-                              </div>
-
-                              <!-- Sistema de Origen y Estado Detectado en secundario discreto -->
-                              <div class="text-[10px] text-slate-500 font-medium truncate max-w-[160px]" title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_status || 'Sin estado'}`}>
-                                <span class="font-semibold">{order.source_system || 'ORIGEN'}:</span> {order.jireh_official_status || 'Sin estado'}
-                              </div>
-                              {#if order.pending_outside_ense_request_id}
-                                <button
-                                  type="button"
-                                  onclick={(e) => { e.stopPropagation(); openOutsideEnseRequestsModule(); }}
-                                  class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
-                                    appSession.isDarkMode ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                  }`}
-                                  title={`Solicitud Fuera de Área pendiente de aprobación (${order.pending_outside_ense_by_name || 'Oficial'}): ${order.pending_outside_ense_reason || ''}`}
-                                >
-                                  <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0 animate-pulse"></span>
-                                  <span>Sol. Fuera Área</span>
-                                </button>
-                              {/if}
-                            {/if}
-                          </div>
+                          {@render orderStatusBlock(order, false)}
                         </td>
 
                         <!-- 4. Código de Cliente + Ticket agrupados -->
@@ -1043,300 +1533,12 @@
 
                         <!-- 8. Asignación / Programación (Selector propio o Visualización según pestaña) -->
                         <td class="py-2.5 px-3 text-xs" onclick={(e) => e.stopPropagation()}>
-                          {#if store.selectedTab === 'pendientes' || store.selectedTab === 'programadas'}
-                            <!-- MODO INTERACTIVO: Selector con buscador instantáneo para asignar/reasignar -->
-                            <SearchableTechSelect
-                              items={catalogsStore.technicians}
-                              value={order.scheduled_technician_id || ''}
-                              emptyLabel="-- Sin Asignar --"
-                              allowClear={true}
-                              variant="table"
-                              commitOnSelect={false}
-                              isDarkMode={appSession.isDarkMode}
-                              onchange={(newTechId) => store.promptInlineAssignTechnician(order, newTechId)}
-                            />
-
-                            {#if order.jireh_official_tech}
-                              <div class="text-[10px] text-slate-500 mt-1 truncate max-w-[170px]" title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_tech}`}>
-                                <span class="font-medium">{order.source_system || 'ORIGEN'}:</span> {formatShortName(order.jireh_official_tech)}
-                              </div>
-                            {/if}
-
-                            {#if store.selectedTab === 'programadas' && order.tech_completion_status === 'MISMATCH'}
-                              <div class="mt-1">
-                                <span
-                                  class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 max-w-[195px] ${
-                                    appSession.isDarkMode
-                                      ? 'bg-rose-500/14 text-rose-300 border border-rose-500/25'
-                                      : 'bg-rose-50 text-rose-700 border border-rose-200'
-                                  }`}
-                                  title={`En ${order.source_system || 'origen'} figura ${order.jireh_mapped_technician_name || order.jireh_official_tech || 'otro técnico'}, distinto al técnico asignado en ORDEXA (${order.scheduled_technician_name || 'N/A'})`}
-                                >
-                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                                  <span class="truncate">Discrepancia vs {order.source_system || 'origen'}</span>
-                                </span>
-                              </div>
-                            {/if}
-
-                            <div class="mt-1 flex items-center justify-between gap-1.5">
-                              {#if order.mct_status_code === 'REPROGRAMADA'}
-                                <span class="text-[10px] text-purple-300 font-semibold flex items-center gap-1 truncate tabular-nums" title={`Cita pactada con cliente: ${formatDate(order.scheduled_date)}`}>
-                                  <svg class="w-3 h-3 text-purple-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                                  <span>Cita: {formatDate(order.scheduled_date)}</span>
-                                </span>
-                              {:else if order.scheduled_date}
-                                <span class={`text-[10px] font-medium flex items-center gap-1 truncate tabular-nums ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`} title={`Fecha programada: ${formatDate(order.scheduled_date)}`}>
-                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                                  <span>Prog: {formatDate(order.scheduled_date)}</span>
-                                </span>
-                              {:else}
-                                <span class="text-[10px] text-slate-500">Sin fecha</span>
-                              {/if}
-
-                              <button 
-                                type="button"
-                                onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
-                                class={`text-[10px] px-2.5 py-0.5 rounded-full transition-colors font-medium flex items-center gap-1 cursor-pointer flex-shrink-0 ${
-                                  appSession.isDarkMode
-                                    ? 'bg-purple-500/14 hover:bg-purple-600 text-purple-300 hover:text-white'
-                                    : 'bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white'
-                                }`}
-                                title="Reprogramar fecha solicitada por el cliente"
-                              >
-                                <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                                <span>Reprogramar</span>
-                              </button>
-                            </div>
-
-                          {:else if store.selectedTab === 'finalizadas'}
-                            <!-- MODO FINALIZADAS: Veredicto JIREH + Vinculación con Catálogo Interno + Auditoría de Coincidencia -->
-                            <div class={`font-semibold text-xs truncate max-w-[220px] ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`} title={order.jireh_official_tech || 'Sin técnico registrado'}>
-                              <span class="text-slate-500 font-medium">{order.source_system || 'ORIGEN'}:</span> {order.jireh_official_tech || 'Sin técnico registrado'}
-                            </div>
-
-                            {#if order.is_admin_origin_tech}
-                              <div class="mt-1 flex items-center gap-1.5 flex-wrap">
-                                <span
-                                  class={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                                    appSession.isDarkMode
-                                      ? 'bg-violet-500/14 text-violet-300'
-                                      : 'bg-violet-50 text-violet-700'
-                                  }`}
-                                  title="Cola administrativa de Mesa de Control en el sistema origen (excluida automáticamente del mapeo de técnicos de campo)"
-                                >
-                                  Cola Administrativa (MCT)
-                                </span>
-                              </div>
-                            {:else if order.jireh_mapped_technician_name}
-                              <div class="mt-1 flex items-center gap-1.5 flex-wrap">
-                                <span
-                                  class={`text-[10px] font-medium px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                                    appSession.isDarkMode
-                                      ? 'bg-emerald-500/14 text-emerald-300'
-                                      : 'bg-emerald-50 text-emerald-800'
-                                  }`}
-                                  title="Técnico vinculado en catálogo"
-                                >
-                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
-                                  Vinculado: {order.jireh_mapped_technician_name} {order.jireh_mapped_contractor_name ? `(${order.jireh_mapped_contractor_name})` : ''}
-                                </span>
-                              </div>
-                            {:else if order.jireh_official_tech}
-                              <div class="mt-1 flex items-center gap-1.5">
-                                {#if appSession.canViewGovernance}
-                                  <button 
-                                    type="button"
-                                    onclick={(e) => {
-                                      e.stopPropagation();
-                                      appSession.activeView = 'catalogs';
-                                      appSession.adminScope = 'governance';
-                                      appSession.adminGovSubtab = 'tech_mappings';
-                                      appSession.adminCatalogSubtab = 'jireh_mappings';
-                                      catalogsStore.jirehTechSearch = order.jireh_official_tech || '';
-                                    }}
-                                    class={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                                      appSession.isDarkMode
-                                        ? 'bg-amber-500/14 hover:bg-amber-500/24 text-amber-300'
-                                        : 'bg-amber-50 hover:bg-amber-100 text-amber-800'
-                                    }`} 
-                                    title={`Técnico de ${order.source_system || 'origen'} sin vincular al catálogo. Haz clic para vincularlo ahora.`}
-                                  >
-                                    <svg class="w-3 h-3 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                                    <span>Sin vincular al catálogo</span>
-                                  </button>
-                                {:else}
-                                  <span class={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full ${
-                                    appSession.isDarkMode
-                                      ? 'bg-amber-500/14 text-amber-300'
-                                      : 'bg-amber-50 text-amber-800'
-                                  }`}>
-                                    Técnico sin homologar
-                                  </span>
-                                {/if}
-                              </div>
-                            {/if}
-
-                            {#if order.scheduled_technician_name}
-                              <div class={`text-[10px] mt-1 truncate max-w-[200px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`} title={`Programado internamente a: ${order.scheduled_technician_name}`}>
-                                <span class="text-slate-500">Prog. Interno:</span> {order.scheduled_technician_name}
-                              </div>
-                            {/if}
-
-                            {#if order.tech_completion_status === 'MATCH'}
-                              <div class="mt-1">
-                                <span class={`text-[10px] font-medium px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                                  appSession.isDarkMode
-                                    ? 'bg-emerald-500/14 text-emerald-300'
-                                    : 'bg-emerald-50 text-emerald-700'
-                                }`}>
-                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
-                                  <span>Coincide con prog.</span>
-                                </span>
-                              </div>
-                            {:else if order.tech_completion_status === 'MISMATCH'}
-                              <div class="mt-1">
-                                <span
-                                  class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                                    appSession.isDarkMode
-                                      ? 'bg-rose-500/14 text-rose-300'
-                                      : 'bg-rose-50 text-rose-700'
-                                  }`}
-                                  title={`En origen liquidó ${order.jireh_mapped_technician_name || order.jireh_official_tech || 'otro técnico'}, distinto al programado (${order.scheduled_technician_name})`}
-                                >
-                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                                  <span>Discrepancia: prog. {formatShortName(order.scheduled_technician_name || '')}</span>
-                                </span>
-                              </div>
-                            {:else if order.tech_completion_status === 'UNLINKED'}
-                              <div class="mt-1">
-                                <span class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                                  appSession.isDarkMode
-                                    ? 'bg-amber-500/14 text-amber-300'
-                                    : 'bg-amber-50 text-amber-800'
-                                }`}>
-                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                                  <span>Sin homologar vs prog.</span>
-                                </span>
-                              </div>
-                            {:else if order.tech_completion_status === 'ADMIN_ORIGIN'}
-                              <div class="mt-1">
-                                <span class={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                                  appSession.isDarkMode
-                                    ? 'bg-amber-500/14 text-amber-300'
-                                    : 'bg-amber-50 text-amber-800'
-                                }`}>
-                                  <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                                  <span>Liquidada en Cola MCT</span>
-                                </span>
-                              </div>
-                            {/if}
-
-                          {:else if store.selectedTab === 'anuladas'}
-                            <!-- MODO ANULADAS: Solo visualización del técnico que descargó el sistema -->
-                            <div class={`font-semibold text-xs truncate max-w-[200px] ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`} title={order.jireh_official_tech || 'Sin técnico registrado'}>
-                              <span class="text-slate-500 font-medium">{order.source_system || 'ORIGEN'}:</span> {order.jireh_official_tech || 'Sin técnico'}
-                            </div>
-                            {#if order.scheduled_technician_name}
-                              <div class="text-[10px] text-slate-400 mt-0.5 truncate max-w-[200px]">
-                                <span class="text-slate-500">Prog. Interno:</span> {order.scheduled_technician_name}
-                              </div>
-                            {/if}
-
-                          {:else if store.selectedTab === 'fuera_ense'}
-                            <!-- MODO FUERA DE ÁREA ENSE: Motivo y Acciones de Reincorporación / Eliminación -->
-                            <div class="space-y-1.5 max-w-[260px]">
-                              <div class={`text-xs font-medium truncate ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`} title={order.exclusion_reason || 'Sin motivo especificado'}>
-                                {order.exclusion_reason || 'Sin motivo especificado'}
-                              </div>
-                              <div class="flex items-center gap-1.5 flex-wrap">
-                                {#if appSession.canMoveOutOfEnse || appSession.canDeleteOrders}
-                                  {#if appSession.canMoveOutOfEnse}
-                                    <button
-                                      type="button"
-                                      onclick={(e) => { e.stopPropagation(); store.handleRestoreToEnse([order.id]); }}
-                                      disabled={store.isRestoringToEnse}
-                                      class={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                                        appSession.isDarkMode
-                                          ? 'bg-emerald-500/14 hover:bg-emerald-600 text-emerald-300 hover:text-white'
-                                          : 'bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white'
-                                      }`}
-                                      title="Reincorporar esta orden a la Mesa de Control"
-                                    >
-                                      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg>
-                                      <span>Reincorporar</span>
-                                    </button>
-                                  {/if}
-                                  {#if appSession.canDeleteOrders}
-                                    <button
-                                      type="button"
-                                      onclick={(e) => { e.stopPropagation(); store.handleDeleteOrder(order); }}
-                                      disabled={store.isDeletingOrders}
-                                      class={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                                        appSession.isDarkMode
-                                          ? 'bg-rose-500/14 hover:bg-rose-600 text-rose-300 hover:text-white'
-                                          : 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white'
-                                      }`}
-                                      title="Eliminar permanentemente esta orden de la base de datos"
-                                    >
-                                      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                                      <span>Eliminar</span>
-                                    </button>
-                                  {/if}
-                                {:else}
-                                  <span class="text-[10px] text-slate-400">Solo lectura (Supervisión)</span>
-                                {/if}
-                              </div>
-                            </div>
-
-                          {:else}
-                            <!-- MODO TODAS LAS ÓRDENES: Solo visualización general (sin dropdown) -->
-                            {#if order.scheduled_technician_name}
-                              <div class="font-semibold text-xs text-[#0080FF] truncate max-w-[200px]">{order.scheduled_technician_name}</div>
-                            {:else}
-                              <div class="text-xs text-slate-500">-- Sin Asignar --</div>
-                            {/if}
-                            {#if order.jireh_official_tech}
-                              <div class="text-[10px] text-slate-400 mt-0.5 truncate max-w-[200px]" title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_tech}`}>
-                                <span class="text-slate-500 font-medium">{order.source_system || 'ORIGEN'}:</span> {formatShortName(order.jireh_official_tech)}
-                              </div>
-                            {/if}
-                            {#if order.scheduled_date}
-                              <div class={`text-[10px] font-medium mt-0.5 tabular-nums ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                                Prog: {formatDate(order.scheduled_date)}
-                              </div>
-                            {/if}
-                          {/if}
+                          {@render orderAssignmentBlock(order, false)}
                         </td>
 
                         <!-- 9. Botón Ver Ficha e Historial -->
                         <td class="py-2.5 px-3 text-center" onclick={(e) => e.stopPropagation()}>
-                          <div class="flex items-center justify-center gap-1.5">
-                            <button 
-                              type="button"
-                              onclick={() => store.openOrderDetail(order, 'overview')}
-                              class={`px-3 py-1 rounded-full font-medium text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
-                                appSession.isDarkMode
-                                  ? 'bg-white/[0.07] hover:bg-[#0080FF] text-slate-200 hover:text-white'
-                                  : 'bg-slate-100 hover:bg-[#0080FF] text-slate-800 hover:text-white'
-                              }`}
-                              title="Ver ficha técnica completa, observaciones de origen y registrar gestión"
-                            >
-                              Ver ficha
-                            </button>
-                            <button
-                              type="button"
-                              onclick={() => store.openOrderDetail(order, 'history')}
-                              class={`px-2.5 py-1 rounded-full font-medium text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
-                                appSession.isDarkMode
-                                  ? 'bg-sky-500/12 hover:bg-sky-600 text-sky-300 hover:text-white'
-                                  : 'bg-sky-50 hover:bg-[#0080FF] text-sky-700 hover:text-white'
-                              }`}
-                              title="Ver historial completo / logs de esta OT (SmartOLT)"
-                            >
-                              <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                              <span>Historial</span>
-                            </button>
-                          </div>
+                          {@render orderActionButtons(order, false)}
                         </td>
                       </tr>
                     {/each}
@@ -1433,8 +1635,8 @@
 
           <!-- BARRA FLOTANTE DE ACCIONES MASIVAS EN LOTE (OPERATIVO SOBRIO) -->
           {#if store.selectedOrderIds.size > 0}
-            <div class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-3xl w-full px-4 animate-in fade-in slide-in-from-bottom-2 duration-150">
-              <div class={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg shadow-lg border ${
+            <div class="fixed bottom-3 lg:bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-3xl w-full px-2 sm:px-4 animate-in fade-in slide-in-from-bottom-2 duration-150">
+              <div class={`flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-lg shadow-lg border max-h-[45vh] overflow-y-auto ${
                 appSession.isDarkMode 
                   ? 'bg-[#0d1424] border-slate-700 shadow-black/50 text-white' 
                   : 'bg-white border-slate-300 shadow-slate-900/10 text-slate-900'

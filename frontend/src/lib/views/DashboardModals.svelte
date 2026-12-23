@@ -97,13 +97,13 @@
 {#if store.isDrilldownModalOpen}
   <ModalShell
     zIndexClass="z-[1100]"
-    panelClass={`border rounded-2xl max-w-6xl w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col ${
+    panelClass={`border rounded-2xl max-w-6xl w-full p-4 sm:p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150 max-h-[92vh] sm:max-h-[90vh] flex flex-col ${
       appSession.isDarkMode ? 'bg-[#0f172a] border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
     }`}
   >
       
       <!-- CABECERA -->
-      <div class={`flex items-start justify-between pb-3 border-b ${appSession.isDarkMode ? 'border-slate-700/80' : 'border-slate-200'}`}>
+      <div class={`flex items-start justify-between gap-2 pb-3 border-b ${appSession.isDarkMode ? 'border-slate-700/80' : 'border-slate-200'}`}>
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-[#0080FF]/20 border border-[#0080FF]/40 text-[#0080FF] flex items-center justify-center flex-shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
@@ -123,7 +123,7 @@
         <button 
           type="button" 
           onclick={closeDrilldownModal}
-          class={`p-1 rounded-md transition cursor-pointer ${appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}
+          class={`p-1 rounded-md transition cursor-pointer flex-shrink-0 ${appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}
           title="Cerrar ventana"
         >
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -236,7 +236,7 @@
       {/if}
 
       <!-- TABLA DE ÓRDENES DRILLDOWN -->
-      <div class={`flex-1 overflow-y-auto border rounded-xl min-h-[300px] max-h-[520px] ${appSession.isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
+      <div class={`flex-1 overflow-auto border rounded-xl min-h-[240px] sm:min-h-[300px] max-h-[520px] ${appSession.isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
         {#if store.drilldownLoading}
           <div class="py-20 text-center text-xs text-slate-400">
             <span class="inline-block w-5 h-5 border-2 border-[#0080FF] border-t-transparent rounded-full animate-spin mr-2 align-middle"></span>
@@ -1014,7 +1014,7 @@
     panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
   >
       <!-- Header -->
-      <div class="px-6 py-4 bg-[#090e1a] border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="px-4 sm:px-6 py-3 sm:py-4 bg-[#090e1a] border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="flex items-start gap-3">
           <div class="w-10 h-10 rounded-xl bg-blue-500/15 text-[#0080FF] border border-blue-500/30 flex items-center justify-center flex-shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
@@ -1055,7 +1055,7 @@
       </div>
 
       {#if store.techDayModalCell && store.techDayModalCell.contract_limit}
-        <div class={`px-6 py-3 border-b text-xs ${
+        <div class={`px-4 sm:px-6 py-3 border-b text-xs ${
           store.techDayModalCell.can_justify_shortage
             ? (store.techDayModalCell.shortage_justified
                 ? 'bg-blue-950/25 border-[#0080FF]/35'

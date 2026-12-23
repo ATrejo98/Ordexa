@@ -8,6 +8,8 @@
   import { importStore } from '../state/importStore.svelte';
   import { ordersStore } from '../state/ordersStore.svelte';
 
+  let isCompactSidebar = $derived(appSession.isSidebarCollapsed && !appSession.isMobileSidebarOpen);
+
   function handleCornerLogoError(e: Event) {
     const img = e.currentTarget as HTMLImageElement;
     if (!img.src.includes(DEFAULT_ORDEXA_FALLBACK_ICON)) {
@@ -16,18 +18,29 @@
   }
 </script>
 
-  <!-- BARRA LATERAL (SIDEBAR) MODERNA, COLAPSABLE MANUALMENTE Y MODO ENFOQUE -->
+  {#if appSession.isMobileSidebarOpen}
+    <button
+      type="button"
+      aria-label="Cerrar menú lateral"
+      onclick={appSession.closeMobileSidebar}
+      class="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs lg:hidden cursor-pointer"
+    ></button>
+  {/if}
+
+  <!-- BARRA LATERAL (SIDEBAR) MODERNA, COLAPSABLE MANUALMENTE Y DRAWER MÓVIL -->
   <aside 
-    class={`border-r flex flex-col justify-between flex-shrink-0 transition-[width] duration-200 ease-out relative z-40 select-none ${
-      appSession.isSidebarCollapsed ? 'w-[68px]' : 'w-64'
+    class={`border-r flex flex-col justify-between flex-shrink-0 select-none fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] transition-transform duration-200 ease-out lg:static lg:z-40 lg:max-w-none lg:translate-x-0 lg:transition-[width] ${
+      appSession.isMobileSidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+    } ${
+      isCompactSidebar ? 'lg:w-[68px]' : 'lg:w-64'
     } ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-white border-slate-200'}`}
   >
-    <!-- BOTÓN PERMANENTE PARA CONTRAER / EXPANDIR BARRA LATERAL -->
+    <!-- BOTÓN PERMANENTE PARA CONTRAER / EXPANDIR BARRA LATERAL (SOLO ESCRITORIO) -->
     <button 
       type="button"
       data-sidebar-collapse="true"
       onclick={appSession.toggleSidebar}
-      class={`absolute -right-3 top-4 z-50 w-6 h-6 rounded-full bg-[#0080FF] hover:bg-[#0070E0] text-white flex items-center justify-center border transition-colors cursor-pointer group ${
+      class={`hidden lg:flex absolute -right-3 top-4 z-50 w-6 h-6 rounded-full bg-[#0080FF] hover:bg-[#0070E0] text-white items-center justify-center border transition-colors cursor-pointer group ${
         appSession.isDarkMode ? 'border-[#060a14]' : 'border-white'
       }`}
       title={appSession.isSidebarCollapsed ? "Expandir barra lateral" : "Contraer barra lateral (Modo Enfoque)"}
@@ -40,8 +53,8 @@
 
     <div class="flex-1 flex flex-col min-h-0 relative">
       <!-- LOGO ORDEXA (ENLACE A PÁGINA PRINCIPAL: DASHBOARD OPERATIVO) -->
-      <div class={`h-16 flex-shrink-0 border-b flex items-center transition-colors ${
-        appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-4'
+      <div class={`h-16 flex-shrink-0 border-b flex items-center gap-2 transition-colors ${
+        isCompactSidebar ? 'justify-center px-2' : 'justify-between lg:justify-start px-4'
       } ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
         <button
           type="button"
@@ -53,9 +66,10 @@
               appSession.activeView = 'orders';
               if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
             }
+            appSession.closeMobileSidebar();
           }}
           class={`flex items-center gap-3 overflow-visible text-left rounded-md transition-colors cursor-pointer group ${
-            appSession.isSidebarCollapsed
+            isCompactSidebar
               ? appSession.isDarkMode ? 'p-1.5 hover:bg-slate-800/60' : 'p-1.5 hover:bg-slate-100'
               : 'pr-3 py-1 -ml-1 pl-1 hover:opacity-90'
           }`}
@@ -116,7 +130,7 @@
               ></span>
             {/if}
           </div>
-          {#if !appSession.isSidebarCollapsed}
+          {#if !isCompactSidebar}
             <div class="overflow-hidden">
               <div class="font-bold text-base tracking-tight flex items-center">
                 {#if appSession.activeThemeId === 'cnb-automate'}
@@ -179,10 +193,25 @@
             </div>
           {/if}
         </button>
+
+        <button
+          type="button"
+          onclick={appSession.closeMobileSidebar}
+          aria-label="Cerrar menú lateral"
+          class={`lg:hidden p-1.5 rounded-lg border transition-colors cursor-pointer flex-shrink-0 ${
+            appSession.isDarkMode
+              ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
+              : 'border-slate-200 text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
       </div>
 
       <!-- SELECTOR DE BASE OPERATIVA RÁPIDA (VISIBLE SOLO EXPANDIDO) -->
-      {#if !appSession.isSidebarCollapsed}
+      {#if !isCompactSidebar}
         <div class={`px-4 py-4 border-b ${appSession.isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
           <div class="flex items-center justify-between mb-2.5">
             <span class={`text-[11px] font-semibold block ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -253,9 +282,9 @@
         {#if appSession.canViewDashboard}
           <button 
             type="button"
-            onclick={() => { appSession.activeView = 'dashboard'; dashboardStore.loadAllDashboardData(); }}
+            onclick={() => { appSession.activeView = 'dashboard'; dashboardStore.loadAllDashboardData(); appSession.closeMobileSidebar(); }}
             title="Dashboard Estadístico"
-            class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-3.5'} gap-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+            class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-start px-3.5'} gap-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
               appSession.activeView === 'dashboard' 
                 ? 'bg-[#0080FF] text-white font-semibold' 
                 : appSession.isDarkMode 
@@ -264,7 +293,7 @@
             }`}
           >
             <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
-            {#if !appSession.isSidebarCollapsed}
+            {#if !isCompactSidebar}
               <span class="truncate">Dashboard Estadístico</span>
             {/if}
           </button>
@@ -275,9 +304,10 @@
           <button
             type="button"
             onclick={() => {
-              if (appSession.isSidebarCollapsed) {
+              if (isCompactSidebar) {
                 appSession.activeView = 'orders';
                 if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
+                appSession.closeMobileSidebar();
               } else if (appSession.activeView !== 'orders' && appSession.activeView !== 'technicians' && appSession.activeView !== 'field_visibility' && appSession.activeView !== 'map') {
                 appSession.activeView = 'orders';
                 appSession.isControlCenterExpanded = true;
@@ -287,8 +317,8 @@
               }
             }}
             title="Centro de Control de Trabajo"
-            class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
-              appSession.isSidebarCollapsed && appSession.activeView === 'orders'
+            class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
+              isCompactSidebar && appSession.activeView === 'orders'
                 ? 'bg-[#0080FF] text-white font-semibold'
                 : (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')
                   ? appSession.isDarkMode
@@ -301,22 +331,22 @@
           >
             <div class="flex items-center gap-3 min-w-0">
               <svg class={`w-4 h-4 flex-shrink-0 ${(appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map') ? 'text-[#0080FF]' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
-              {#if !appSession.isSidebarCollapsed}
+              {#if !isCompactSidebar}
                 <span class="truncate text-left">Centro de Control de Trabajo</span>
               {/if}
             </div>
-            {#if !appSession.isSidebarCollapsed}
+            {#if !isCompactSidebar}
               <svg class={`w-3.5 h-3.5 flex-shrink-0 opacity-70 transition-transform duration-150 ${appSession.isControlCenterExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path>
               </svg>
             {/if}
           </button>
 
-          {#if !appSession.isSidebarCollapsed && appSession.isControlCenterExpanded}
+          {#if !isCompactSidebar && appSession.isControlCenterExpanded}
             <div class={`ml-4 pl-3 border-l space-y-1.5 py-1 ${appSession.isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
               <button
                 type="button"
-                onclick={() => { appSession.activeView = 'orders'; if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders(); }}
+                onclick={() => { appSession.activeView = 'orders'; if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders(); appSession.closeMobileSidebar(); }}
                 title="Órdenes de Trabajo (OT)"
                 class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                   appSession.activeView === 'orders'
@@ -343,7 +373,7 @@
               {#if appSession.canViewTechMonitor}
                 <button
                   type="button"
-                  onclick={() => { appSession.activeView = 'technicians'; catalogsStore.loadTechnicians(); }}
+                  onclick={() => { appSession.activeView = 'technicians'; catalogsStore.loadTechnicians(); appSession.closeMobileSidebar(); }}
                   title="Monitoreo Operativo de Técnicos"
                   class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                     appSession.activeView === 'technicians'
@@ -378,7 +408,7 @@
                 <button
                   type="button"
                   data-testid="sidebar-field-visibility"
-                  onclick={() => { appSession.activeView = 'field_visibility'; }}
+                  onclick={() => { appSession.activeView = 'field_visibility'; appSession.closeMobileSidebar(); }}
                   title="Visibilidad en Campo (OT asignadas a técnicos y empresas)"
                   class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                     appSession.activeView === 'field_visibility'
@@ -409,7 +439,7 @@
               {#if appSession.canViewCoverageMap}
                 <button
                   type="button"
-                  onclick={() => { appSession.activeView = 'map'; catalogsStore.loadSectors(); }}
+                  onclick={() => { appSession.activeView = 'map'; catalogsStore.loadSectors(); appSession.closeMobileSidebar(); }}
                   title="Mapa Interactivo de Cobertura y Sectorización"
                   class={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] transition-colors cursor-pointer ${
                     appSession.activeView === 'map'
@@ -436,11 +466,11 @@
                 </button>
               {/if}
             </div>
-          {:else if appSession.isSidebarCollapsed && (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')}
+          {:else if isCompactSidebar && (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')}
             {#if appSession.canViewTechMonitor}
               <button
                 type="button"
-                onclick={() => { appSession.activeView = 'technicians'; catalogsStore.loadTechnicians(); }}
+                onclick={() => { appSession.activeView = 'technicians'; catalogsStore.loadTechnicians(); appSession.closeMobileSidebar(); }}
                 title="Monitoreo Operativo de Técnicos"
                 class={`w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-colors cursor-pointer ${
                   appSession.activeView === 'technicians'
@@ -460,7 +490,7 @@
             {#if appSession.canViewFieldVisibility}
               <button
                 type="button"
-                onclick={() => { appSession.activeView = 'field_visibility'; }}
+                onclick={() => { appSession.activeView = 'field_visibility'; appSession.closeMobileSidebar(); }}
                 title="Visibilidad en Campo"
                 class={`w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-colors cursor-pointer ${
                   appSession.activeView === 'field_visibility'
@@ -477,7 +507,7 @@
             {#if appSession.canViewCoverageMap}
               <button
                 type="button"
-                onclick={() => { appSession.activeView = 'map'; catalogsStore.loadSectors(); }}
+                onclick={() => { appSession.activeView = 'map'; catalogsStore.loadSectors(); appSession.closeMobileSidebar(); }}
                 title="Mapa de Cobertura y Sectorización"
                 class={`w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-colors cursor-pointer ${
                   appSession.activeView === 'map'
@@ -507,9 +537,10 @@
                 importStore.loadSystemSweeps();
               }
               void importStore.loadOutsideEnseRequests();
+              appSession.closeMobileSidebar();
             }}
             title="Ingestión de Órdenes y Solicitudes Fuera de Área"
-            class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2 relative' : 'justify-between px-3.5'} gap-2.5 py-2.5 rounded-lg transition-colors cursor-pointer ${
+            class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2 relative' : 'justify-between px-3.5'} gap-2.5 py-2.5 rounded-lg transition-colors cursor-pointer ${
               appSession.activeView === 'import' 
                 ? 'bg-[#0080FF] text-white font-semibold' 
                 : appSession.isDarkMode 
@@ -519,7 +550,7 @@
           >
             <div class="flex items-center gap-3 min-w-0">
               <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
-              {#if !appSession.isSidebarCollapsed}
+              {#if !isCompactSidebar}
                 <span class="truncate">Ingestión y Solicitudes</span>
               {/if}
             </div>
@@ -527,7 +558,7 @@
               <span
                 data-sidebar-active-badge={appSession.activeView === 'import' ? 'true' : undefined}
                 class={`text-[10px] px-2 py-0.5 rounded-full font-semibold tabular-nums leading-none flex-shrink-0 ${
-                  appSession.isSidebarCollapsed ? 'absolute top-1 right-1 px-1 py-0 text-[9px]' : ''
+                  isCompactSidebar ? 'absolute top-1 right-1 px-1 py-0 text-[9px]' : ''
                 } ${
                   appSession.activeView === 'import'
                     ? 'bg-white/20 text-white'
@@ -547,9 +578,9 @@
         {#if appSession.currentUser?.can_view_security_module}
           <button
             type="button"
-            onclick={() => { appSession.activeView = 'access_control'; }}
+            onclick={() => { appSession.activeView = 'access_control'; appSession.closeMobileSidebar(); }}
             title="Niveles de Acceso Modulares y Usuarios"
-            class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-3.5'} gap-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+            class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-start px-3.5'} gap-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
               appSession.activeView === 'access_control'
                 ? 'bg-[#0080FF] text-white font-semibold'
                 : appSession.isDarkMode
@@ -560,7 +591,7 @@
             <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
             </svg>
-            {#if !appSession.isSidebarCollapsed}
+            {#if !isCompactSidebar}
               <span class="truncate">Niveles y Usuarios</span>
             {/if}
           </button>
@@ -570,9 +601,9 @@
         {#if appSession.canViewActivityLogs}
           <button
             type="button"
-            onclick={() => { appSession.activeView = 'logs'; }}
+            onclick={() => { appSession.activeView = 'logs'; appSession.closeMobileSidebar(); }}
             title="Logs de Actividad del Sistema (SmartOLT)"
-            class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-3.5'} gap-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+            class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-start px-3.5'} gap-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
               appSession.activeView === 'logs'
                 ? 'bg-[#0080FF] text-white font-semibold'
                 : appSession.isDarkMode
@@ -583,7 +614,7 @@
             <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
             </svg>
-            {#if !appSession.isSidebarCollapsed}
+            {#if !isCompactSidebar}
               <span class="truncate">Logs de Actividad</span>
             {/if}
           </button>
@@ -595,7 +626,7 @@
             <button 
               type="button"
               onclick={() => {
-                if (appSession.isSidebarCollapsed) {
+                if (isCompactSidebar) {
                   const targetScope =
                     appSession.adminScope === 'governance' && appSession.canViewGovernance
                       ? 'governance'
@@ -606,6 +637,7 @@
                   appSession.activeView = 'catalogs';
                   appSession.adminCatalogSubtab = targetScope === 'governance' ? appSession.adminGovSubtab : appSession.adminMasterSubtab;
                   catalogsStore.loadStatuses();
+                  appSession.closeMobileSidebar();
                 } else if (appSession.activeView !== 'catalogs') {
                   const targetScope =
                     appSession.adminScope === 'governance' && appSession.canViewGovernance
@@ -623,8 +655,8 @@
                 }
               }}
               title="Configuraciones Admin"
-              class={`w-full flex items-center ${appSession.isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
-                appSession.isSidebarCollapsed && appSession.activeView === 'catalogs' && appSession.adminScope === 'masters'
+              class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
+                isCompactSidebar && appSession.activeView === 'catalogs' && appSession.adminScope === 'masters'
                   ? 'bg-[#0080FF] text-white font-semibold'
                   : appSession.activeView === 'catalogs'
                     ? appSession.isDarkMode
@@ -637,23 +669,23 @@
             >
               <div class="flex items-center gap-3 min-w-0">
                 <svg class={`w-4 h-4 flex-shrink-0 ${appSession.activeView === 'catalogs' ? 'text-[#0080FF]' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
-                {#if !appSession.isSidebarCollapsed}
+                {#if !isCompactSidebar}
                   <span class="truncate text-left">Configuraciones Admin</span>
                 {/if}
               </div>
-              {#if !appSession.isSidebarCollapsed}
+              {#if !isCompactSidebar}
                 <svg class={`w-3.5 h-3.5 flex-shrink-0 opacity-70 transition-transform duration-150 ${appSession.isAdminExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path>
                 </svg>
               {/if}
             </button>
 
-            {#if !appSession.isSidebarCollapsed && appSession.isAdminExpanded}
+            {#if !isCompactSidebar && appSession.isAdminExpanded}
               <div class={`ml-4 pl-3 border-l space-y-1.5 py-1 ${appSession.isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
                 {#if appSession.canViewCatalogsMasters}
                   <button
                     type="button"
-                    onclick={() => { appSession.activeView = 'catalogs'; appSession.adminScope = 'masters'; appSession.adminCatalogSubtab = appSession.adminMasterSubtab; catalogsStore.loadStatuses(); }}
+                    onclick={() => { appSession.activeView = 'catalogs'; appSession.adminScope = 'masters'; appSession.adminCatalogSubtab = appSession.adminMasterSubtab; catalogsStore.loadStatuses(); appSession.closeMobileSidebar(); }}
                     title="Catálogos Maestros Operativos"
                     class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                       appSession.activeView === 'catalogs' && appSession.adminScope === 'masters'
@@ -681,7 +713,7 @@
                 {#if appSession.canViewGovernance}
                   <button
                     type="button"
-                    onclick={() => { appSession.activeView = 'catalogs'; appSession.adminScope = 'governance'; appSession.adminCatalogSubtab = appSession.adminGovSubtab; catalogsStore.loadSystems(); catalogsStore.loadStatuses(); }}
+                    onclick={() => { appSession.activeView = 'catalogs'; appSession.adminScope = 'governance'; appSession.adminCatalogSubtab = appSession.adminGovSubtab; catalogsStore.loadSystems(); catalogsStore.loadStatuses(); appSession.closeMobileSidebar(); }}
                     title="Gobernanza e Integraciones Multisistema"
                     class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                       appSession.activeView === 'catalogs' && appSession.adminScope === 'governance'
@@ -717,10 +749,10 @@
                   </button>
                 {/if}
               </div>
-            {:else if appSession.isSidebarCollapsed && appSession.activeView === 'catalogs' && appSession.canViewGovernance}
+            {:else if isCompactSidebar && appSession.activeView === 'catalogs' && appSession.canViewGovernance}
               <button
                 type="button"
-                onclick={() => { appSession.activeView = 'catalogs'; appSession.adminScope = 'governance'; appSession.adminCatalogSubtab = appSession.adminGovSubtab; catalogsStore.loadSystems(); catalogsStore.loadStatuses(); }}
+                onclick={() => { appSession.activeView = 'catalogs'; appSession.adminScope = 'governance'; appSession.adminCatalogSubtab = appSession.adminGovSubtab; catalogsStore.loadSystems(); catalogsStore.loadStatuses(); appSession.closeMobileSidebar(); }}
                 title="Configuraciones Admin · Gobernanza e Integraciones"
                 class={`w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-colors cursor-pointer ${
                   appSession.activeView === 'catalogs' && appSession.adminScope === 'governance'
@@ -739,7 +771,7 @@
     </div>
 
     <!-- DETALLE VISUAL LATERAL NAVIDEÑO (SOLO EN TEMA NAVIDAD Y SIDEBAR EXPANDIDO) -->
-    {#if !appSession.isSidebarCollapsed && appSession.activeThemeId === 'christmas'}
+    {#if !isCompactSidebar && appSession.activeThemeId === 'christmas'}
       <div
         class={`flex-shrink-0 px-2 pt-1.5 border-t pointer-events-none select-none overflow-hidden ${
           appSession.isDarkMode

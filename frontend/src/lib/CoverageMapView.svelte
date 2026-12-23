@@ -146,8 +146,14 @@
   let showLabels = $state<boolean>(true);
   let pinDisplayMode = $state<'auto' | 'always' | 'hidden'>('auto');
   let currentZoom = $state<number>(12);
-  let isLeftPanelOpen = $state<boolean>(true);
+  let isLeftPanelOpen = $state<boolean>(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
   let leftPanelTab = $state<'sectors' | 'colonias'>('sectors');
+
+  function closeLeftPanelOnMobile() {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      isLeftPanelOpen = false;
+    }
+  }
   let searchQuery = $state<string>('');
   let hiddenSectorIds = $state<Set<string>>(new Set());
   let selectedSectorId = $state<string | null>(null);
@@ -1005,6 +1011,7 @@
         map.fitBounds(b.pad(0.18), { maxZoom: 16 });
       }
     }
+    closeLeftPanelOnMobile();
   }
 
   function toggleSectorVisibility(id: string) {
@@ -1285,6 +1292,7 @@
     if (editingSectorId) cancelEditGeometry();
     placingColoniaName = coloniaName;
     placingColoniaBaseName = baseName || null;
+    closeLeftPanelOnMobile();
     notify(
       `Haz clic en el punto del mapa correspondiente a "${coloniaName}". Si cae dentro de un polígono, se sectorizará automáticamente.`,
       'info',
@@ -1450,7 +1458,7 @@
   isDarkMode ? 'bg-[#0b1120] border-slate-800' : 'bg-white border-slate-200'
 }`}>
   <!-- BARRA SUPERIOR DE HERRAMIENTAS DEL MAPA -->
-  <div class={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0 ${
+  <div class={`px-2.5 lg:px-4 py-2 lg:py-2.5 border-b flex flex-wrap items-center justify-between gap-2 flex-shrink-0 ${
     isDarkMode ? 'bg-[#060a14] border-slate-800/80' : 'bg-slate-50 border-slate-200'
   }`}>
     <div class="flex flex-wrap items-center gap-2">
@@ -1673,11 +1681,11 @@
   </div>
 
   <!-- BARRA RÁPIDA: LOCALIZADOR DE COORDENADAS DEL TÉCNICO + RESUMEN FILTRO TIPOS -->
-  <div class={`px-4 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 flex-shrink-0 ${
+  <div class={`px-2.5 lg:px-4 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 flex-shrink-0 ${
     isDarkMode ? 'bg-[#080d1a] border-slate-800/80' : 'bg-white border-slate-200'
   }`}>
-    <form onsubmit={handleLocateCoordinates} class="flex flex-wrap items-center gap-1.5 flex-1 min-w-[260px]">
-      <div class="relative flex-1 min-w-[210px] max-w-md">
+    <form onsubmit={handleLocateCoordinates} class="flex flex-wrap items-center gap-1.5 w-full lg:w-auto lg:flex-1 min-w-0">
+      <div class="relative flex-1 min-w-[180px] sm:min-w-[210px] max-w-md">
         <input
           type="text"
           bind:value={coordInput}
@@ -1739,11 +1747,30 @@
 
   <!-- CUERPO PRINCIPAL: PANEL LEYENDA MY MAPS + LIENZO DE MAPA -->
   <div class="flex-1 flex min-h-0 relative">
-    <!-- PANEL IZQUIERDO ESTILO LEYENDA GOOGLE MY MAPS -->
+    <!-- PANEL IZQUIERDO ESTILO LEYENDA GOOGLE MY MAPS (OVERLAY DRAWER EN < 1024px) -->
     {#if isLeftPanelOpen}
-      <div class={`w-80 flex-shrink-0 border-r flex flex-col min-h-0 ${
-        isDarkMode ? 'bg-[#080d1a] border-slate-800/80' : 'bg-slate-50/90 border-slate-200'
+      <button
+        type="button"
+        aria-label="Cerrar panel de capas"
+        onclick={() => isLeftPanelOpen = false}
+        class="lg:hidden fixed inset-0 z-[955] bg-black/50 backdrop-blur-xs cursor-pointer"
+      ></button>
+      <div class={`w-80 max-w-[86vw] lg:max-w-none flex-shrink-0 border-r flex flex-col min-h-0 absolute inset-y-0 left-0 z-[960] shadow-2xl lg:static lg:z-auto lg:shadow-none ${
+        isDarkMode ? 'bg-[#080d1a] border-slate-800/80' : 'bg-slate-50/95 lg:bg-slate-50/90 border-slate-200'
       }`}>
+        <div class={`lg:hidden px-3 py-2 border-b flex items-center justify-between text-xs font-bold ${
+          isDarkMode ? 'border-slate-800 text-white' : 'border-slate-200 text-slate-900'
+        }`}>
+          <span>Capas y Sectores</span>
+          <button
+            type="button"
+            onclick={() => isLeftPanelOpen = false}
+            aria-label="Cerrar panel"
+            class="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
         <!-- Filtro Universo de OTs + Buscador -->
         <div class={`p-3 border-b space-y-2.5 ${isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
           <div class={`grid grid-cols-3 p-0.5 rounded-lg border ${isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-white border-slate-300'}`}>
@@ -2025,6 +2052,7 @@
                       type="button"
                       onclick={() => {
                         if (map) map.setView([pin.latitude, pin.longitude], 15);
+                        closeLeftPanelOnMobile();
                       }}
                       class={`font-bold text-left truncate hover:text-[#0080FF] cursor-pointer ${
                         isDarkMode ? 'text-slate-100' : 'text-slate-900'
@@ -2118,7 +2146,7 @@
 
       <!-- Banner flotante de modo colocación de colonia -->
       {#if placingColoniaName}
-        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] px-4 py-2 rounded-xl bg-[#0080FF] text-white shadow-xl border border-white/25 flex items-center gap-3 text-xs font-bold">
+        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] max-w-[calc(100%-1.5rem)] px-3 sm:px-4 py-2 rounded-xl bg-[#0080FF] text-white shadow-xl border border-white/25 flex flex-wrap justify-center items-center gap-2 sm:gap-3 text-xs font-bold text-center">
           <span>Haz clic sobre el mapa para ubicar: <u>{placingColoniaName}</u></span>
           <button
             type="button"
@@ -2132,7 +2160,7 @@
 
       <!-- Banner flotante cuando se está editando vértices de un polígono -->
       {#if editingSectorId}
-        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] px-4 py-2 rounded-xl bg-slate-900/95 text-white shadow-2xl border border-emerald-500/50 flex flex-wrap items-center gap-3 text-xs">
+        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] max-w-[calc(100%-1.5rem)] px-3 sm:px-4 py-2 rounded-xl bg-slate-900/95 text-white shadow-2xl border border-emerald-500/50 flex flex-wrap justify-center items-center gap-2 sm:gap-3 text-xs">
           <span class="font-bold text-emerald-300">
             Editando vértices de {selectedSector?.name}
           </span>
@@ -2335,7 +2363,7 @@
 
       <!-- Tarjeta Inspector Flotante Derecha cuando hay un Sector seleccionado -->
       {#if selectedSector}
-        <div class={`absolute top-3 right-3 z-[950] w-80 max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border shadow-2xl p-4 space-y-3 backdrop-blur-md ${
+        <div class={`absolute top-3 right-3 z-[950] w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border shadow-2xl p-4 space-y-3 backdrop-blur-md ${
           isDarkMode
             ? 'bg-[#080d1a]/95 border-slate-700 text-slate-100'
             : 'bg-white/95 border-slate-300 text-slate-900'
@@ -2596,7 +2624,7 @@
           />
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <span class="block font-bold text-slate-400 mb-1">Base Operativa *</span>
             <select

@@ -27,20 +27,20 @@
   let activeSweepTooltip = $derived(buildActiveSweepTooltip(activeSweepSummary));
 </script>
 
-        <div data-dashboard-view="true" class="space-y-3">
+        <div data-dashboard-view="true" class="space-y-3 w-full min-w-0">
           <!-- BARRA DE CONTROL COMPACTA DEL DASHBOARD (OPERATIVO SOBRIO) -->
           <div class={`rounded-md px-3 py-2 border ${
             appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
           }`}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <!-- Filtro de Período Temporal -->
-              <div class="flex flex-wrap items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2 max-w-full">
                 <span class={`text-xs font-medium flex items-center gap-1.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                   <svg class="w-3.5 h-3.5 text-[#0080FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
                   <span>Período:</span>
                 </span>
 
-                <div class={`inline-flex rounded-md p-0.5 border gap-0.5 text-xs ${
+                <div class={`flex flex-wrap sm:inline-flex max-w-full rounded-md p-0.5 border gap-0.5 text-xs ${
                   appSession.isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-slate-100/80'
                 }`}>
                   <button
@@ -108,7 +108,7 @@
                 </div>
 
                 {#if store.dashboardPeriodMode === 'CUSTOM'}
-                  <div class={`flex flex-wrap items-center gap-1.5 pl-2 border-l ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-300'}`}>
+                  <div class={`flex flex-wrap items-center gap-1.5 pl-0 sm:pl-2 sm:border-l w-full sm:w-auto ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-300'}`}>
                     <!-- Selector de tipo: Por Mes o Rango de Fechas -->
                     <div class={`inline-flex rounded-md p-0.5 border text-[11px] ${
                       appSession.isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-slate-100'
@@ -150,7 +150,7 @@
                     </div>
 
                     {#if store.dashboardCustomType === 'month'}
-                      <div class="flex items-center gap-1.5">
+                      <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
                         {#if store.availableMonths.length > 0}
                           <select
                             bind:value={store.dashboardMonth}
@@ -158,7 +158,7 @@
                               store.syncMonthToRange(store.dashboardMonth);
                               store.loadAllDashboardData();
                             }}
-                            class={`h-7 px-2 text-xs rounded-md border font-medium transition-colors ${
+                            class={`h-7 px-2 max-w-full text-xs rounded-md border font-medium transition-colors ${
                               appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'
                             }`}
                           >
@@ -182,7 +182,7 @@
                         />
                       </div>
                     {:else}
-                      <div class="flex items-center gap-1.5">
+                      <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
                         <span class="text-[11px] text-slate-400 font-medium">De:</span>
                         <input 
                           type="date" 
@@ -220,7 +220,7 @@
               <div class="flex flex-wrap items-center gap-2">
                 {#if activeSweepSummary}
                   <div
-                    class={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap tabular-nums ${
+                    class={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium max-w-full sm:whitespace-nowrap tabular-nums ${
                       appSession.isDarkMode
                         ? 'bg-[#060a14] border-slate-800 text-slate-300'
                         : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -230,7 +230,7 @@
                     <svg class="w-3.5 h-3.5 text-slate-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
                     </svg>
-                    <span>
+                    <span class="truncate">
                       Corte <strong class={appSession.isDarkMode ? 'text-white' : 'text-slate-900'}>{activeSweepSummary.systemLabel}</strong>:
                       {activeSweepSummary.sweepAt ? formatSweepDate(activeSweepSummary.sweepAt, false) : 'Sin registro'}
                     </span>
@@ -540,7 +540,7 @@
               </div>
 
               <!-- BARRA COMPARATIVA VERTICAL ENTRE CATEGORÍAS DINÁMICAS (INTERACTIVA HACIA MCT) -->
-              <div class={`p-5 rounded-lg border ${
+              <div class={`p-3 sm:p-5 rounded-lg border min-w-0 ${
                 appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
               }`}>
                 <!-- Encabezado de la Sección de Comparativa -->
@@ -549,7 +549,7 @@
                 }`}>
                   <div>
                     <h3 class={`text-sm font-semibold flex items-center gap-2 ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
-                      <svg class="w-4 h-4 text-[#0080FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                      <svg class="w-4 h-4 text-[#0080FF] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
                       <span>Comparativa vertical de categorías dinámicas</span>
                     </h3>
                     <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -566,9 +566,9 @@
                 </div>
 
                 <!-- Gráfico de Columnas Verticales -->
-                <div class="relative pt-4 pb-2 px-2 sm:px-4">
+                <div class="relative pt-4 pb-2 px-0 sm:px-4 overflow-x-auto">
                   <!-- Líneas Guía de Fondo -->
-                  <div class="absolute inset-x-4 top-4 bottom-14 flex flex-col justify-between pointer-events-none opacity-15">
+                  <div class="absolute inset-x-1 sm:inset-x-4 top-4 bottom-14 flex flex-col justify-between pointer-events-none opacity-15">
                     <div class="w-full border-b border-slate-400"></div>
                     <div class="w-full border-b border-slate-400"></div>
                     <div class="w-full border-b border-slate-400"></div>
@@ -577,13 +577,13 @@
                   </div>
 
                   <!-- Columnas / Barras Verticales Interactivos -->
-                  <div class="relative z-10 flex items-end justify-around gap-4 sm:gap-8 min-h-[250px] pb-3 tabular-nums">
+                  <div class="relative z-10 flex items-end justify-between sm:justify-around gap-1.5 sm:gap-8 min-h-[220px] sm:min-h-[250px] pb-3 tabular-nums">
                     {#each store.generalStats.statuses as st}
                       {@const barPct = store.generalStats.total_ense > 0 ? (st.count / store.maxGeneralStatusVal) * 100 : 0}
                       <button
                         type="button"
                         onclick={() => store.navigateToMctTab(st.target_tab)}
-                        class={`flex flex-col items-center flex-1 max-w-[140px] group cursor-pointer focus:outline-none rounded-md p-2 transition-colors ${
+                        class={`flex flex-col items-center flex-1 min-w-[68px] sm:min-w-0 max-w-[140px] group cursor-pointer focus:outline-none rounded-md p-1 sm:p-2 transition-colors ${
                           appSession.isDarkMode ? 'hover:bg-slate-800/40' : 'hover:bg-slate-100/70'
                         }`}
                         title={`Clic para ir a la pestaña MCT: ${st.target_tab}`}
@@ -602,7 +602,7 @@
                         </div>
 
                         <!-- Track y Barra Vertical -->
-                        <div class={`w-14 sm:w-20 h-44 rounded-md p-1 flex items-end justify-center relative overflow-hidden border transition-colors ${
+                        <div class={`w-11 sm:w-20 h-36 sm:h-44 rounded-md p-1 flex items-end justify-center relative overflow-hidden border transition-colors ${
                           appSession.isDarkMode
                             ? 'bg-slate-900/70 border-slate-800 group-hover:border-slate-600'
                             : 'bg-slate-100 border-slate-200 group-hover:border-slate-300'
@@ -614,18 +614,18 @@
                         </div>
 
                         <!-- Etiqueta Inferior -->
-                        <div class="mt-2.5 flex flex-col items-center text-center">
-                          <span class={`text-xs font-semibold flex items-center gap-1.5 ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                            <span class="w-2 h-2 rounded-full inline-block" style={`background-color: ${st.color_hex};`}></span>
-                            <span>{st.name}</span>
+                        <div class="mt-2 sm:mt-2.5 flex flex-col items-center text-center w-full min-w-0">
+                          <span class={`text-[10px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 max-w-full ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                            <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full inline-block shrink-0" style={`background-color: ${st.color_hex};`}></span>
+                            <span class="truncate">{st.name}</span>
                           </span>
-                          <span class={`text-[10px] font-medium mt-1 px-1.5 py-0.5 rounded transition-colors flex items-center gap-1 ${
+                          <span class={`text-[9px] sm:text-[10px] font-medium mt-1 px-1 sm:px-1.5 py-0.5 rounded transition-colors flex items-center justify-center gap-0.5 sm:gap-1 max-w-full ${
                             appSession.isDarkMode
                               ? 'text-slate-400 bg-slate-800/80 group-hover:text-[#0080FF]'
                               : 'text-slate-600 bg-slate-100 group-hover:text-[#0080FF]'
                           }`}>
-                            MCT: {st.target_tab}
-                            <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+                            <span class="truncate">MCT: {st.target_tab}</span>
+                            <svg class="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
                           </span>
                         </div>
                       </button>
@@ -638,7 +638,7 @@
                       <button
                         type="button"
                         onclick={appSession.goToStatusMappings}
-                        class="flex flex-col items-center flex-1 max-w-[140px] group cursor-pointer focus:outline-none rounded-md p-2 transition-colors hover:bg-amber-500/10"
+                        class="flex flex-col items-center flex-1 min-w-[68px] sm:min-w-0 max-w-[140px] group cursor-pointer focus:outline-none rounded-md p-1 sm:p-2 transition-colors hover:bg-amber-500/10"
                         title="Clic para ir a vincular estados en Homologación de Estados"
                       >
                         <div class="flex flex-col items-center mb-2">
@@ -650,7 +650,7 @@
                           </span>
                         </div>
 
-                        <div class={`w-14 sm:w-20 h-44 rounded-md p-1 flex items-end justify-center relative overflow-hidden border border-dashed border-amber-500/60 group-hover:border-amber-400 transition-colors ${
+                        <div class={`w-11 sm:w-20 h-36 sm:h-44 rounded-md p-1 flex items-end justify-center relative overflow-hidden border border-dashed border-amber-500/60 group-hover:border-amber-400 transition-colors ${
                           appSession.isDarkMode ? 'bg-slate-900/70' : 'bg-slate-100'
                         }`}>
                           <div 
@@ -659,14 +659,14 @@
                           ></div>
                         </div>
 
-                        <div class="mt-2.5 flex flex-col items-center text-center">
-                          <span class="text-xs font-semibold text-amber-500 flex items-center gap-1.5">
-                            <span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
-                            <span>Sin homologar</span>
+                        <div class="mt-2 sm:mt-2.5 flex flex-col items-center text-center w-full min-w-0">
+                          <span class="text-[10px] sm:text-xs font-semibold text-amber-500 flex items-center justify-center gap-1 sm:gap-1.5 max-w-full">
+                            <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-amber-500 inline-block shrink-0"></span>
+                            <span class="truncate">Sin homologar</span>
                           </span>
-                          <span class="text-[10px] text-amber-500 font-medium mt-1 px-1.5 py-0.5 rounded bg-amber-500/12 flex items-center gap-1">
-                            Configurar
-                            <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+                          <span class="text-[9px] sm:text-[10px] text-amber-500 font-medium mt-1 px-1 sm:px-1.5 py-0.5 rounded bg-amber-500/12 flex items-center justify-center gap-0.5 sm:gap-1 max-w-full">
+                            <span class="truncate">Configurar</span>
+                            <svg class="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
                           </span>
                         </div>
                       </button>
@@ -1032,7 +1032,7 @@
             <div class={`p-2.5 rounded-md border flex flex-wrap items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
               <div class="flex flex-wrap items-center gap-1.5">
                 <!-- Agrupación: Colonia vs Sector -->
-                <div class={`inline-flex p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
+                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
                   <button
                     type="button"
                     onclick={() => {
@@ -1068,7 +1068,7 @@
                 </div>
 
                 <!-- Universo de estados -->
-                <div class={`inline-flex p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
+                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
                   <button
                     type="button"
                     onclick={() => {
@@ -1270,7 +1270,7 @@
                       {/if}
                     </div>
 
-                    <div class="grid grid-cols-4 gap-1.5 text-[11px]">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
                       <div class={`px-2 py-1 rounded-md border text-center ${appSession.isDarkMode ? 'bg-sky-500/10 border-sky-500/20' : 'bg-sky-50 border-sky-200'}`}>
                         <div class={`font-semibold font-mono tabular-nums ${appSession.isDarkMode ? 'text-sky-400' : 'text-sky-700'}`}>{baseSummary.total_instalaciones}</div>
                         <div class={`text-[9px] truncate ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Instal.</div>
@@ -1800,7 +1800,7 @@
                   />
                 {/if}
 
-                <div class={`inline-flex p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
+                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
                   <button
                     type="button"
                     onclick={() => store.techProdCellMode = 'meta'}
@@ -2073,7 +2073,7 @@
                     <table class="w-full border-collapse text-left">
                       <thead>
                         <tr class={`border-b text-[11px] font-semibold ${appSession.isDarkMode ? 'bg-[#090e1a] border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
-                          <th class={`sticky left-0 z-20 px-4 py-2.5 min-w-[215px] border-r ${appSession.isDarkMode ? 'bg-[#090e1a] border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                          <th class={`sticky left-0 z-20 px-2.5 sm:px-4 py-2.5 min-w-[140px] sm:min-w-[215px] border-r ${appSession.isDarkMode ? 'bg-[#090e1a] border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
                             Técnico JANTRAR
                           </th>
                           <th class={`px-2.5 py-2.5 text-center whitespace-nowrap ${appSession.isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>Ejec.</th>
@@ -2217,7 +2217,7 @@
             <div class={`px-3.5 py-2.5 rounded-lg border ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <div class={`inline-flex p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+                  <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
                     <button
                       type="button"
                       data-recurrence-canceled="exclude"
@@ -2819,7 +2819,7 @@
             <div class={`px-3.5 py-2.5 rounded-lg border ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
-                  <div class={`inline-flex p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+                  <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
                     <button
                       type="button"
                       onclick={() => { store.recurrenceIncludeCanceled = false; void store.loadDashboardCustomerRecurrence(); }}
@@ -2848,7 +2848,7 @@
                     type="text"
                     bind:value={store.warrantyAuditSearch}
                     placeholder="Buscar cliente, ticket, técnico o comentario..."
-                    class={`h-7 px-2.5 text-xs rounded-md border w-64 sm:w-72 ${
+                    class={`h-7 px-2.5 text-xs rounded-md border w-full sm:w-72 ${
                       appSession.isDarkMode
                         ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500'
                         : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'

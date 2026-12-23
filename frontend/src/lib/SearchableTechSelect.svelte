@@ -60,7 +60,7 @@
   function updateMenuPosition() {
     if (!triggerRef) return;
     const rect = triggerRef.getBoundingClientRect();
-    const menuWidth = Math.max(rect.width, 250);
+    const menuWidth = Math.min(window.innerWidth - 16, Math.max(rect.width, 250));
     const maxLeft = Math.max(8, window.innerWidth - menuWidth - 12);
     const left = Math.max(8, Math.min(rect.left, maxLeft));
     const spaceBelow = window.innerHeight - rect.bottom;
