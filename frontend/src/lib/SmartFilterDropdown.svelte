@@ -49,6 +49,8 @@
     title = '',
     isFullWidth = false,
     dropdownWidthClass = '',
+    dropdownAlignClass = '',
+    triggerClass = '',
     onchange,
   }: {
     label: string;
@@ -62,6 +64,8 @@
     title?: string;
     isFullWidth?: boolean;
     dropdownWidthClass?: string;
+    dropdownAlignClass?: string;
+    triggerClass?: string;
     onchange?: () => void;
   } = $props();
 
@@ -177,7 +181,7 @@
     type="button"
     onclick={toggleDropdown}
     {title}
-    class={`px-3 py-1.5 ${isFullWidth ? 'w-full justify-between rounded-lg' : 'gap-1.5 rounded-full'} text-xs font-medium border transition-colors flex items-center select-none cursor-pointer ${
+    class={`${triggerClass || 'px-3 py-1.5'} ${isFullWidth ? 'w-full justify-between rounded-lg' : 'gap-1.5 rounded-full'} text-xs font-medium border transition-colors flex items-center select-none cursor-pointer ${
       selected.size > 0
         ? mode === 'include'
           ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
@@ -212,7 +216,7 @@
   <!-- PANEL DESPLEGABLE SMART OLT -->
   {#if isOpen}
     <div
-      class={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 ${dropdownWidthClass ? dropdownWidthClass : isFullWidth ? 'w-full' : 'w-80'} max-w-[90vw] rounded-lg shadow-lg border z-50 text-xs overflow-hidden ${
+      class={`absolute ${dropdownAlignClass || (align === 'right' ? 'right-0' : 'left-0')} mt-1.5 ${dropdownWidthClass ? dropdownWidthClass : isFullWidth ? 'w-full' : 'w-80'} max-w-[90vw] rounded-lg shadow-lg border z-50 text-xs overflow-hidden ${
         isDarkMode 
           ? 'bg-[#0d1424] border-slate-700 text-slate-200 divide-slate-800' 
           : 'bg-white border-slate-300 text-slate-800 divide-slate-200'

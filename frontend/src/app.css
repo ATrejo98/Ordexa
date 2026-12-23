@@ -446,26 +446,24 @@ html[data-color-mode="dark"] body {
   }
 
   /* Tablas */
-  html[data-themed-shell="true"] thead,
-  html[data-themed-shell="true"] thead tr,
-  html[data-themed-shell="true"] thead th,
-  html[data-themed-shell="true"] thead th.sticky {
+  html[data-themed-shell="true"][data-color-mode] thead,
+  html[data-themed-shell="true"][data-color-mode] thead :is(tr, th):not([style*="background-color"]) {
     background-color: var(--ts-thead-bg);
     color: var(--ts-thead-text);
     border-color: var(--ts-border);
   }
 
-  html[data-themed-shell="true"] tbody tr,
-  html[data-themed-shell="true"] tbody td.sticky {
+  html[data-themed-shell="true"][data-color-mode] tbody tr,
+  html[data-themed-shell="true"][data-color-mode] tbody td.sticky:not(.bg-\[\#0c2444\]):not(.bg-blue-50):not([style*="background-color"]) {
     background-color: var(--ts-row-bg);
   }
 
-  html[data-themed-shell="true"] tbody td {
+  html[data-themed-shell="true"][data-color-mode] tbody td {
     border-color: var(--ts-row-border);
   }
 
-  html[data-themed-shell="true"] tbody tr:hover,
-  html[data-themed-shell="true"] tbody tr:hover td.sticky {
+  html[data-themed-shell="true"][data-color-mode] tbody tr:hover,
+  html[data-themed-shell="true"][data-color-mode] tbody tr:hover td.sticky:not(.bg-\[\#0c2444\]):not(.bg-blue-50):not([style*="background-color"]) {
     background-color: var(--ts-row-hover);
   }
 
@@ -1220,8 +1218,8 @@ html[data-color-mode="dark"] body {
   --ts-header-btn-border: rgba(255, 255, 255, 0.14);
   --ts-input-bg: rgba(255, 255, 255, 0.06);
   --ts-input-border: rgba(255, 255, 255, 0.15);
-  --ts-thead-bg: rgba(255, 255, 255, 0.06);
-  --ts-thead-text: rgba(255, 255, 255, 0.68);
+  --ts-thead-bg: #152540;
+  --ts-thead-text: rgba(255, 255, 255, 0.78);
   --ts-row-bg: #0c1b34;
   --ts-row-border: rgba(255, 255, 255, 0.08);
   --ts-row-hover: rgba(29, 139, 255, 0.12);

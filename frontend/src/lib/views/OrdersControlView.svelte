@@ -64,48 +64,49 @@
         <div data-orders-view="true" class="flex flex-col flex-1 min-h-0 gap-2">
           
           <!-- PESTAÑAS OPERATIVAS PRINCIPALES (REORDENABLES COMO NAVEGADOR) -->
-          <div
-            data-orders-tabs="true"
-            role="tablist"
-            tabindex="-1"
-            aria-label="Pestañas operativas de órdenes"
-            ondragover={(e) => appSession.handleTabContainerDragOver('orders', e)}
-            ondrop={(e) => appSession.commitTabReorder('orders', undefined, e)}
-            class={`border-b flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden flex-shrink-0 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}
-          >
-            {#each appSession.ordersTabOrder as tabKey (tabKey)}
-              {@const isDraggingThis = appSession.draggingTabBar === 'orders' && appSession.draggingTabKey === tabKey}
-              {@const dropSide = appSession.tabDropTarget?.bar === 'orders' && appSession.tabDropTarget.key === tabKey ? appSession.tabDropTarget.side : undefined}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={store.selectedTab === tabKey}
-                draggable="true"
-                data-tab-key={tabKey}
-                data-tab-dragging={isDraggingThis ? 'true' : undefined}
-                data-drop-side={dropSide}
-                ondragstart={(e) => appSession.handleTabDragStart('orders', tabKey, e)}
-                ondragover={(e) => appSession.handleTabDragOver('orders', tabKey, e)}
-                ondrop={(e) => appSession.commitTabReorder('orders', tabKey, e)}
-                ondragend={appSession.handleTabDragEnd}
-                onkeydown={(e) => appSession.handleTabKeyReorder('orders', tabKey, e)}
-                onclick={() => {
-                  if (Date.now() < appSession.suppressTabClickUntil) return;
-                  store.handleTabChange(tabKey);
-                }}
-                title={tabKey === 'fuera_ense'
-                  ? 'Órdenes apartadas fuera del área operativa (aisladas) · Arrastra para acomodar esta pestaña'
-                  : 'Arrastra para acomodar esta pestaña a tu gusto (se guarda automáticamente en tu cuenta)'}
-                class={`flex items-center gap-1.5 px-2.5 py-2 text-xs border-b-2 transition-colors whitespace-nowrap select-none ${
-                  isDraggingThis ? 'cursor-grabbing' : 'cursor-pointer'
-                } ${
-                  store.selectedTab === tabKey
-                    ? 'border-[#0080FF] text-[#0080FF] font-semibold'
-                    : appSession.isDarkMode
-                      ? 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700 font-medium'
-                      : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300 font-medium'
-                }`}
-              >
+          <div class={`border-b flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1 flex-shrink-0 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+            <div
+              data-orders-tabs="true"
+              role="tablist"
+              tabindex="-1"
+              aria-label="Pestañas operativas de órdenes"
+              ondragover={(e) => appSession.handleTabContainerDragOver('orders', e)}
+              ondrop={(e) => appSession.commitTabReorder('orders', undefined, e)}
+              class="w-full sm:w-auto sm:flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {#each appSession.ordersTabOrder as tabKey (tabKey)}
+                {@const isDraggingThis = appSession.draggingTabBar === 'orders' && appSession.draggingTabKey === tabKey}
+                {@const dropSide = appSession.tabDropTarget?.bar === 'orders' && appSession.tabDropTarget.key === tabKey ? appSession.tabDropTarget.side : undefined}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={store.selectedTab === tabKey}
+                  draggable="true"
+                  data-tab-key={tabKey}
+                  data-tab-dragging={isDraggingThis ? 'true' : undefined}
+                  data-drop-side={dropSide}
+                  ondragstart={(e) => appSession.handleTabDragStart('orders', tabKey, e)}
+                  ondragover={(e) => appSession.handleTabDragOver('orders', tabKey, e)}
+                  ondrop={(e) => appSession.commitTabReorder('orders', tabKey, e)}
+                  ondragend={appSession.handleTabDragEnd}
+                  onkeydown={(e) => appSession.handleTabKeyReorder('orders', tabKey, e)}
+                  onclick={() => {
+                    if (Date.now() < appSession.suppressTabClickUntil) return;
+                    store.handleTabChange(tabKey);
+                  }}
+                  title={tabKey === 'fuera_ense'
+                    ? 'Órdenes apartadas fuera del área operativa (aisladas) · Arrastra para acomodar esta pestaña'
+                    : 'Arrastra para acomodar esta pestaña a tu gusto (se guarda automáticamente en tu cuenta)'}
+                  class={`flex items-center gap-1 px-2 xl:px-2.5 py-2 text-xs border-b-2 transition-colors whitespace-nowrap select-none ${
+                    isDraggingThis ? 'cursor-grabbing' : 'cursor-pointer'
+                  } ${
+                    store.selectedTab === tabKey
+                      ? 'border-[#0080FF] text-[#0080FF] font-semibold'
+                      : appSession.isDarkMode
+                        ? 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700 font-medium'
+                        : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300 font-medium'
+                  }`}
+                >
                 {#if tabKey === 'todas'}
                   <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/>
@@ -189,10 +190,11 @@
                 {/if}
               </button>
             {/each}
+            </div>
 
             {#if activeSweepSummary}
               <div
-                class={`ml-auto flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap flex-shrink-0 tabular-nums mb-1 ${
+                class={`ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap flex-shrink-0 tabular-nums mb-1 ${
                   appSession.isDarkMode
                     ? 'bg-white/[0.05] text-slate-300'
                     : 'bg-slate-100 text-slate-700'
@@ -214,10 +216,10 @@
           <div class={`border rounded-xl p-2.5 flex flex-col gap-2 relative flex-shrink-0 ${
             appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
           }`}>
-            <!-- SECCIÓN 1: BÚSQUEDA LIMPIA + IMPORTAR -->
-            <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full">
-              <form onsubmit={store.handleSearch} class="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
-                <div class="relative flex-1 min-w-[220px] flex items-center">
+            <!-- SECCIÓN 1: BÚSQUEDA LIMPIA + AUDITORÍA + IMPORTAR -->
+            <div class="flex flex-wrap lg:flex-nowrap items-center gap-2 w-full">
+              <form onsubmit={store.handleSearch} class="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-[260px]">
+                <div class="relative flex-1 min-w-[200px] flex items-center">
                 <!-- BOTÓN DESPLEGABLE DE FILTRO ESPECIAL / ÁMBITO -->
                 <div class="relative" bind:this={store.scopeDropdownRef}>
                   <button
@@ -338,6 +340,28 @@
               </button>
               </form>
 
+              {#if store.selectedTab === 'programadas' || store.selectedTab === 'finalizadas'}
+                <!-- SMART FILTER: AUDITORÍA TÉCNICO EN PROGRAMADAS Y EJECUTADAS (INLINE CON BUSCADOR) -->
+                <div class="flex-shrink-0">
+                  <SmartFilterDropdown
+                    label="Auditoría Técnico"
+                    items={store.techAuditFilterOptions}
+                    bind:selected={store.selectedTechAudits}
+                    bind:mode={store.techAuditFilterMode}
+                    isDarkMode={appSession.isDarkMode}
+                    align="right"
+                    dropdownAlignClass="left-0 lg:left-auto lg:right-0"
+                    dropdownWidthClass="w-72"
+                    triggerClass="h-8 px-3 whitespace-nowrap"
+                    placeholder="Buscar criterio de auditoría..."
+                    title={store.selectedTab === 'programadas'
+                      ? 'Auditar coincidencia entre el técnico homologado del sistema de origen y el técnico asignado en ORDEXA (Incluir / Excluir)'
+                      : 'Auditar coincidencia entre el técnico programado internamente y quien liquidó la OT en origen (Incluir / Excluir)'}
+                    onchange={() => { store.currentPage = 1; store.loadOrders(); }}
+                  />
+                </div>
+              {/if}
+
               {#if appSession.canViewImport}
                 <!-- BOTÓN IMPORTAR -->
                 <button
@@ -457,23 +481,6 @@
                   dropdownWidthClass="w-60"
                   placeholder="Buscar sistema..."
                   title="Filtrar órdenes según el sistema de gestión de origen (Incluir / Excluir)"
-                  onchange={() => { store.currentPage = 1; store.loadOrders(); }}
-                />
-              {/if}
-
-              <!-- SMART FILTER: AUDITORÍA TÉCNICO EN PROGRAMADAS Y EJECUTADAS -->
-              {#if store.selectedTab === 'programadas' || store.selectedTab === 'finalizadas'}
-                <SmartFilterDropdown
-                  label="Auditoría Técnico"
-                  items={store.techAuditFilterOptions}
-                  bind:selected={store.selectedTechAudits}
-                  bind:mode={store.techAuditFilterMode}
-                  isDarkMode={appSession.isDarkMode}
-                  dropdownWidthClass="w-72"
-                  placeholder="Buscar criterio de auditoría..."
-                  title={store.selectedTab === 'programadas'
-                    ? 'Auditar coincidencia entre el técnico homologado del sistema de origen y el técnico asignado en ORDEXA (Incluir / Excluir)'
-                    : 'Auditar coincidencia entre el técnico programado internamente y quien liquidó la OT en origen (Incluir / Excluir)'}
                   onchange={() => { store.currentPage = 1; store.loadOrders(); }}
                 />
               {/if}
