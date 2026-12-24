@@ -449,6 +449,10 @@ export class AppCoordinator {
       appSession.ordersStale = true;
       appSession.dashboardStale = true;
       emitDomainEvent('fieldVisibility:reload');
+    } else if (appSession.activeView === 'checklists') {
+      appSession.ordersStale = true;
+      appSession.dashboardStale = true;
+      emitDomainEvent('checklists:reload');
     } else if (appSession.activeView === 'dashboard') {
       appSession.dashboardStale = false;
       appSession.ordersStale = true;

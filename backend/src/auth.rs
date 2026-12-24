@@ -493,9 +493,21 @@ pub const MODULE_PERMISSION_KEYS: &[&str] = &[
     "can_manage_catalog_order_types",
     "can_view_catalog_mct_statuses",
     "can_manage_catalog_mct_statuses",
+    "can_view_checklists",
+    "can_apply_checklists",
+    "can_manage_checklist_templates",
+    "can_approve_checklist_reopen",
+    "can_export_checklists",
     "can_view_governance",
     "can_manage_governance",
     "can_view_activity_logs",
+];
+
+pub const CHECKLIST_CHILD_KEYS: &[&str] = &[
+    "can_apply_checklists",
+    "can_manage_checklist_templates",
+    "can_approve_checklist_reopen",
+    "can_export_checklists",
 ];
 
 pub const DASHBOARD_TAB_KEYS: &[&str] = &[
@@ -576,7 +588,10 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
         | "can_edit_coverage_map"
         | "can_move_out_of_ense"
         | "can_view_field_visibility"
-        | "can_export_field_visibility" => hierarchy_rank >= 50,
+        | "can_export_field_visibility"
+        | "can_view_checklists"
+        | "can_apply_checklists"
+        | "can_export_checklists" => hierarchy_rank >= 50,
         "can_delete_orders" | "can_view_governance" | "can_manage_governance" => {
             hierarchy_rank >= 100
         }
@@ -590,6 +605,8 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
         | "can_manage_catalog_order_types"
         | "can_view_catalog_mct_statuses"
         | "can_manage_catalog_mct_statuses"
+        | "can_manage_checklist_templates"
+        | "can_approve_checklist_reopen"
         | "can_view_activity_logs" => hierarchy_rank >= 80,
         _ => false,
     }
@@ -642,6 +659,22 @@ pub fn normalized_permissions(
         }
     });
 
+    let raw_checklists_master = raw.get("can_view_checklists").and_then(|v| v.as_bool());
+    let any_checklist_child_true = CHECKLIST_CHILD_KEYS
+        .iter()
+        .any(|ck| raw.get(*ck).and_then(|v| v.as_bool()) == Some(true));
+    let checklists_master = match raw_checklists_master {
+        Some(false) => false,
+        Some(true) => true,
+        None => {
+            if any_checklist_child_true {
+                true
+            } else {
+                perm_default(hierarchy_rank, "can_view_checklists")
+            }
+        }
+    };
+
     for &key in MODULE_PERMISSION_KEYS {
         let is_catalog_sub = CATALOG_SUB_PAIRS
             .iter()
@@ -671,6 +704,16 @@ pub fn normalized_permissions(
             }
         } else if key == "can_export_field_visibility" {
             if !field_vis_master {
+                false
+            } else {
+                raw.get(key)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+            }
+        } else if key == "can_view_checklists" {
+            checklists_master
+        } else if CHECKLIST_CHILD_KEYS.contains(&key) {
+            if !checklists_master {
                 false
             } else {
                 raw.get(key)
@@ -799,6 +842,27 @@ impl AuthenticatedUser {
         }
         if key == "can_export_field_visibility" {
             if !self.has_perm("can_view_field_visibility") {
+                return false;
+            }
+            return self
+                .permissions
+                .get(key)
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| perm_default(self.hierarchy_rank, key));
+        }
+        if key == "can_view_checklists" {
+            return match self.permissions.get("can_view_checklists").and_then(|v| v.as_bool()) {
+                Some(v) => v,
+                None => {
+                    CHECKLIST_CHILD_KEYS
+                        .iter()
+                        .any(|ck| self.permissions.get(*ck).and_then(|v| v.as_bool()) == Some(true))
+                        || perm_default(self.hierarchy_rank, "can_view_checklists")
+                }
+            };
+        }
+        if CHECKLIST_CHILD_KEYS.contains(&key) {
+            if !self.has_perm("can_view_checklists") {
                 return false;
             }
             return self
@@ -2096,6 +2160,92 @@ mod tests {
         let gerente = sample_auth_user(100, true, vec![]);
         assert!(gerente.has_perm("can_view_governance"));
         assert!(gerente.has_perm("can_delete_orders"));
+        assert!(gerente.has_perm("can_view_checklists"));
+        assert!(gerente.has_perm("can_apply_checklists"));
+        assert!(gerente.has_perm("can_manage_checklist_templates"));
+        assert!(gerente.has_perm("can_approve_checklist_reopen"));
+        assert!(gerente.has_perm("can_export_checklists"));
+
+        // Permisos granulares del módulo de Checklists
+        assert!(!oficial.has_perm("can_view_checklists"));
+        assert!(!oficial.has_perm("can_apply_checklists"));
+        assert!(supervisor.has_perm("can_view_checklists"));
+        assert!(supervisor.has_perm("can_apply_checklists"));
+        assert!(supervisor.has_perm("can_export_checklists"));
+        assert!(!supervisor.has_perm("can_manage_checklist_templates"));
+        assert!(!supervisor.has_perm("can_approve_checklist_reopen"));
+        assert!(jefe.has_perm("can_manage_checklist_templates"));
+        assert!(jefe.has_perm("can_approve_checklist_reopen"));
+
+        // Invariante: si can_view_checklists está apagado, ningún permiso hijo puede quedar activo
+        let checklists_off_child_on = normalized_permissions(
+            80,
+            &serde_json::json!({
+                "can_view_checklists": false,
+                "can_apply_checklists": true,
+                "can_manage_checklist_templates": true,
+                "can_export_checklists": true
+            }),
+        );
+        assert_eq!(checklists_off_child_on["can_view_checklists"], false);
+        assert_eq!(checklists_off_child_on["can_apply_checklists"], false);
+        assert_eq!(checklists_off_child_on["can_manage_checklist_templates"], false);
+        assert_eq!(checklists_off_child_on["can_export_checklists"], false);
+
+        // Si un rol bajo recibe permiso explícito de aplicar checklists sin apagar vista, habilita la vista
+        let oficial_apply_custom = normalized_permissions(
+            30,
+            &serde_json::json!({
+                "can_apply_checklists": true
+            }),
+        );
+        assert_eq!(oficial_apply_custom["can_view_checklists"], true);
+        assert_eq!(oficial_apply_custom["can_apply_checklists"], true);
+        assert_eq!(oficial_apply_custom["can_manage_checklist_templates"], false);
+        assert_eq!(oficial_apply_custom["can_export_checklists"], false);
+
+        // Delegación controlada: un supervisor no puede otorgar can_manage_checklist_templates si él no lo tiene
+        let mut sup_delegator = sample_auth_user(50, false, vec![]);
+        sup_delegator.can_manage_roles = true;
+        sup_delegator.permissions = normalized_permissions(
+            50,
+            &serde_json::json!({
+                "can_view_checklists": true,
+                "can_apply_checklists": true,
+                "can_manage_checklist_templates": false,
+                "can_export_checklists": true
+            }),
+        );
+        assert!(sup_delegator
+            .validate_role_grantable(
+                "Inspector Campo",
+                30,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_checklists": true,
+                    "can_apply_checklists": true,
+                    "can_manage_checklist_templates": false,
+                    "can_export_checklists": false
+                })
+            )
+            .is_ok());
+        assert!(sup_delegator
+            .validate_role_grantable(
+                "Inspector con Plantillas",
+                30,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_checklists": true,
+                    "can_manage_checklist_templates": true
+                })
+            )
+            .is_err());
 
         let mut scoped_sys = sample_auth_user(30, true, vec![]);
         scoped_sys.all_systems = false;

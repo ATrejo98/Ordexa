@@ -1,6 +1,7 @@
 mod audit_settings;
 mod auth_rbac;
 mod catalogs;
+mod checklists;
 mod dashboard;
 mod imports;
 mod orders;
@@ -11,6 +12,7 @@ mod technicians;
 pub use audit_settings::*;
 pub use auth_rbac::*;
 pub use catalogs::*;
+pub use checklists::*;
 pub use dashboard::*;
 pub use imports::*;
 pub use orders::*;

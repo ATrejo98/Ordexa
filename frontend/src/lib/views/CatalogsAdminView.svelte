@@ -53,7 +53,7 @@
                   <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                   <span>Técnicos de Campo</span>
                   <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-[#0080FF] font-mono font-semibold">
-                    {catalogsStore.technicians.length}
+                    {catalogsStore.allTechnicians.length}
                   </span>
                   {#if !appSession.canManageCatTechs}
                     <span class="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">Vista</span>
@@ -1271,8 +1271,8 @@
                 <h3 class={`text-xs font-bold uppercase tracking-wider mb-3 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
                   Registrar Nuevo Técnico de Campo
                 </h3>
-                <div class="grid grid-cols-1 md:grid-cols-6 gap-3 text-xs">
-                  <div>
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+                  <div class="md:col-span-3">
                     <label for="new-tech-name" class="block text-[11px] text-slate-400 mb-1">Nombre Completo <span class="text-rose-400">*</span>:</label>
                     <input 
                       id="new-tech-name"
@@ -1282,7 +1282,7 @@
                       class={`w-full p-2 rounded border uppercase ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'}`}
                     />
                   </div>
-                  <div>
+                  <div class="md:col-span-2">
                     <label for="new-tech-dni" class="block text-[11px] text-slate-400 mb-1">DNI (Identidad) <span class="text-rose-400">*</span>:</label>
                     <input 
                       id="new-tech-dni"
@@ -1292,7 +1292,18 @@
                       class={`w-full p-2 rounded border uppercase font-mono ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'}`}
                     />
                   </div>
-                  <div>
+                  <div class="md:col-span-3">
+                    <label for="new-tech-role" class="block text-[11px] text-slate-400 mb-1">Rol de Cuadrilla <span class="text-rose-400">*</span>:</label>
+                    <select
+                      id="new-tech-role"
+                      bind:value={catalogsStore.newTechCrewRole}
+                      class={`w-full p-2 rounded border font-medium ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'}`}
+                    >
+                      <option value="LIDER">Líder (OTs + Checklists)</option>
+                      <option value="AUXILIAR">Auxiliar (Solo Checklists)</option>
+                    </select>
+                  </div>
+                  <div class="md:col-span-2">
                     <label for="new-tech-company" class="block text-[11px] text-slate-400 mb-1">Empresa / Proveedor <span class="text-rose-400">*</span>:</label>
                     <select 
                       id="new-tech-company"
@@ -1305,7 +1316,7 @@
                       {/each}
                     </select>
                   </div>
-                  <div>
+                  <div class="md:col-span-2">
                     <label for="new-tech-base" class="block text-[11px] text-slate-400 mb-1">
                       Base Operativa {#if !appSession.currentUser?.all_bases}<span class="text-rose-400">*</span>{/if}:
                     </label>
@@ -1322,28 +1333,39 @@
                       {/each}
                     </select>
                   </div>
-                  <div>
+
+                  <div class="md:col-span-4">
                     <label for="new-tech-spec" class="block text-[11px] text-slate-400 mb-1">Especialidad Sugerida:</label>
                     <select
                       id="new-tech-spec"
+                      disabled={catalogsStore.newTechCrewRole === 'AUXILIAR'}
                       bind:value={catalogsStore.newTechDefaultCategory}
-                      class={`w-full p-2 rounded border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'}`}
-                      title="Referencia informativa opcional; MCT decide el turno por fecha al asignar"
+                      class={`w-full p-2 rounded border disabled:opacity-50 ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'}`}
+                      title="Referencia informativa opcional para líderes; MCT decide el turno por fecha al asignar"
                     >
-                      <option value="">Flexible (Lo define MCT)</option>
+                      <option value="">{catalogsStore.newTechCrewRole === 'AUXILIAR' ? 'No aplica a Auxiliares (Solo Checklists)' : 'Flexible (Lo define MCT)'}</option>
                       {#each catalogsStore.subcategories as sub}
                         <option value={sub.code}>{sub.name}</option>
                       {/each}
                     </select>
                   </div>
-                  <div class="flex items-end">
+                  <div class="md:col-span-5 flex items-end">
+                    <p class={`text-[11px] pb-1.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {#if catalogsStore.newTechCrewRole === 'AUXILIAR'}
+                        Los <strong class="text-violet-400">Auxiliares</strong> solo aparecen en Checklists (no saturan Centro de Control ni Monitoreo).
+                      {:else}
+                        Los <strong class="text-[#0080FF]">Líderes</strong> participan en programación de OTs, Monitoreo, Productividad y Checklists.
+                      {/if}
+                    </p>
+                  </div>
+                  <div class="md:col-span-3 flex items-end">
                     <button 
                       type="button"
                       disabled={catalogsStore.isSavingTech || !catalogsStore.newTechName.trim() || !catalogsStore.newTechCode.trim() || !catalogsStore.newTechCompanyId || (!catalogsStore.newTechBaseId && !appSession.currentUser?.all_bases)}
                       onclick={catalogsStore.handleCreateTechnician}
                       class="w-full py-2 bg-[#0080FF] hover:bg-[#0070E0] text-white font-bold rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      {catalogsStore.isSavingTech ? 'Guardando...' : 'Agregar Técnico'}
+                      {catalogsStore.isSavingTech ? 'Guardando...' : catalogsStore.newTechCrewRole === 'AUXILIAR' ? 'Agregar Auxiliar' : 'Agregar Técnico Líder'}
                     </button>
                   </div>
                 </div>
@@ -1360,14 +1382,52 @@
                 <div class="flex flex-wrap items-center justify-between gap-3 mb-3 pb-3 border-b border-slate-700/60">
                   <div>
                     <h2 class={`text-base font-bold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
-                      Catálogo de Técnicos de Campo ({catalogsStore.filteredTechniciansForAdmin.length}{#if catalogsStore.filteredTechniciansForAdmin.length !== catalogsStore.technicians.length}{' '}de {catalogsStore.technicians.length}{/if})
+                      Catálogo de Técnicos de Campo ({catalogsStore.filteredTechniciansForAdmin.length}{#if catalogsStore.filteredTechniciansForAdmin.length !== catalogsStore.allTechnicians.length}{' '}de {catalogsStore.allTechnicians.length}{/if})
                     </h2>
                     <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                      Personal técnico interno y cuadrillas contratistas disponibles para asignación de órdenes.
+                      <strong class="text-[#0080FF]">{catalogsStore.leadersCount} Líderes</strong> (OTs, Monitoreo y Checklists) · <strong class="text-violet-400">{catalogsStore.auxiliariesCount} Auxiliares</strong> (Solo Checklists).
                     </p>
                   </div>
 
                   <div class="flex flex-wrap items-center gap-2">
+                    <div class={`inline-flex rounded-lg border p-0.5 text-[11px] font-semibold ${
+                      appSession.isDarkMode ? 'bg-[#060a14] border-slate-700' : 'bg-slate-100 border-slate-300'
+                    }`}>
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.techCatalogRoleFilter = 'ALL')}
+                        class={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                          catalogsStore.techCatalogRoleFilter === 'ALL'
+                            ? 'bg-[#0080FF] text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Todos ({catalogsStore.allTechnicians.length})
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.techCatalogRoleFilter = 'LIDER')}
+                        class={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                          catalogsStore.techCatalogRoleFilter === 'LIDER'
+                            ? 'bg-[#0080FF] text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Líderes ({catalogsStore.leadersCount})
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.techCatalogRoleFilter = 'AUXILIAR')}
+                        class={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                          catalogsStore.techCatalogRoleFilter === 'AUXILIAR'
+                            ? 'bg-violet-600 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Auxiliares ({catalogsStore.auxiliariesCount})
+                      </button>
+                    </div>
+
                     <div class="relative">
                       <input
                         type="text"
@@ -1402,7 +1462,7 @@
                       title="Filtrar técnicos por empresa o contratista (Incluir / Excluir)"
                     />
 
-                    {#if catalogsStore.techCatalogSearch || catalogsStore.techCatalogBaseFilter.size > 0 || catalogsStore.techCatalogBaseMode !== 'include' || catalogsStore.techCatalogCompanyFilter.size > 0 || catalogsStore.techCatalogCompanyMode !== 'include'}
+                    {#if catalogsStore.techCatalogSearch || catalogsStore.techCatalogRoleFilter !== 'ALL' || catalogsStore.techCatalogBaseFilter.size > 0 || catalogsStore.techCatalogBaseMode !== 'include' || catalogsStore.techCatalogCompanyFilter.size > 0 || catalogsStore.techCatalogCompanyMode !== 'include'}
                       <button
                         type="button"
                         onclick={() => catalogsStore.resetTechCatalogFilters()}
@@ -1414,7 +1474,7 @@
                   </div>
                 </div>
 
-                {#if catalogsStore.technicians.length === 0}
+                {#if catalogsStore.allTechnicians.length === 0}
                   <div class={`p-8 text-center rounded-lg border border-dashed ${appSession.isDarkMode ? 'border-slate-800 text-slate-500' : 'border-slate-300 text-slate-400'}`}>
                     <p class="font-medium text-sm">No hay técnicos registrados en el catálogo.</p>
                     <p class="text-xs mt-1">Usa el formulario superior para registrar el personal técnico con su DNI y Empresa correspondiente.</p>
@@ -1456,7 +1516,16 @@
                           </div>
                           <div class="text-[10px] text-slate-400 font-mono mt-0.5 flex items-center gap-1.5 flex-wrap">
                             <span class="text-amber-400 font-bold">DNI: {t.code || 'SIN DNI'}</span>
-                            {#if t.default_category_code}
+                            {#if t.crew_role === 'AUXILIAR'}
+                              <span class="px-1.5 py-0.2 rounded bg-violet-500/15 text-violet-300 font-sans font-bold border border-violet-500/35">
+                                AUXILIAR · Solo Checklist
+                              </span>
+                            {:else}
+                              <span class="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 font-sans font-bold border border-emerald-500/30">
+                                LÍDER
+                              </span>
+                            {/if}
+                            {#if t.default_category_code && t.crew_role !== 'AUXILIAR'}
                               <span class="px-1.5 py-0.2 rounded bg-blue-500/15 text-[#0080FF] font-sans font-bold border border-blue-500/30">
                                 {catalogsStore.getSubcategoryDisplayName(t.default_category_code)}
                               </span>
@@ -1464,16 +1533,24 @@
                           </div>
                         </div>
                         <div class="flex items-center gap-1.5 flex-shrink-0">
-                          <div class="text-right">
-                            <span class={`font-mono text-xs px-2 py-0.5 rounded font-bold inline-block ${
-                              (t.total_orders_count ?? 0) > 0 ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'bg-slate-800 text-slate-400'
-                            }`} title="Total de órdenes históricas vinculadas (activas + finalizadas)">
-                              {t.total_orders_count ?? 0} Totales
-                            </span>
-                            <div class="text-[9px] text-slate-400 font-mono mt-0.5">
-                              <span class="text-emerald-400 font-semibold">{t.active_orders_count ?? 0} act</span> • <span class="text-slate-300">{t.completed_orders_count ?? 0} fin</span>
+                          {#if t.crew_role === 'AUXILIAR'}
+                            <div class="text-right">
+                              <span class="text-[10px] px-2 py-0.5 rounded bg-violet-500/10 text-violet-300 border border-violet-500/25 font-semibold inline-block">
+                                Checklists
+                              </span>
                             </div>
-                          </div>
+                          {:else}
+                            <div class="text-right">
+                              <span class={`font-mono text-xs px-2 py-0.5 rounded font-bold inline-block ${
+                                (t.total_orders_count ?? 0) > 0 ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'bg-slate-800 text-slate-400'
+                              }`} title="Total de órdenes históricas vinculadas (activas + finalizadas)">
+                                {t.total_orders_count ?? 0} Totales
+                              </span>
+                              <div class="text-[9px] text-slate-400 font-mono mt-0.5">
+                                <span class="text-emerald-400 font-semibold">{t.active_orders_count ?? 0} act</span> • <span class="text-slate-300">{t.completed_orders_count ?? 0} fin</span>
+                              </div>
+                            </div>
+                          {/if}
                           {#if appSession.canManageCatTechs}
                             {#if t.base_id && appSession.currentUser?.all_bases}
                               <button
@@ -4801,13 +4878,33 @@
         </div>
 
         <div>
+          <label for="edit-tech-role" class="block text-[11px] text-slate-300 mb-1 font-medium">Rol Operativo <span class="text-rose-400">*</span>:</label>
+          <select
+            id="edit-tech-role"
+            bind:value={catalogsStore.editTechCrewRole}
+            class="w-full p-2.5 rounded-xl border border-slate-700 bg-[#060a14] text-white font-medium focus:border-sky-500 focus:outline-none transition"
+          >
+            <option value="LIDER">Líder de Cuadrilla (OTs, Monitoreo y Checklists)</option>
+            <option value="AUXILIAR">Auxiliar / Ayudante (Solo Checklists)</option>
+          </select>
+          <p class="text-[10px] text-slate-400 mt-1">
+            {#if catalogsStore.editTechCrewRole === 'AUXILIAR'}
+              Se ocultará en asignación de OTs, Monitoreo y Productividad; solo saldrá en Checklists.
+            {:else}
+              Disponible en asignación de OTs, Monitoreo de Técnicos, Productividad y Checklists.
+            {/if}
+          </p>
+        </div>
+
+        <div>
           <label for="edit-tech-spec" class="block text-[11px] text-slate-300 mb-1 font-medium">Especialidad Sugerida (Opcional):</label>
           <select
             id="edit-tech-spec"
+            disabled={catalogsStore.editTechCrewRole === 'AUXILIAR'}
             bind:value={catalogsStore.editTechDefaultCategory}
-            class="w-full p-2.5 rounded-xl border border-slate-700 bg-[#060a14] text-white focus:border-sky-500 focus:outline-none transition"
+            class="w-full p-2.5 rounded-xl border border-slate-700 bg-[#060a14] text-white disabled:opacity-50 focus:border-sky-500 focus:outline-none transition"
           >
-            <option value="">Flexible (Lo define MCT cada día)</option>
+            <option value="">{catalogsStore.editTechCrewRole === 'AUXILIAR' ? 'No aplica a Auxiliares' : 'Flexible (Lo define MCT cada día)'}</option>
             {#each catalogsStore.subcategories as sub}
               <option value={sub.code}>{sub.name}</option>
             {/each}

@@ -114,6 +114,7 @@ export type DomainEventMap = {
   };
   'baseScope:changed': { activeView: string };
   'fieldVisibility:reload': undefined;
+  'checklists:reload': undefined;
 };
 
 type Listener<K extends keyof DomainEventMap> = (payload: DomainEventMap[K]) => void;

@@ -169,6 +169,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
     struct TechPolicyRow {
         full_name: String,
         is_active: bool,
+        crew_role: String,
         contractor_id: Option<Uuid>,
         contractor_name: Option<String>,
         allow_mixed_categories: bool,
@@ -182,6 +183,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
         SELECT
             t.full_name,
             t.is_active,
+            t.crew_role,
             t.contractor_id,
             c.name AS contractor_name,
             COALESCE(c.allow_mixed_categories, TRUE) AS allow_mixed_categories,
@@ -204,6 +206,15 @@ pub(super) async fn validate_and_apply_dispatch_rules(
         return Err((
             StatusCode::BAD_REQUEST,
             format!("El técnico {} se encuentra inactivo y no puede recibir asignaciones.", policy.full_name),
+        ));
+    }
+    if policy.crew_role != "LIDER" {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "El técnico {} está registrado como Auxiliar y no puede recibir órdenes de trabajo.",
+                policy.full_name
+            ),
         ));
     }
 
@@ -594,8 +605,8 @@ pub async fn batch_schedule_orders(
         ));
     }
 
-    let tech_row = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
-        "SELECT id, full_name, base_id FROM technicians WHERE id = $1 AND is_active = TRUE",
+    let tech_row = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, String)>(
+        "SELECT id, full_name, base_id, crew_role FROM technicians WHERE id = $1 AND is_active = TRUE",
     )
     .bind(payload.scheduled_technician_id)
     .fetch_optional(pool.as_ref())
@@ -605,6 +616,16 @@ pub async fn batch_schedule_orders(
 
     let tech_full_name = tech_row.1;
     let tech_base_id = tech_row.2;
+
+    if tech_row.3 != "LIDER" {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "El técnico '{}' está registrado como Auxiliar y no puede recibir programación de órdenes.",
+                tech_full_name
+            ),
+        ));
+    }
 
     if !auth_user.can_access_base(tech_base_id) {
         return Err((
@@ -951,8 +972,8 @@ pub async fn update_order_mct_status(
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
 
     if let Some(tid) = payload.scheduled_technician_id {
-        let tech_row = sqlx::query_as::<_, (Option<Uuid>, bool, String)>(
-            "SELECT base_id, is_active, full_name FROM technicians WHERE id = $1",
+        let tech_row = sqlx::query_as::<_, (Option<Uuid>, bool, String, String)>(
+            "SELECT base_id, is_active, full_name, crew_role FROM technicians WHERE id = $1",
         )
         .bind(tid)
         .fetch_optional(pool.as_ref())
@@ -963,6 +984,15 @@ pub async fn update_order_mct_status(
             return Err((
                 StatusCode::BAD_REQUEST,
                 "El técnico seleccionado se encuentra inactivo.".to_string(),
+            ));
+        }
+        if tech_row.3 != "LIDER" {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "El técnico '{}' está registrado como Auxiliar y no puede recibir programación de órdenes.",
+                    tech_row.2
+                ),
             ));
         }
         if !auth_user.can_access_base(tech_row.0) {

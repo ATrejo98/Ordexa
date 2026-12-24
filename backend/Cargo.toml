@@ -32,3 +32,4 @@ hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 url = "2.5.9"
 rust_xlsxwriter = "0.106.0"
+image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }

@@ -43,12 +43,15 @@ export const VALID_VIEWS: ActiveView[] = [
   'technicians',
   'field_visibility',
   'map',
+  'checklists',
   'dashboard',
   'import',
   'catalogs',
   'logs',
   'access_control',
 ];
+
+export type ChecklistSubtab = 'apply' | 'history' | 'config';
 
 export const STORAGE_KEY_BASES = 'jantrar_sidebar_bases_v1';
 export const SNOOZE_STORAGE_KEY = 'jantrar-reprogram-snooze-until';
@@ -170,7 +173,9 @@ export class AppSessionStore {
   isSidebarCollapsed = $state<boolean>(false);
   isMobileSidebarOpen = $state<boolean>(false);
   isControlCenterExpanded = $state<boolean>(false);
+  isChecklistsExpanded = $state<boolean>(false);
   isAdminExpanded = $state<boolean>(false);
+  checklistSubtab = $state<ChecklistSubtab>('apply');
   dashboardStale = $state<boolean>(false);
   ordersStale = $state<boolean>(false);
 
@@ -452,6 +457,44 @@ export class AppSessionStore {
       this.hasModulePerm('can_view_governance', (this.currentUser?.hierarchy_rank ?? 0) >= 100)
   );
   canEditGovernanceColonias = $derived(this.canManageGovernance || this.canEditCoverageMap);
+  canViewChecklists = $derived.by(() => {
+    if (!this.currentUser) return false;
+    const raw = this.currentUser.permissions as Record<string, unknown> | undefined;
+    const rawMaster = raw?.can_view_checklists;
+    if (rawMaster === false) return false;
+    if (rawMaster === true) return true;
+    if (
+      raw?.can_apply_checklists === true ||
+      raw?.can_manage_checklist_templates === true ||
+      raw?.can_approve_checklist_reopen === true ||
+      raw?.can_export_checklists === true
+    ) {
+      return true;
+    }
+    return (this.currentUser.hierarchy_rank ?? 0) >= 50;
+  });
+  canApplyChecklists = $derived(
+    this.canViewChecklists &&
+      this.hasModulePerm('can_apply_checklists', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
+  );
+  canManageChecklistTemplates = $derived(
+    this.canViewChecklists &&
+      this.hasModulePerm(
+        'can_manage_checklist_templates',
+        (this.currentUser?.hierarchy_rank ?? 0) >= 80
+      )
+  );
+  canApproveChecklistReopen = $derived(
+    this.canViewChecklists &&
+      this.hasModulePerm(
+        'can_approve_checklist_reopen',
+        (this.currentUser?.hierarchy_rank ?? 0) >= 80
+      )
+  );
+  canExportChecklists = $derived(
+    this.canViewChecklists &&
+      this.hasModulePerm('can_export_checklists', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
+  );
   canViewAnyAdminCatalogs = $derived(this.canViewCatalogsMasters || this.canViewGovernance);
   canViewActivityLogs = $derived(
     this.hasModulePerm('can_view_activity_logs', (this.currentUser?.hierarchy_rank ?? 0) >= 80)
@@ -535,8 +578,23 @@ export class AppSessionStore {
     if (view === 'technicians') return this.canViewTechMonitor;
     if (view === 'field_visibility') return this.canViewFieldVisibility;
     if (view === 'map') return this.canViewCoverageMap;
+    if (view === 'checklists') return this.canViewChecklists;
     if (view === 'catalogs') return this.canViewAnyAdminCatalogs;
     return true;
+  }
+
+  isChecklistSubtabAllowed(sub: ChecklistSubtab): boolean {
+    if (!this.canViewChecklists) return false;
+    if (sub === 'apply') return this.canApplyChecklists;
+    if (sub === 'config') return this.canManageChecklistTemplates;
+    return true;
+  }
+
+  getFirstAllowedChecklistSubtab(): ChecklistSubtab {
+    if (this.canApplyChecklists) return 'apply';
+    if (this.canViewChecklists) return 'history';
+    if (this.canManageChecklistTemplates) return 'config';
+    return 'history';
   }
 
   toggleSidebar = (): void => {

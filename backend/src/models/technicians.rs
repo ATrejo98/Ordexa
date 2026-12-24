@@ -2,6 +2,10 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+fn default_crew_role() -> String {
+    "LIDER".to_string()
+}
+
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
 pub struct Technician {
     pub id: Uuid,
@@ -13,6 +17,9 @@ pub struct Technician {
     pub contractor_name: Option<String>,
     pub phone: Option<String>,
     pub is_active: bool,
+    #[serde(default = "default_crew_role")]
+    #[sqlx(default)]
+    pub crew_role: String,
     #[sqlx(default)]
     pub default_category_code: Option<String>,
     #[sqlx(default)]
@@ -35,6 +42,7 @@ pub struct CreateTechnicianRequest {
     pub base_id: Option<Uuid>,
     pub contractor_id: Option<Uuid>,
     pub phone: Option<String>,
+    pub crew_role: Option<String>,
     pub default_category_code: Option<String>,
 }
 
@@ -47,6 +55,7 @@ pub struct UpdateTechnicianRequest {
     #[serde(default)]
     pub clear_base: Option<bool>,
     pub phone: Option<String>,
+    pub crew_role: Option<String>,
     pub default_category_code: Option<String>,
 }
 

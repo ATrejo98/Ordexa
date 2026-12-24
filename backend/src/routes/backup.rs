@@ -235,7 +235,7 @@ async fn load_config_and_catalogs_tx(
     .map_err(|e| crate::errors::db_err("export contractor_quota_groups", e))?;
 
     let technicians = sqlx::query_as::<_, BackupTechnician>(
-        "SELECT id, code, full_name, base_id, contractor_id, phone, is_active, created_at, updated_at, default_category_code FROM technicians ORDER BY full_name ASC, id ASC",
+        "SELECT id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code FROM technicians ORDER BY full_name ASC, id ASC",
     )
     .fetch_all(&mut **tx)
     .await
@@ -1522,7 +1522,7 @@ async fn restore_remaining_catalogs_tx(
         let cid = IdRemap::map_opt(&remap.contractors, t.contractor_id);
         let target_id: Uuid = if is_clean_replace {
             sqlx::query_scalar(
-                "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, created_at, updated_at, default_category_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+                "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
             )
             .bind(t.id)
             .bind(&t.code)
@@ -1531,6 +1531,7 @@ async fn restore_remaining_catalogs_tx(
             .bind(cid)
             .bind(&t.phone)
             .bind(t.is_active)
+            .bind(&t.crew_role)
             .bind(t.created_at)
             .bind(t.updated_at)
             .bind(&t.default_category_code)
@@ -1556,13 +1557,14 @@ async fn restore_remaining_catalogs_tx(
             };
             if let Some(eid) = existing {
                 sqlx::query(
-                    "UPDATE technicians SET full_name = $1, base_id = $2, contractor_id = $3, phone = $4, is_active = $5, updated_at = $6, default_category_code = $7 WHERE id = $8",
+                    "UPDATE technicians SET full_name = $1, base_id = $2, contractor_id = $3, phone = $4, is_active = $5, crew_role = $6, updated_at = $7, default_category_code = $8 WHERE id = $9",
                 )
                 .bind(&t.full_name)
                 .bind(bid)
                 .bind(cid)
                 .bind(&t.phone)
                 .bind(t.is_active)
+                .bind(&t.crew_role)
                 .bind(t.updated_at)
                 .bind(&t.default_category_code)
                 .bind(eid)
@@ -1572,7 +1574,7 @@ async fn restore_remaining_catalogs_tx(
                 eid
             } else {
                 sqlx::query_scalar(
-                    "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, created_at, updated_at, default_category_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+                    "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
                 )
                 .bind(t.id)
                 .bind(&t.code)
@@ -1581,6 +1583,7 @@ async fn restore_remaining_catalogs_tx(
                 .bind(cid)
                 .bind(&t.phone)
                 .bind(t.is_active)
+                .bind(&t.crew_role)
                 .bind(t.created_at)
                 .bind(t.updated_at)
                 .bind(&t.default_category_code)

@@ -136,14 +136,37 @@
     { key: 'can_edit_coverage_map', label: 'Modificar Mapa de Cobertura', short: 'Editar Mapa', desc: 'Dibujar polígonos, pines KML/colonias', group: 'ops' },
     { key: 'can_move_out_of_ense', label: 'Mover Fuera de Área', short: 'Fuera de Área', desc: 'Trasladar o reincorporar órdenes del área operativa', group: 'ops' },
     { key: 'can_delete_orders', label: 'Eliminar Órdenes de Trabajo', short: 'Eliminar OT', desc: 'Borrado definitivo de órdenes de trabajo (solo Gerencia)', group: 'ops', ownerOnly: true },
+    { key: 'can_view_checklists', label: 'Checklists e Inspecciones', short: 'Checklists', desc: 'Acceso al módulo de inspecciones técnicas, evidencias y historial/ranking', group: 'ops' },
+    { key: 'can_apply_checklists', label: 'Aplicar Inspecciones y Fotos', short: 'Aplicar Checklists', desc: 'Evaluar técnicos en campo y adjuntar evidencias fotográficas', group: 'ops' },
+    { key: 'can_manage_checklist_templates', label: 'Configurar Plantillas Checklist', short: 'Plantillas Checklist', desc: 'Crear tipos de auditoría, plantillas, categorías, ítems, puntajes y eliminar registros', group: 'ops' },
+    { key: 'can_approve_checklist_reopen', label: 'Autorizar Reapertura Auditorías', short: 'Reabrir Auditorías', desc: 'Aprobar solicitudes o reabrir auditorías finalizadas (por defecto Jefatura/Gerencia)', group: 'ops' },
+    { key: 'can_export_checklists', label: 'Exportar Excel de Checklists', short: 'Excel Checklists', desc: 'Descargar libro Excel con ranking técnico e historial de inspecciones', group: 'ops' },
     { key: 'can_view_catalogs_masters', label: 'Catálogos Maestros', short: 'Catálogos', desc: 'Sub-catálogos operativos configurables por pestaña (Sin acceso / Solo vista / Ver y crear)', group: 'admin' },
     { key: 'can_view_governance', label: 'Consultar Gobernanza (Solo Lectura)', short: 'Ver Gobernanza', desc: 'Visualizar sistemas, homologaciones, SLA y reglas sin modificar configuraciones globales', group: 'admin' },
     { key: 'can_manage_governance', label: 'Administrar Gobernanza Global', short: 'Admin. Gobernanza', desc: 'Exclusivo Gerencia / Dueño (rango 100 + Todas las Bases/Sistemas): editar sistemas, bases, SLA y reglas', group: 'admin', ownerOnly: true },
     { key: 'can_view_activity_logs', label: 'Logs de Actividad (SmartOLT)', short: 'Logs Sistema', desc: 'Panel general e historial de movimientos por agente', group: 'admin' },
   ];
 
+  const CHECKLIST_CHILD_PERM_KEYS: Array<keyof RolePermissions> = [
+    'can_apply_checklists',
+    'can_manage_checklist_templates',
+    'can_approve_checklist_reopen',
+    'can_export_checklists',
+  ];
+  const CHECKLIST_PERM_DEFS = MODULAR_PERMISSION_DEFS.filter(d =>
+    CHECKLIST_CHILD_PERM_KEYS.includes(d.key)
+  );
+  const CARD_SUMMARY_PERM_DEFS = MODULAR_PERMISSION_DEFS.filter(
+    d => !CHECKLIST_CHILD_PERM_KEYS.includes(d.key)
+  );
+
   const OPERATIVE_ONLY_DEFS = MODULAR_PERMISSION_DEFS.filter(
-    d => d.group === 'ops' && d.key !== 'can_view_dashboard' && d.key !== 'can_export_dashboard_excel'
+    d =>
+      d.group === 'ops' &&
+      d.key !== 'can_view_dashboard' &&
+      d.key !== 'can_export_dashboard_excel' &&
+      d.key !== 'can_view_checklists' &&
+      !CHECKLIST_CHILD_PERM_KEYS.includes(d.key)
   );
   const ADMIN_EXTRA_DEFS = MODULAR_PERMISSION_DEFS.filter(
     d => d.group === 'admin' && d.key !== 'can_view_catalogs_masters'
@@ -179,6 +202,11 @@
       can_manage_catalog_order_types: catOn,
       can_view_catalog_mct_statuses: catOn,
       can_manage_catalog_mct_statuses: catOn,
+      can_view_checklists: dashOn,
+      can_apply_checklists: dashOn,
+      can_manage_checklist_templates: catOn,
+      can_approve_checklist_reopen: catOn,
+      can_export_checklists: dashOn,
       can_view_governance: isOwner,
       can_manage_governance: isOwner,
       can_view_activity_logs: rank >= 80,
@@ -192,6 +220,11 @@
       typeof raw[k] === 'boolean' ? Boolean(raw[k]) : fallback;
     const dashMaster = boolOr('can_view_dashboard', def.can_view_dashboard);
     const fieldVisMaster = boolOr('can_view_field_visibility', Boolean(def.can_view_field_visibility));
+    const anyChecklistChild = CHECKLIST_CHILD_PERM_KEYS.some(k => raw[k] === true);
+    const checklistsMaster =
+      raw.can_view_checklists === false
+        ? false
+        : boolOr('can_view_checklists', anyChecklistChild ? true : Boolean(def.can_view_checklists));
     const anyCatSub = CATALOG_SUB_PERM_DEFS.some(
       d => typeof raw[d.viewKey] === 'boolean' || typeof raw[d.manageKey] === 'boolean'
     );
@@ -247,6 +280,11 @@
       can_delete_orders: isOwner ? boolOr('can_delete_orders', Boolean(def.can_delete_orders)) : false,
       can_view_catalogs_masters: finalCatMaster,
       ...catPerms,
+      can_view_checklists: checklistsMaster,
+      can_apply_checklists: checklistsMaster && boolOr('can_apply_checklists', Boolean(def.can_apply_checklists)),
+      can_manage_checklist_templates: checklistsMaster && boolOr('can_manage_checklist_templates', Boolean(def.can_manage_checklist_templates)),
+      can_approve_checklist_reopen: checklistsMaster && boolOr('can_approve_checklist_reopen', Boolean(def.can_approve_checklist_reopen)),
+      can_export_checklists: checklistsMaster && boolOr('can_export_checklists', Boolean(def.can_export_checklists)),
       can_view_governance: boolOr('can_view_governance', def.can_view_governance) || (isOwner && boolOr('can_manage_governance', Boolean(def.can_manage_governance ?? def.can_view_governance))),
       can_manage_governance: isOwner
         ? (boolOr('can_view_governance', def.can_view_governance) &&
@@ -327,6 +365,41 @@
       return { text: ` (${viewOnly} solo vista)`, title: parts.join(' · ') };
     }
     return { text: ` (${manage}/${CATALOG_SUB_PERM_DEFS.length} crear)`, title: parts.join(' · ') };
+  }
+
+  function formatChecklistLevelSummary(perms: RolePermissions): { text: string; title: string } {
+    const enabledLabels: string[] = [];
+    if (perms.can_apply_checklists) enabledLabels.push('Aplicar');
+    if (perms.can_manage_checklist_templates) enabledLabels.push('Plantillas');
+    if (perms.can_approve_checklist_reopen) enabledLabels.push('Reapertura');
+    if (perms.can_export_checklists) enabledLabels.push('Excel');
+    if (enabledLabels.length === 0) {
+      return { text: ' (Solo vista)', title: 'Solo consulta historial de checklists' };
+    }
+    if (enabledLabels.length === CHECKLIST_CHILD_PERM_KEYS.length) {
+      return { text: '', title: 'Acceso total: Ver, Aplicar, Plantillas, Reapertura y Exportar Excel' };
+    }
+    return {
+      text: ` (${enabledLabels.join(' · ')})`,
+      title: `Funciones activas: ${enabledLabels.join(', ')}`,
+    };
+  }
+
+  function toggleChecklistMaster(checked: boolean) {
+    const next: RolePermissions = { ...levelPerms, can_view_checklists: checked };
+    if (!checked) {
+      next.can_apply_checklists = false;
+      next.can_manage_checklist_templates = false;
+      next.can_approve_checklist_reopen = false;
+      next.can_export_checklists = false;
+    } else if (CHECKLIST_CHILD_PERM_KEYS.every(k => !next[k])) {
+      const callerPerms = currentUser.permissions || {};
+      next.can_apply_checklists = Boolean(callerPerms.can_apply_checklists ?? true) && Number(levelRank) >= 50;
+      next.can_manage_checklist_templates = Boolean(callerPerms.can_manage_checklist_templates ?? false) && Number(levelRank) >= 80;
+      next.can_approve_checklist_reopen = Boolean(callerPerms.can_approve_checklist_reopen ?? false) && Number(levelRank) >= 80;
+      next.can_export_checklists = Boolean(callerPerms.can_export_checklists ?? true) && Number(levelRank) >= 50;
+    }
+    levelPerms = next;
   }
 
   function togglePermSubgroup(
@@ -604,6 +677,11 @@
       can_view_dashboard_recurrence: dashMaster && Boolean(levelPerms.can_view_dashboard_recurrence),
       can_view_dashboard_warranties: dashMaster && Boolean(levelPerms.can_view_dashboard_warranties),
       can_export_field_visibility: Boolean(levelPerms.can_view_field_visibility) && Boolean(levelPerms.can_export_field_visibility),
+      can_view_checklists: Boolean(levelPerms.can_view_checklists),
+      can_apply_checklists: Boolean(levelPerms.can_view_checklists) && Boolean(levelPerms.can_apply_checklists),
+      can_manage_checklist_templates: Boolean(levelPerms.can_view_checklists) && Boolean(levelPerms.can_manage_checklist_templates),
+      can_approve_checklist_reopen: Boolean(levelPerms.can_view_checklists) && Boolean(levelPerms.can_approve_checklist_reopen),
+      can_export_checklists: Boolean(levelPerms.can_view_checklists) && Boolean(levelPerms.can_export_checklists),
       can_view_catalogs_masters: catMaster,
       ...sanitizedCatPerms,
       can_delete_orders: isOwnerRank ? Boolean(levelPerms.can_delete_orders) : false,
@@ -1425,10 +1503,11 @@
             }`}
           >
             <div class="flex flex-wrap gap-1">
-              {#each MODULAR_PERMISSION_DEFS as def (def.key)}
+              {#each CARD_SUMMARY_PERM_DEFS as def (def.key)}
                 {@const extracted = extractLevelPerms(lvl)}
                 {@const enabled = extracted[def.key]}
                 {@const catSum = def.key === 'can_view_catalogs_masters' && enabled ? formatCatalogLevelSummary(extracted) : null}
+                {@const chkSum = def.key === 'can_view_checklists' && enabled ? formatChecklistLevelSummary(extracted) : null}
                 {@const subCountText =
                   def.key === 'can_view_dashboard' && enabled
                     ? (() => {
@@ -1437,9 +1516,11 @@
                       })()
                     : catSum
                       ? catSum.text
-                      : ''}
+                      : chkSum
+                        ? chkSum.text
+                        : ''}
                 <span
-                  title={catSum ? `${def.desc} · ${catSum.title}` : def.desc}
+                  title={catSum ? `${def.desc} · ${catSum.title}` : chkSum ? `${def.desc} · ${chkSum.title}` : def.desc}
                   class={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                     enabled
                       ? def.group === 'admin'
@@ -1844,7 +1925,67 @@
             {/each}
           </div>
 
-          <!-- 3. Catálogos Maestros (Acceso y Creación / Solo Vista por Pestaña) -->
+          <!-- 3. Checklists e Inspecciones de Técnicos (Acceso y Funciones) -->
+          <div class={`p-2.5 rounded-lg border space-y-2 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_checklists ?? (currentUser.hierarchy_rank >= 50)) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(levelPerms.can_view_checklists)}
+                  disabled={!Boolean(currentUser.permissions?.can_view_checklists ?? (currentUser.hierarchy_rank >= 50)) || Boolean(editingLevel?.is_system)}
+                  onchange={(ev) => toggleChecklistMaster((ev.currentTarget as HTMLInputElement).checked)}
+                  class="accent-[#0080FF]"
+                />
+                <span class="font-semibold text-[11px]">3. Checklists e Inspecciones — Ver módulo e Historial</span>
+              </label>
+              <span class="text-[10px] font-mono text-teal-400 font-semibold">
+                {#if levelPerms.can_view_checklists}
+                  {countEnabledPerms(levelPerms, CHECKLIST_CHILD_PERM_KEYS)}/{CHECKLIST_CHILD_PERM_KEYS.length} funciones activas
+                {:else}
+                  Oculto
+                {/if}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 pl-4">
+              {#each CHECKLIST_PERM_DEFS as chkDef (chkDef.key)}
+                {@const chkCaller = Boolean(currentUser.permissions?.can_view_checklists ?? (currentUser.hierarchy_rank >= 50)) && Boolean(currentUser.permissions?.[chkDef.key] ?? ((chkDef.key === 'can_manage_checklist_templates' || chkDef.key === 'can_approve_checklist_reopen') ? currentUser.hierarchy_rank >= 80 : currentUser.hierarchy_rank >= 50))}
+                <label
+                  title={chkDef.desc}
+                  class={`px-2 py-1.5 rounded border flex items-start gap-1.5 transition-colors ${
+                    levelPerms[chkDef.key] && levelPerms.can_view_checklists
+                      ? isDarkMode
+                        ? 'bg-[#0c1324] border-teal-500/40 text-slate-100'
+                        : 'bg-teal-50/70 border-teal-300 text-slate-900'
+                      : isDarkMode
+                        ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                  } ${!chkCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(levelPerms[chkDef.key]) && Boolean(levelPerms.can_view_checklists)}
+                    disabled={!chkCaller || Boolean(editingLevel?.is_system)}
+                    onchange={(ev) => {
+                      const c = (ev.currentTarget as HTMLInputElement).checked;
+                      levelPerms = {
+                        ...levelPerms,
+                        [chkDef.key]: c,
+                        ...(c ? { can_view_checklists: true } : {}),
+                      };
+                    }}
+                    class="mt-0.5 accent-teal-500"
+                  />
+                  <div class="min-w-0 leading-tight">
+                    <div class="font-semibold text-[11px]">{chkDef.label}</div>
+                    <div class="text-[9px] text-slate-400">{chkDef.desc}</div>
+                  </div>
+                </label>
+              {/each}
+            </div>
+          </div>
+
+          <!-- 4. Catálogos Maestros (Acceso y Creación / Solo Vista por Pestaña) -->
           <div class={`p-2.5 rounded-lg border space-y-2.5 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_catalogs_masters) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
@@ -1855,7 +1996,7 @@
                   onchange={(ev) => toggleCatalogMaster((ev.currentTarget as HTMLInputElement).checked)}
                   class="accent-[#0080FF]"
                 />
-                <span class="font-semibold text-[11px]">3. Catálogos Maestros — Acceso y permisos por pestaña</span>
+                <span class="font-semibold text-[11px]">4. Catálogos Maestros — Acceso y permisos por pestaña</span>
               </label>
               <span class="text-[10px] font-mono text-sky-400 font-semibold">
                 {#if levelPerms.can_view_catalogs_masters}
@@ -1974,7 +2115,7 @@
           <!-- 4. Administración Avanzada y Auditoría -->
           <div class="space-y-1.5">
             <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              4. Administración Exclusiva y Logs
+              5. Administración Exclusiva y Logs
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               {#each ADMIN_EXTRA_DEFS as def (def.key)}

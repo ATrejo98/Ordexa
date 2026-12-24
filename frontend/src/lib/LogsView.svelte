@@ -47,6 +47,7 @@
     { key: 'FUERA_ENSE', label: 'Fuera de Área' },
     { key: 'MAPA', label: 'Mapa' },
     { key: 'TECNICOS', label: 'Técnicos' },
+    { key: 'CHECKLISTS', label: 'Checklists' },
     { key: 'SEGURIDAD', label: 'Seguridad' },
     { key: 'GOBERNANZA', label: 'Gobernanza' },
     { key: 'SESION', label: 'Sesiones' },
@@ -90,6 +91,8 @@
         return 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30';
       case 'TECNICOS':
         return 'bg-cyan-500/15 text-cyan-500 border-cyan-500/30';
+      case 'CHECKLISTS':
+        return 'bg-teal-500/15 text-teal-500 border-teal-500/30';
       case 'SEGURIDAD':
         return 'bg-purple-500/15 text-purple-400 border-purple-500/35';
       case 'GOBERNANZA':

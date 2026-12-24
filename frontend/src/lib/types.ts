@@ -786,6 +786,8 @@ export interface TechnicianDailyAvailability {
   prior_open_sample?: PriorOpenOrderHint[];
 }
 
+export type TechnicianCrewRole = 'LIDER' | 'AUXILIAR';
+
 export interface Technician {
   id: string;
   code: string | null;
@@ -796,6 +798,7 @@ export interface Technician {
   contractor_name: string | null;
   phone: string | null;
   is_active: boolean;
+  crew_role?: TechnicianCrewRole;
   default_category_code?: string | null;
   active_orders_count: number;
   scheduled_active_orders_count?: number;
@@ -1438,6 +1441,7 @@ export type ActiveView =
   | 'import'
   | 'technicians'
   | 'map'
+  | 'checklists'
   | 'logs'
   | 'resources'
   | 'reports'
@@ -1737,6 +1741,11 @@ export interface RolePermissions {
   can_manage_catalog_order_types?: boolean;
   can_view_catalog_mct_statuses?: boolean;
   can_manage_catalog_mct_statuses?: boolean;
+  can_view_checklists?: boolean;
+  can_apply_checklists?: boolean;
+  can_manage_checklist_templates?: boolean;
+  can_approve_checklist_reopen?: boolean;
+  can_export_checklists?: boolean;
   can_view_governance: boolean;
   can_manage_governance?: boolean;
   can_view_activity_logs: boolean;
@@ -2153,6 +2162,321 @@ export interface FieldVisibilityResponse {
   companies_summary: FieldVisibilityCompanySummary[];
   technicians_summary: FieldVisibilityTechSummary[];
   order_types_summary: FieldVisibilityTypeSummary[];
+}
+
+export type ChecklistAnswerState = 'pass' | 'minor' | 'obs' | 'fail' | 'na';
+
+export type ChecklistResultStatus =
+  | 'APROBADO'
+  | 'APROBADO_OBS'
+  | 'BAJO_META'
+  | 'REPROBADO_CRITICO';
+
+export type ChecklistWorkflowStatus = 'EN_CURSO' | 'FINALIZADA' | 'REABIERTA';
+export type ChecklistReopenRequestStatus = 'PENDIENTE' | 'APROBADA' | 'RECHAZADA';
+
+export interface ChecklistItemView {
+  id: string;
+  template_id: string;
+  category_id: string;
+  label: string;
+  points: number;
+  expected_quantity: number;
+  is_critical: boolean;
+  require_photo: boolean;
+  is_active: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChecklistCategoryView {
+  id: string;
+  template_id: string;
+  name: string;
+  sort_order: number;
+  total_points: number;
+  items: ChecklistItemView[];
+}
+
+export interface ChecklistAuditType {
+  id: string;
+  code: string;
+  name: string;
+  color: string;
+  description: string | null;
+  is_active: boolean;
+  sort_order: number;
+  templates_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateChecklistAuditTypeRequest {
+  name: string;
+  code?: string | null;
+  color?: string | null;
+  description?: string | null;
+  is_active?: boolean;
+  sort_order?: number;
+}
+
+export interface UpdateChecklistAuditTypeRequest {
+  name: string;
+  code?: string | null;
+  color?: string | null;
+  description?: string | null;
+  is_active?: boolean;
+  sort_order?: number;
+}
+
+export interface ChecklistTemplateView {
+  id: string;
+  code: string;
+  name: string;
+  audit_type_id: string | null;
+  audit_type_name: string | null;
+  audit_type_color: string | null;
+  category_tag: string;
+  description: string | null;
+  pass_score_pct: number;
+  max_photos: number;
+  allow_na: boolean;
+  track_quantities: boolean;
+  allow_assistants: boolean;
+  is_active: boolean;
+  sort_order: number;
+  total_points: number;
+  active_items_count: number;
+  critical_items_count: number;
+  inspections_count: number;
+  categories: ChecklistCategoryView[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateChecklistTemplateRequest {
+  name: string;
+  audit_type_id?: string | null;
+  category_tag?: string;
+  description?: string | null;
+  pass_score_pct?: number;
+  max_photos?: number;
+  allow_na?: boolean;
+  track_quantities?: boolean;
+  allow_assistants?: boolean;
+  is_active?: boolean;
+  sort_order?: number;
+  starter_category_name?: string | null;
+}
+
+export interface UpdateChecklistTemplateRequest {
+  name: string;
+  audit_type_id?: string | null;
+  category_tag?: string;
+  description?: string | null;
+  pass_score_pct?: number;
+  max_photos?: number;
+  allow_na?: boolean;
+  track_quantities?: boolean;
+  allow_assistants?: boolean;
+  is_active?: boolean;
+  sort_order?: number;
+}
+
+export interface ChecklistAnswerInput {
+  item_id: string;
+  state: ChecklistAnswerState;
+  note?: string | null;
+  actual_quantity?: number | null;
+}
+
+export interface StartChecklistInspectionRequest {
+  template_id: string;
+  technician_id: string;
+  base_id?: string | null;
+  inspection_date?: string;
+  vehicle_plate?: string;
+  assistant_ids?: string[];
+}
+
+export interface CheckExistingInspectionResponse {
+  exists: boolean;
+  existing_id: string | null;
+  workflow_status: ChecklistWorkflowStatus | null;
+  reopen_request_status: ChecklistReopenRequestStatus | null;
+  inspector_name: string | null;
+}
+
+export interface ChecklistPhotoMetaInput {
+  caption?: string | null;
+  item_id?: string | null;
+  original_size_bytes?: number | null;
+}
+
+export interface ChecklistInspectionSummary {
+  id: string;
+  template_id: string | null;
+  template_name: string;
+  template_category_tag: string;
+  audit_type_id?: string | null;
+  audit_type_color?: string | null;
+  track_quantities: boolean;
+  allow_assistants: boolean;
+  pass_score_snapshot: number;
+  technician_id: string;
+  technician_name: string;
+  technician_crew_role?: TechnicianCrewRole;
+  assistants_count: number;
+  assistants_summary?: string | null;
+  base_id: string | null;
+  base_name: string | null;
+  contractor_id: string | null;
+  contractor_name: string | null;
+  inspector_user_id: string | null;
+  inspector_name: string;
+  vehicle_plate: string | null;
+  inspection_date: string;
+  earned_points: number;
+  max_points: number;
+  score_pct: number;
+  result_status: ChecklistResultStatus;
+  workflow_status: ChecklistWorkflowStatus;
+  started_at: string;
+  concluded_at: string | null;
+  concluded_by_name: string | null;
+  reopen_request_status: ChecklistReopenRequestStatus | null;
+  reopen_requested_by_name: string | null;
+  reopen_requested_at: string | null;
+  reopen_request_reason: string | null;
+  reopen_reviewed_by_name: string | null;
+  reopen_reviewed_at: string | null;
+  reopen_review_note: string | null;
+  critical_failed_count: number;
+  minor_count: number;
+  obs_count: number;
+  fail_count: number;
+  pass_count: number;
+  na_count: number;
+  attachments_count: number;
+  general_notes: string | null;
+  created_at: string;
+}
+
+export interface ChecklistInspectionsKpis {
+  total_inspections: number;
+  distinct_technicians: number;
+  avg_score_pct: number;
+  approved_count: number;
+  approved_obs_count: number;
+  below_goal_count: number;
+  critical_fail_count: number;
+  total_attachments: number;
+  in_progress_count: number;
+  pending_reopen_count: number;
+}
+
+export interface ChecklistTechnicianRankingRow {
+  technician_id: string;
+  technician_name: string;
+  base_name: string | null;
+  contractor_name: string | null;
+  inspections_count: number;
+  avg_score_pct: number;
+  approved_count: number;
+  critical_fail_count: number;
+  below_goal_count: number;
+  last_inspection_date: string;
+}
+
+export interface ChecklistInspectionsListResponse {
+  items: ChecklistInspectionSummary[];
+  total_count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  kpis: ChecklistInspectionsKpis;
+  ranking: ChecklistTechnicianRankingRow[];
+}
+
+export interface ChecklistInspectionAnswerView {
+  id: string;
+  category_name: string;
+  item_id: string | null;
+  item_label: string;
+  points_possible: number;
+  points_earned: number;
+  expected_quantity: number | null;
+  actual_quantity: number | null;
+  quantity_diff: number | null;
+  is_critical: boolean;
+  require_photo: boolean;
+  state: ChecklistAnswerState;
+  note: string | null;
+  sort_order: number;
+}
+
+export interface ChecklistCategoryScoreView {
+  category_name: string;
+  earned_points: number;
+  max_points: number;
+  score_pct: number;
+}
+
+export interface ChecklistInspectionLogView {
+  id: string;
+  inspection_id: string;
+  action_type: string;
+  title: string;
+  details: string | null;
+  actor_user_id: string | null;
+  actor_name: string;
+  created_at: string;
+}
+
+export interface ChecklistAttachmentMeta {
+  id: string;
+  item_id: string | null;
+  caption: string | null;
+  mime_type: string;
+  width_px: number;
+  height_px: number;
+  file_size_bytes: number;
+  original_size_bytes: number | null;
+  preview_url: string;
+  created_at: string;
+}
+
+export interface ChecklistInspectionAssistantView {
+  id: string;
+  technician_id: string | null;
+  technician_name: string;
+  crew_role: TechnicianCrewRole | string;
+}
+
+export interface ChecklistInspectionDetail {
+  inspection: ChecklistInspectionSummary;
+  answers: ChecklistInspectionAnswerView[];
+  attachments: ChecklistAttachmentMeta[];
+  assistants: ChecklistInspectionAssistantView[];
+  category_scores: ChecklistCategoryScoreView[];
+  logs: ChecklistInspectionLogView[];
+}
+
+export interface ChecklistInspectionsFilterParams {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  bases?: string[];
+  base_mode?: 'include' | 'exclude';
+  technician_id?: string;
+  contractor_id?: string;
+  audit_type_id?: string;
+  template_id?: string;
+  result_status?: string;
+  workflow_status?: string;
+  date_from?: string;
+  date_to?: string;
 }
 
 

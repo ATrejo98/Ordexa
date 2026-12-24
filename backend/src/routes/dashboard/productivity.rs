@@ -211,6 +211,7 @@ pub async fn get_dashboard_technicians_productivity(
         LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
         WHERE t.is_active = TRUE
+          AND t.crew_role = 'LIDER'
           {}
           {}
           {}

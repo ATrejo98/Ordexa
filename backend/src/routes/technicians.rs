@@ -21,6 +21,28 @@ use crate::models::{
     WorkOrder,
 };
 
+fn normalize_technician_crew_role(raw: Option<&str>) -> Result<String, (StatusCode, String)> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok("LIDER".to_string()),
+        Some(v) => {
+            let up = v.to_ascii_uppercase();
+            if up == "LIDER" || up == "AUXILIAR" {
+                Ok(up)
+            } else {
+                Err((
+                    StatusCode::BAD_REQUEST,
+                    "Rol de técnico inválido. Usa 'LIDER' o 'AUXILIAR'.".to_string(),
+                ))
+            }
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct ListTechniciansQuery {
+    pub include_assistants: Option<bool>,
+}
+
 fn build_technician_wo_scope(auth_user: &AuthenticatedUser) -> String {
     format!(
         "{} {}",
@@ -40,6 +62,7 @@ fn build_updated_technician_sql(updated_cte_sql: &str, auth_user: &Authenticated
         SELECT 
             u.id, u.code, u.full_name, u.base_id, b.name AS base_name,
             u.contractor_id, c.name AS contractor_name, u.phone, u.is_active,
+            u.crew_role,
             u.default_category_code,
             COALESCE(
                 (SELECT COUNT(*) 
@@ -90,9 +113,16 @@ fn build_updated_technician_sql(updated_cte_sql: &str, auth_user: &Authenticated
 pub async fn list_technicians(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(auth_user): Extension<AuthenticatedUser>,
+    Query(query): Query<ListTechniciansQuery>,
 ) -> Result<Json<Vec<Technician>>, (StatusCode, String)> {
     let pool = crate::db::require_pool(&pool)?;
 
+    let include_assistants = query.include_assistants.unwrap_or(false);
+    let crew_role_filter = if include_assistants {
+        ""
+    } else {
+        "AND t.crew_role = 'LIDER'"
+    };
     let tech_scope = auth_user.sql_base_scope_clause("t.base_id");
     let wo_scope = build_technician_wo_scope(&auth_user);
     let query_str = format!(
@@ -148,6 +178,7 @@ pub async fn list_technicians(
             c.name AS contractor_name,
             t.phone,
             t.is_active,
+            t.crew_role,
             t.default_category_code,
             (COALESCE(sa.active_cnt, 0) + COALESCE(ja.active_cnt, 0))::BIGINT AS active_orders_count,
             COALESCE(sa.scheduled_active_cnt, 0)::BIGINT AS scheduled_active_orders_count,
@@ -160,9 +191,10 @@ pub async fn list_technicians(
         LEFT JOIN contractors c ON c.id = t.contractor_id
         LEFT JOIN sched_agg sa ON sa.tech_id = t.id
         LEFT JOIN jireh_agg ja ON ja.tech_id = t.id
-        WHERE t.is_active = TRUE {}
-        ORDER BY total_orders_count DESC, t.full_name ASC
+        WHERE t.is_active = TRUE {} {}
+        ORDER BY CASE WHEN t.crew_role = 'LIDER' THEN 0 ELSE 1 END ASC, total_orders_count DESC, t.full_name ASC
         "#,
+        crew_role_filter,
         tech_scope
     );
 
@@ -241,6 +273,7 @@ pub async fn create_technician(
         return Err((StatusCode::BAD_REQUEST, format!("Ya existe un técnico registrado con el nombre '{}'.", name)));
     }
 
+    let crew_role = normalize_technician_crew_role(payload.crew_role.as_deref())?;
     let default_cat = payload
         .default_category_code
         .as_deref()
@@ -252,13 +285,14 @@ pub async fn create_technician(
     let new_tech = sqlx::query_as::<_, Technician>(
         r#"
         WITH inserted AS (
-            INSERT INTO technicians (code, full_name, base_id, contractor_id, phone, default_category_code, is_active)
-            VALUES ($1, $2, $3, $4, $5, $6, TRUE)
-            RETURNING id, code, full_name, base_id, contractor_id, phone, default_category_code, is_active, created_at, updated_at
+            INSERT INTO technicians (code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, created_at, updated_at
         )
         SELECT 
             i.id, i.code, i.full_name, i.base_id, b.name AS base_name,
             i.contractor_id, c.name AS contractor_name, i.phone, i.is_active,
+            i.crew_role,
             i.default_category_code,
             0::int8 AS active_orders_count,
             0::int8 AS scheduled_active_orders_count,
@@ -275,14 +309,16 @@ pub async fn create_technician(
     .bind(payload.base_id)
     .bind(contractor_id)
     .bind(payload.phone)
+    .bind(&crew_role)
     .bind(default_cat)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err_with_conflict("create_technician", "Ya existe un técnico con ese DNI o nombre", e))?;
 
     let details = format!(
-        "Se registró el técnico '{}' (DNI {}) en base '{}'.",
+        "Se registró el técnico '{}' (Rol {}, DNI {}) en base '{}'.",
         new_tech.full_name,
+        new_tech.crew_role,
         new_tech.code.as_deref().unwrap_or("N/A"),
         new_tech.base_name.as_deref().unwrap_or("Sin Base Asignada")
     );
@@ -302,6 +338,7 @@ pub async fn create_technician(
                 "full_name": &new_tech.full_name,
                 "base_id": new_tech.base_id,
                 "contractor_id": new_tech.contractor_id,
+                "crew_role": &new_tech.crew_role,
             })),
             ..Default::default()
         },
@@ -429,8 +466,8 @@ pub async fn update_technician(
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
-    let before_tech = sqlx::query_as::<_, (Option<String>, String, Option<Uuid>, Option<Uuid>, Option<String>)>(
-        "SELECT code, full_name, base_id, contractor_id, default_category_code FROM technicians WHERE id = $1"
+    let before_tech = sqlx::query_as::<_, (Option<String>, String, Option<Uuid>, Option<Uuid>, Option<String>, String)>(
+        "SELECT code, full_name, base_id, contractor_id, default_category_code, crew_role FROM technicians WHERE id = $1"
     )
     .bind(id)
     .fetch_optional(pool.as_ref())
@@ -504,6 +541,11 @@ pub async fn update_technician(
         .map(|s| s.trim().to_uppercase())
         .filter(|s| !s.is_empty());
 
+    let crew_role = match payload.crew_role.as_deref() {
+        Some(raw) => normalize_technician_crew_role(Some(raw))?,
+        None => before_tech.5.clone(),
+    };
+
     let mut tx = pool.begin().await.map_err(|e| crate::errors::db_err("update_technician begin tx", e))?;
 
     // Actualizar técnico
@@ -516,9 +558,10 @@ pub async fn update_technician(
                 base_id = CASE WHEN $4 THEN NULL ELSE COALESCE($5, base_id) END,
                 phone = COALESCE($6, phone),
                 default_category_code = $7,
+                crew_role = $8,
                 updated_at = NOW()
-            WHERE id = $8
-            RETURNING id, code, full_name, base_id, contractor_id, phone, default_category_code, is_active, created_at, updated_at
+            WHERE id = $9
+            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, created_at, updated_at
         "#,
         &auth_user,
     );
@@ -530,12 +573,16 @@ pub async fn update_technician(
         .bind(payload.base_id)
         .bind(payload.phone)
         .bind(default_cat)
+        .bind(&crew_role)
         .bind(id)
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err_with_conflict("update_technician", "Ya existe un técnico con ese DNI o nombre", e))?;
 
-    let details = format!("Se actualizaron los datos del técnico '{}' (DNI {:?}).", updated_tech.full_name, updated_tech.code);
+    let details = format!(
+        "Se actualizaron los datos del técnico '{}' (Rol {}, DNI {:?}).",
+        updated_tech.full_name, updated_tech.crew_role, updated_tech.code
+    );
     crate::audit::log_actor_event_tx(
         &mut tx,
         &auth_user,
@@ -552,6 +599,7 @@ pub async fn update_technician(
                 "base_id": before_tech.2,
                 "contractor_id": before_tech.3,
                 "default_category_code": &before_tech.4,
+                "crew_role": &before_tech.5,
             })),
             after_data: Some(serde_json::json!({
                 "code": &updated_tech.code,
@@ -559,6 +607,7 @@ pub async fn update_technician(
                 "base_id": updated_tech.base_id,
                 "contractor_id": updated_tech.contractor_id,
                 "default_category_code": &updated_tech.default_category_code,
+                "crew_role": &updated_tech.crew_role,
             })),
             ..Default::default()
         },
@@ -605,7 +654,7 @@ pub async fn unlink_technician_base(
             SET base_id = NULL,
                 updated_at = NOW()
             WHERE id = $1
-            RETURNING id, code, full_name, base_id, contractor_id, phone, default_category_code, is_active, created_at, updated_at
+            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, created_at, updated_at
         "#,
         &auth_user,
     );
@@ -1038,6 +1087,7 @@ pub async fn get_technicians_realtime_tracking(
             LEFT JOIN bases b ON b.id = t.base_id
             LEFT JOIN contractors c ON c.id = t.contractor_id
             WHERE t.is_active = TRUE
+              AND t.crew_role = 'LIDER'
               AND ($3::text IS NULL OR (t.full_name ILIKE $3 OR t.code ILIKE $3))
               {}
               {}
@@ -1530,6 +1580,7 @@ async fn query_technicians_daily_availability(
         LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
         WHERE t.is_active = TRUE
+          AND t.crew_role = 'LIDER'
           AND ($1::uuid IS NULL OR t.id = $1)
           {}
         ORDER BY t.full_name ASC
@@ -2032,4 +2083,18 @@ pub async fn set_technician_daily_role(
         .pop()
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado".to_string()))
         .map(Json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_technician_crew_role;
+
+    #[test]
+    fn normalizes_technician_crew_role_strictly() {
+        assert_eq!(normalize_technician_crew_role(None).unwrap(), "LIDER");
+        assert_eq!(normalize_technician_crew_role(Some("  ")).unwrap(), "LIDER");
+        assert_eq!(normalize_technician_crew_role(Some("lider")).unwrap(), "LIDER");
+        assert_eq!(normalize_technician_crew_role(Some(" auxiliar ")).unwrap(), "AUXILIAR");
+        assert!(normalize_technician_crew_role(Some("SUPERVISOR")).is_err());
+    }
 }

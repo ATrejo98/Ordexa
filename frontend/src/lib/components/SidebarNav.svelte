@@ -523,6 +523,109 @@
           {/if}
         </div>
 
+        <!-- 2B. CHECKLISTS E INSPECCIONES DE TÉCNICOS -->
+        {#if appSession.canViewChecklists}
+          <div class="space-y-1.5">
+            <button
+              type="button"
+              onclick={() => {
+                if (isCompactSidebar) {
+                  appSession.activeView = 'checklists';
+                  appSession.checklistSubtab = appSession.getFirstAllowedChecklistSubtab();
+                  catalogsStore.loadTechnicians();
+                  appSession.closeMobileSidebar();
+                } else if (appSession.activeView !== 'checklists') {
+                  appSession.activeView = 'checklists';
+                  appSession.checklistSubtab = appSession.getFirstAllowedChecklistSubtab();
+                  appSession.isChecklistsExpanded = true;
+                  catalogsStore.loadTechnicians();
+                } else {
+                  appSession.isChecklistsExpanded = !appSession.isChecklistsExpanded;
+                }
+              }}
+              title="Inspecciones y Checklists de Técnicos"
+              class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
+                isCompactSidebar && appSession.activeView === 'checklists'
+                  ? 'bg-[#0080FF] text-white font-semibold'
+                  : appSession.activeView === 'checklists'
+                    ? appSession.isDarkMode
+                      ? 'text-white font-semibold hover:bg-white/[0.06]'
+                      : 'text-slate-900 font-semibold hover:bg-slate-100'
+                    : appSession.isDarkMode
+                      ? 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <div class="flex items-center gap-3 min-w-0">
+                <svg class={`w-4 h-4 flex-shrink-0 ${appSession.activeView === 'checklists' ? 'text-[#0080FF]' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                </svg>
+                {#if !isCompactSidebar}
+                  <span class="truncate text-left">Inspecciones y Checklists</span>
+                {/if}
+              </div>
+              {#if !isCompactSidebar}
+                <svg class={`w-3.5 h-3.5 flex-shrink-0 opacity-70 transition-transform duration-150 ${appSession.isChecklistsExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path>
+                </svg>
+              {/if}
+            </button>
+
+            {#if !isCompactSidebar && appSession.isChecklistsExpanded}
+              <div class={`ml-4 pl-3 border-l space-y-1.5 py-1 ${appSession.isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
+                {#if appSession.canApplyChecklists}
+                  <button
+                    type="button"
+                    onclick={() => { appSession.activeView = 'checklists'; appSession.checklistSubtab = 'apply'; catalogsStore.loadTechnicians(); appSession.closeMobileSidebar(); }}
+                    class={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                      appSession.activeView === 'checklists' && appSession.checklistSubtab === 'apply'
+                        ? 'bg-[#0080FF] text-white font-semibold'
+                        : appSession.isDarkMode
+                          ? 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                    <span class="truncate">Aplicar en Campo</span>
+                  </button>
+                {/if}
+
+                <button
+                  type="button"
+                  onclick={() => { appSession.activeView = 'checklists'; appSession.checklistSubtab = 'history'; catalogsStore.loadTechnicians(); appSession.closeMobileSidebar(); }}
+                  class={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                    appSession.activeView === 'checklists' && appSession.checklistSubtab === 'history'
+                      ? 'bg-[#0080FF] text-white font-semibold'
+                      : appSession.isDarkMode
+                        ? 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                  <span class="truncate">Historial y Ranking</span>
+                </button>
+
+                {#if appSession.canManageChecklistTemplates}
+                  <button
+                    type="button"
+                    onclick={() => { appSession.activeView = 'checklists'; appSession.checklistSubtab = 'config'; appSession.closeMobileSidebar(); }}
+                    class={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                      appSession.activeView === 'checklists' && appSession.checklistSubtab === 'config'
+                        ? 'bg-[#0080FF] text-white font-semibold'
+                        : appSession.isDarkMode
+                          ? 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+                    <span class="truncate">Plantillas y Puntajes</span>
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
+
         <!-- 3. INGESTIÓN Y SOLICITUDES -->
         {#if appSession.canViewImport || appSession.canMoveOutOfEnse}
           <button 

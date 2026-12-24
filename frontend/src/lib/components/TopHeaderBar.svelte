@@ -189,6 +189,7 @@
           {:else if appSession.activeView === 'field_visibility'} Centro de Control · Visibilidad en Campo
           {:else if appSession.activeView === 'dashboard'} Dashboard Estadístico
           {:else if appSession.activeView === 'map'} Centro de Control · Mapa de Cobertura
+          {:else if appSession.activeView === 'checklists'} Inspecciones y Checklists
           {:else if appSession.activeView === 'import'} Ingestión y Solicitudes
           {:else if appSession.activeView === 'catalogs'} {appSession.adminScope === 'masters' ? 'Configuraciones Admin · Catálogos Maestros' : 'Configuraciones Admin · Gobernanza e Integraciones'}
           {:else if appSession.activeView === 'logs'} Logs de Actividad del Sistema · Auditoría SmartOLT

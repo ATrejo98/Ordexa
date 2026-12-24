@@ -113,6 +113,14 @@ import type {
   BackupRestoreResponse,
   FieldVisibilityFilterParams,
   FieldVisibilityResponse,
+  ChecklistTemplateView,
+  CreateChecklistTemplateRequest,
+  UpdateChecklistTemplateRequest,
+  ChecklistInspectionsFilterParams,
+  ChecklistInspectionsListResponse,
+  ChecklistInspectionDetail,
+  ChecklistAnswerInput,
+  ChecklistPhotoMetaInput,
 } from './types';
 
 const BASE_URL = '/api';
@@ -302,7 +310,9 @@ function isHeavyUploadUrl(urlStr: string): boolean {
     urlStr.includes('/sectors/import-docs-kml') ||
     urlStr.includes('/systems/detect-headers') ||
     urlStr.includes('/settings/backup/') ||
-    urlStr.includes('/dashboard/export-excel')
+    urlStr.includes('/dashboard/export-excel') ||
+    urlStr.includes('/checklists/inspections') ||
+    urlStr.includes('/checklists/export-excel')
   );
 }
 
@@ -1192,8 +1202,11 @@ export async function updateDashboardSettings(payload: UpdateDashboardSettingsRe
 
 
 
-export async function fetchTechnicians(): Promise<Technician[]> {
-  const res = await fetch(`${BASE_URL}/technicians`, undefined, 'Error al obtener técnicos');
+export async function fetchTechnicians(options?: {
+  includeAssistants?: boolean;
+}): Promise<Technician[]> {
+  const qs = options?.includeAssistants ? '?include_assistants=true' : '';
+  const res = await fetch(`${BASE_URL}/technicians${qs}`, undefined, 'Error al obtener técnicos');
   return res.json();
 }
 
@@ -1206,6 +1219,7 @@ export async function createTechnician(data: {
   base_id?: string | null;
   contractor_id?: string;
   phone?: string;
+  crew_role?: import('./types').TechnicianCrewRole;
   default_category_code?: string | null;
 }): Promise<Technician> {
   const res = await fetch(`${BASE_URL}/technicians`, {
@@ -1241,6 +1255,7 @@ export async function updateTechnician(
     base_id?: string | null;
     clear_base?: boolean;
     phone?: string;
+    crew_role?: import('./types').TechnicianCrewRole;
     default_category_code?: string | null;
   }
 ): Promise<Technician> {
@@ -3181,6 +3196,439 @@ export async function restoreStateBackupFile(payload: {
     }
   );
   return res.json();
+}
+
+// === MÓDULO DE CHECKLISTS E INSPECCIONES DE TÉCNICOS ===
+
+export async function fetchChecklistAuditTypes(
+  includeInactive = false
+): Promise<import('./types').ChecklistAuditType[]> {
+  const qs = includeInactive ? '?include_inactive=true' : '';
+  const res = await fetch(
+    `${BASE_URL}/checklists/audit-types${qs}`,
+    undefined,
+    'Error cargando tipos de auditoría de checklists'
+  );
+  return res.json();
+}
+
+export async function createChecklistAuditType(
+  payload: import('./types').CreateChecklistAuditTypeRequest
+): Promise<import('./types').ChecklistAuditType> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/audit-types`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error creando tipo de auditoría'
+  );
+  return res.json();
+}
+
+export async function updateChecklistAuditType(
+  id: string,
+  payload: import('./types').UpdateChecklistAuditTypeRequest
+): Promise<import('./types').ChecklistAuditType> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/audit-types/${id}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error actualizando tipo de auditoría'
+  );
+  return res.json();
+}
+
+export async function deleteChecklistAuditType(
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/audit-types/${id}`,
+    { method: 'DELETE' },
+    'Error eliminando tipo de auditoría'
+  );
+  return res.json();
+}
+
+export async function fetchChecklistTemplates(includeInactive = false): Promise<ChecklistTemplateView[]> {
+  const qs = includeInactive ? '?include_inactive=true' : '';
+  const res = await fetch(
+    `${BASE_URL}/checklists/templates${qs}`,
+    undefined,
+    'Error cargando plantillas de checklists'
+  );
+  return res.json();
+}
+
+export async function createChecklistTemplate(
+  payload: CreateChecklistTemplateRequest
+): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/templates`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error creando plantilla de checklist'
+  );
+  return res.json();
+}
+
+export async function updateChecklistTemplate(
+  id: string,
+  payload: UpdateChecklistTemplateRequest
+): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/templates/${id}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error actualizando plantilla de checklist'
+  );
+  return res.json();
+}
+
+export async function deleteChecklistTemplate(id: string): Promise<{ deleted: boolean; id: string }> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/templates/${id}`,
+    { method: 'DELETE' },
+    'Error eliminando plantilla de checklist'
+  );
+  return res.json();
+}
+
+export async function createChecklistCategory(
+  templateId: string,
+  payload: { name: string; sort_order?: number }
+): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/templates/${templateId}/categories`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error agregando categoría al checklist'
+  );
+  return res.json();
+}
+
+export async function updateChecklistCategory(
+  id: string,
+  payload: { name: string; sort_order?: number }
+): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/categories/${id}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error actualizando categoría del checklist'
+  );
+  return res.json();
+}
+
+export async function deleteChecklistCategory(id: string): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/categories/${id}`,
+    { method: 'DELETE' },
+    'Error eliminando categoría del checklist'
+  );
+  return res.json();
+}
+
+export async function createChecklistItem(
+  categoryId: string,
+  payload: {
+    label: string;
+    points?: number;
+    expected_quantity?: number;
+    is_critical?: boolean;
+    require_photo?: boolean;
+    is_active?: boolean;
+    sort_order?: number;
+  }
+): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/categories/${categoryId}/items`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error agregando ítem al checklist'
+  );
+  return res.json();
+}
+
+export async function updateChecklistItem(
+  id: string,
+  payload: {
+    label: string;
+    points?: number;
+    expected_quantity?: number;
+    is_critical?: boolean;
+    require_photo?: boolean;
+    is_active?: boolean;
+    sort_order?: number;
+  }
+): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/items/${id}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error actualizando ítem del checklist'
+  );
+  return res.json();
+}
+
+export async function deleteChecklistItem(id: string): Promise<ChecklistTemplateView> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/items/${id}`,
+    { method: 'DELETE' },
+    'Error eliminando ítem del checklist'
+  );
+  return res.json();
+}
+
+function buildChecklistQueryString(params?: ChecklistInspectionsFilterParams): string {
+  const q = new URLSearchParams();
+  if (!params) return '';
+  if (params.page) q.set('page', String(params.page));
+  if (params.page_size) q.set('page_size', String(params.page_size));
+  if (params.search?.trim()) q.set('search', params.search.trim());
+  if (params.bases && params.bases.length > 0) {
+    q.set('bases', params.bases.join(','));
+    if (params.base_mode) q.set('base_mode', params.base_mode);
+  }
+  if (params.technician_id) q.set('technician_id', params.technician_id);
+  if (params.contractor_id) q.set('contractor_id', params.contractor_id);
+  if (params.audit_type_id) q.set('audit_type_id', params.audit_type_id);
+  if (params.template_id) q.set('template_id', params.template_id);
+  if (params.result_status) q.set('result_status', params.result_status);
+  if (params.workflow_status) q.set('workflow_status', params.workflow_status);
+  if (params.date_from) q.set('date_from', params.date_from);
+  if (params.date_to) q.set('date_to', params.date_to);
+  const str = q.toString();
+  return str ? `?${str}` : '';
+}
+
+export async function fetchChecklistInspections(
+  params?: ChecklistInspectionsFilterParams
+): Promise<ChecklistInspectionsListResponse> {
+  const qs = buildChecklistQueryString(params);
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections${qs}`,
+    undefined,
+    'Error cargando historial de checklists'
+  );
+  return res.json();
+}
+
+export async function checkExistingChecklistInspection(params: {
+  template_id: string;
+  technician_id: string;
+  inspection_date?: string;
+}): Promise<import('./types').CheckExistingInspectionResponse> {
+  const q = new URLSearchParams();
+  q.set('template_id', params.template_id);
+  q.set('technician_id', params.technician_id);
+  if (params.inspection_date) q.set('inspection_date', params.inspection_date);
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections/check-existing?${q.toString()}`,
+    undefined,
+    'Error verificando auditoría existente'
+  );
+  return res.json();
+}
+
+export async function startChecklistInspection(
+  payload: import('./types').StartChecklistInspectionRequest
+): Promise<ChecklistInspectionDetail> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections/start`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error iniciando auditoría de checklist'
+  );
+  return res.json();
+}
+
+export async function saveChecklistInspection(
+  id: string,
+  payload: {
+    vehicle_plate?: string;
+    general_notes?: string;
+    assistant_ids?: string[];
+    answers: ChecklistAnswerInput[];
+    photos: Array<{ blob: Blob; filename: string; meta: ChecklistPhotoMetaInput }>;
+    removed_attachment_ids?: string[];
+    attachment_item_updates?: Array<{ attachment_id: string; item_id: string | null }>;
+    conclude: boolean;
+  }
+): Promise<ChecklistInspectionDetail> {
+  const formData = new FormData();
+  formData.append(
+    'payload',
+    JSON.stringify({
+      vehicle_plate: payload.vehicle_plate !== undefined ? payload.vehicle_plate : undefined,
+      general_notes: payload.general_notes || undefined,
+      assistant_ids: payload.assistant_ids,
+      answers: payload.answers,
+      photo_meta: payload.photos.map((p) => p.meta),
+      removed_attachment_ids: payload.removed_attachment_ids || [],
+      attachment_item_updates: payload.attachment_item_updates || [],
+      conclude: payload.conclude,
+    })
+  );
+  for (const p of payload.photos) {
+    formData.append('photos', p.blob, p.filename);
+  }
+  const res = await executeResilientFetch(
+    `${BASE_URL}/checklists/inspections/${id}/save`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    { errorFallback: 'Error guardando auditoría de checklist' }
+  );
+  return res.json();
+}
+
+export async function requestChecklistReopen(
+  id: string,
+  reason: string
+): Promise<ChecklistInspectionDetail> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections/${id}/request-reopen`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    },
+    'Error enviando solicitud de reapertura'
+  );
+  return res.json();
+}
+
+export async function reviewChecklistReopen(
+  id: string,
+  payload: { decision: 'APPROVE' | 'REJECT'; note?: string }
+): Promise<ChecklistInspectionDetail> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections/${id}/review-reopen`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error procesando autorización de reapertura'
+  );
+  return res.json();
+}
+
+export async function createChecklistInspection(payload: {
+  template_id: string;
+  technician_id: string;
+  base_id?: string | null;
+  inspection_date?: string;
+  general_notes?: string;
+  answers: ChecklistAnswerInput[];
+  photos: Array<{ blob: Blob; filename: string; meta: ChecklistPhotoMetaInput }>;
+}): Promise<ChecklistInspectionDetail> {
+  const formData = new FormData();
+  formData.append(
+    'payload',
+    JSON.stringify({
+      template_id: payload.template_id,
+      technician_id: payload.technician_id,
+      base_id: payload.base_id || undefined,
+      inspection_date: payload.inspection_date || undefined,
+      general_notes: payload.general_notes || undefined,
+      answers: payload.answers,
+      photo_meta: payload.photos.map((p) => p.meta),
+    })
+  );
+  for (const p of payload.photos) {
+    formData.append('photos', p.blob, p.filename);
+  }
+  const res = await executeResilientFetch(
+    `${BASE_URL}/checklists/inspections`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    { errorFallback: 'Error guardando inspección de checklist' }
+  );
+  return res.json();
+}
+
+export async function fetchChecklistInspectionDetail(id: string): Promise<ChecklistInspectionDetail> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections/${id}`,
+    undefined,
+    'Error cargando detalle de inspección'
+  );
+  return res.json();
+}
+
+export async function deleteChecklistInspection(
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections/${id}`,
+    { method: 'DELETE' },
+    'Error eliminando inspección de checklist'
+  );
+  return res.json();
+}
+
+async function downloadChecklistExcelUrl(
+  url: string,
+  fallbackFilename: string,
+  errorFallback: string
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await executeResilientFetch(url, { method: 'GET' }, { errorFallback });
+  const disp = res.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || fallbackFilename;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function exportChecklistsExcel(
+  params?: ChecklistInspectionsFilterParams
+): Promise<{ blob: Blob; filename: string }> {
+  const qs = buildChecklistQueryString(params);
+  return downloadChecklistExcelUrl(
+    `${BASE_URL}/checklists/export-excel${qs}`,
+    `ORDEXA_Checklists_${new Date().toISOString().slice(0, 10)}.xlsx`,
+    'Error generando reporte Excel de Checklists'
+  );
+}
+
+export async function exportIndividualChecklistExcel(
+  id: string
+): Promise<{ blob: Blob; filename: string }> {
+  return downloadChecklistExcelUrl(
+    `${BASE_URL}/checklists/inspections/${id}/export-excel`,
+    `ORDEXA_Ficha_${new Date().toISOString().slice(0, 10)}.xlsx`,
+    'Error generando Ficha Excel de Auditoría'
+  );
 }
 
 

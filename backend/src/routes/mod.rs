@@ -2,6 +2,7 @@ mod auth;
 mod backup;
 mod bases;
 mod branding;
+mod checklists;
 mod companies;
 mod dashboard;
 mod filters;
@@ -33,6 +34,7 @@ pub const GLOBAL_JSON_BODY_LIMIT: usize = 4 * 1024 * 1024; // 4 MiB por defecto
 pub const BULK_COMMIT_BODY_LIMIT: usize = 32 * 1024 * 1024; // 32 MiB lotes JSON importación
 pub const MULTIPART_UPLOAD_BODY_LIMIT: usize = 150 * 1024 * 1024; // 150 MiB carga Excel/KML
 pub const BRAND_LOGO_UPLOAD_BODY_LIMIT: usize = 6 * 1024 * 1024; // 6 MiB carga logo + variantes PWA
+pub const CHECKLIST_INSPECTION_UPLOAD_BODY_LIMIT: usize = 40 * 1024 * 1024; // 40 MiB inspección + hasta 30 fotos WebP/JPEG
 pub const BACKUP_STATE_UPLOAD_BODY_LIMIT: usize = 100 * 1024 * 1024; // 100 MiB respaldo portátil ZIP
 
 pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> Router {
@@ -196,6 +198,81 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/dashboard/orders-drilldown", get(dashboard::get_orders_drilldown))
         .route("/api/dashboard/customer-recurrence", get(dashboard::get_dashboard_customer_recurrence))
         .route("/api/dashboard/export-excel", get(dashboard::export_dashboard_excel))
+        .route(
+            "/api/checklists/audit-types",
+            get(checklists::list_audit_types).post(checklists::create_audit_type),
+        )
+        .route(
+            "/api/checklists/audit-types/{id}",
+            put(checklists::update_audit_type).delete(checklists::delete_audit_type),
+        )
+        .route(
+            "/api/checklists/templates",
+            get(checklists::list_templates).post(checklists::create_template),
+        )
+        .route(
+            "/api/checklists/templates/{id}",
+            put(checklists::update_template).delete(checklists::delete_template),
+        )
+        .route(
+            "/api/checklists/templates/{id}/categories",
+            post(checklists::create_category),
+        )
+        .route(
+            "/api/checklists/categories/{id}",
+            put(checklists::update_category).delete(checklists::delete_category),
+        )
+        .route(
+            "/api/checklists/categories/{id}/items",
+            post(checklists::create_item),
+        )
+        .route(
+            "/api/checklists/items/{id}",
+            put(checklists::update_item).delete(checklists::delete_item),
+        )
+        .route(
+            "/api/checklists/inspections",
+            get(checklists::list_inspections)
+                .post(checklists::create_inspection)
+                .layer(DefaultBodyLimit::max(CHECKLIST_INSPECTION_UPLOAD_BODY_LIMIT)),
+        )
+        .route(
+            "/api/checklists/inspections/check-existing",
+            get(checklists::check_existing_inspection),
+        )
+        .route(
+            "/api/checklists/inspections/start",
+            post(checklists::start_inspection),
+        )
+        .route(
+            "/api/checklists/inspections/{id}",
+            get(checklists::get_inspection_detail).delete(checklists::delete_inspection),
+        )
+        .route(
+            "/api/checklists/inspections/{id}/save",
+            post(checklists::save_inspection)
+                .layer(DefaultBodyLimit::max(CHECKLIST_INSPECTION_UPLOAD_BODY_LIMIT)),
+        )
+        .route(
+            "/api/checklists/inspections/{id}/request-reopen",
+            post(checklists::request_reopen_inspection),
+        )
+        .route(
+            "/api/checklists/inspections/{id}/review-reopen",
+            post(checklists::review_reopen_inspection),
+        )
+        .route(
+            "/api/checklists/inspections/{id}/export-excel",
+            get(checklists::export_inspection_excel),
+        )
+        .route(
+            "/api/checklists/attachments/{id}",
+            get(checklists::get_attachment_image),
+        )
+        .route(
+            "/api/checklists/export-excel",
+            get(checklists::export_checklists_excel),
+        )
         .route("/api/settings/sla", get(settings::get_sla_settings).put(settings::update_sla_settings))
         .route("/api/settings/dashboard", get(settings::get_dashboard_settings).put(settings::update_dashboard_settings))
         .route("/api/settings/operational-reset", post(settings::execute_operational_reset))

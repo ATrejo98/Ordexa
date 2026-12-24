@@ -154,7 +154,10 @@ export class CatalogsStore {
   // === SHARED OPERATIONAL CATALOGS ===
   bases = $state<Base[]>([]);
   sectors = $state<Sector[]>([]);
-  technicians = $state<Technician[]>([]);
+  allTechnicians = $state<Technician[]>([]);
+  technicians = $derived(this.allTechnicians.filter((t) => t.crew_role !== 'AUXILIAR'));
+  leadersCount = $derived(this.allTechnicians.filter((t) => t.crew_role !== 'AUXILIAR').length);
+  auxiliariesCount = $derived(this.allTechnicians.filter((t) => t.crew_role === 'AUXILIAR').length);
   companies = $state<Company[]>([]);
   statuses = $state<MctTrackingStatus[]>([]);
   jantrarStatuses = $state<JantrarOrderStatus[]>([]);
@@ -328,6 +331,7 @@ export class CatalogsStore {
   newTechCode = $state<string>('');
   newTechCompanyId = $state<string>('');
   newTechBaseId = $state<string>('');
+  newTechCrewRole = $state<'LIDER' | 'AUXILIAR'>('LIDER');
   newTechDefaultCategory = $state<string>('');
   isSavingTech = $state<boolean>(false);
 
@@ -336,10 +340,12 @@ export class CatalogsStore {
   editTechDni = $state<string>('');
   editTechCompanyId = $state<string>('');
   editTechBaseId = $state<string>('');
+  editTechCrewRole = $state<'LIDER' | 'AUXILIAR'>('LIDER');
   editTechDefaultCategory = $state<string>('');
   isUpdatingTech = $state<boolean>(false);
 
   techCatalogSearch = $state<string>('');
+  techCatalogRoleFilter = $state<'ALL' | 'LIDER' | 'AUXILIAR'>('ALL');
   techCatalogBaseFilter = $state<Set<string>>(new Set());
   techCatalogBaseMode = $state<'include' | 'exclude'>('include');
   techCatalogCompanyFilter = $state<Set<string>>(new Set());
@@ -569,7 +575,11 @@ export class CatalogsStore {
     this.technicians.filter((t) => !this.linkedCatalogTechIds.has(t.id))
   );
   filteredTechniciansForAdmin = $derived(
-    this.technicians.filter((t) => {
+    this.allTechnicians.filter((t) => {
+      const role = t.crew_role === 'AUXILIAR' ? 'AUXILIAR' : 'LIDER';
+      if (this.techCatalogRoleFilter !== 'ALL' && role !== this.techCatalogRoleFilter) {
+        return false;
+      }
       const q = this.techCatalogSearch.trim().toLowerCase();
       if (q) {
         const matchName = t.full_name.toLowerCase().includes(q);
@@ -817,7 +827,7 @@ export class CatalogsStore {
     this.categoriesSummary = [];
     this.companies = [];
     this.sectors = [];
-    this.technicians = [];
+    this.allTechnicians = [];
     this.systems = [];
     this.targetFields = [];
     this.selectedSystemForMapping = null;
@@ -844,6 +854,7 @@ export class CatalogsStore {
 
   resetTechCatalogFilters = (): void => {
     this.techCatalogSearch = '';
+    this.techCatalogRoleFilter = 'ALL';
     this.techCatalogBaseFilter = new Set();
     this.techCatalogBaseMode = 'include';
     this.techCatalogCompanyFilter = new Set();
@@ -1888,9 +1899,9 @@ export class CatalogsStore {
 
   loadTechnicians = async (): Promise<void> => {
     try {
-      const list = await fetchTechnicians();
+      const list = await fetchTechnicians({ includeAssistants: true });
       list.sort((a, b) => a.full_name.localeCompare(b.full_name, 'es', { sensitivity: 'base' }));
-      this.technicians = list;
+      this.allTechnicians = list;
     } catch (e: any) {
       logStoreLoadError('Error al cargar técnicos:', e);
     }
@@ -1934,12 +1945,14 @@ export class CatalogsStore {
         code: this.newTechCode.trim().toUpperCase(),
         base_id: selectedBaseId,
         contractor_id: this.newTechCompanyId,
-        default_category_code: this.newTechDefaultCategory || null,
+        crew_role: this.newTechCrewRole,
+        default_category_code: this.newTechCrewRole === 'LIDER' ? (this.newTechDefaultCategory || null) : null,
       });
       const createdTech = this.newTechName.trim().toUpperCase();
       this.newTechName = '';
       this.newTechCode = '';
       this.newTechBaseId = '';
+      this.newTechCrewRole = 'LIDER';
       this.newTechDefaultCategory = '';
       await this.loadTechnicians();
       await this.loadBases();
@@ -1963,6 +1976,7 @@ export class CatalogsStore {
     this.editTechDni = tech.code || '';
     this.editTechCompanyId = tech.contractor_id || this.companies[0]?.id || '';
     this.editTechBaseId = tech.base_id || '';
+    this.editTechCrewRole = tech.crew_role === 'AUXILIAR' ? 'AUXILIAR' : 'LIDER';
     this.editTechDefaultCategory = tech.default_category_code || '';
   };
 
@@ -2011,7 +2025,8 @@ export class CatalogsStore {
         contractor_id: this.editTechCompanyId,
         base_id: this.editTechBaseId || null,
         clear_base: !this.editTechBaseId,
-        default_category_code: this.editTechDefaultCategory || '',
+        crew_role: this.editTechCrewRole,
+        default_category_code: this.editTechCrewRole === 'LIDER' ? (this.editTechDefaultCategory || '') : '',
       });
       const updatedName = this.editTechName.trim().toUpperCase();
       appSession.showNotification(

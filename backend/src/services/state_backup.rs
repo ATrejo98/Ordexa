@@ -98,6 +98,10 @@ pub struct BackupContractorQuotaGroup {
     pub updated_at: DateTime<Utc>,
 }
 
+fn default_crew_role() -> String {
+    "LIDER".to_string()
+}
+
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
 pub struct BackupTechnician {
     pub id: Uuid,
@@ -107,6 +111,8 @@ pub struct BackupTechnician {
     pub contractor_id: Option<Uuid>,
     pub phone: Option<String>,
     pub is_active: bool,
+    #[serde(default = "default_crew_role")]
+    pub crew_role: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub default_category_code: Option<String>,

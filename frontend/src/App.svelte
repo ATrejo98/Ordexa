@@ -30,6 +30,7 @@
   const loadOrdersControlView = () => import('./lib/views/OrdersControlView.svelte');
   const loadFieldVisibilityView = () => import('./lib/views/FieldVisibilityView.svelte');
   const loadDashboardAnalyticsView = () => import('./lib/views/DashboardAnalyticsView.svelte');
+  const loadChecklistsView = () => import('./lib/views/ChecklistsView.svelte');
   const loadImportWorkflowView = () => import('./lib/views/ImportWorkflowView.svelte');
   const loadCatalogsAdminView = () => import('./lib/views/CatalogsAdminView.svelte');
   const loadTechnicianTrackingView = () => import('./lib/TechnicianTrackingView.svelte');
@@ -81,6 +82,7 @@
         view === 'field_visibility' ||
         view === 'map';
       appSession.isControlCenterExpanded = inControlCenter;
+      appSession.isChecklistsExpanded = view === 'checklists';
       appSession.isAdminExpanded = view === 'catalogs';
     }
   });
@@ -103,6 +105,14 @@
       !appSession.isDashboardTabAllowed(dashboardStore.activeDashboardTab)
     ) {
       dashboardStore.activeDashboardTab = appSession.getFirstAllowedDashboardTab();
+    }
+
+    if (
+      view === 'checklists' &&
+      appSession.canViewChecklists &&
+      !appSession.isChecklistSubtabAllowed(appSession.checklistSubtab)
+    ) {
+      appSession.checklistSubtab = appSession.getFirstAllowedChecklistSubtab();
     }
 
     if (view === 'catalogs') {
@@ -553,6 +563,17 @@
           chunkKey="field-visibility"
           loader={loadFieldVisibilityView}
           label="Visibilidad en Campo"
+          isDarkMode={appSession.isDarkMode}
+          sessionGeneration={appSession.sessionGeneration}
+          componentProps={{}}
+        />
+      {/if}
+
+      {#if appSession.activeView === 'checklists' && appSession.canViewChecklists}
+        <LazyView
+          chunkKey="checklists-view"
+          loader={loadChecklistsView}
+          label="Inspecciones y Checklists"
           isDarkMode={appSession.isDarkMode}
           sessionGeneration={appSession.sessionGeneration}
           componentProps={{}}

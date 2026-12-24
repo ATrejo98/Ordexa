@@ -1,61 +1,98 @@
 <script lang="ts">
+  import { fly, fade } from 'svelte/transition';
   import { appSession } from '../state/appSession.svelte';
+
+  function getIconToneClasses(type: 'error' | 'success' | 'warning' | 'info', isDark: boolean): string {
+    switch (type) {
+      case 'error':
+        return isDark ? 'bg-rose-500/15 text-rose-400' : 'bg-rose-500/15 text-rose-600';
+      case 'success':
+        return isDark ? 'bg-emerald-500/15 text-emerald-400' : 'bg-emerald-500/15 text-emerald-600';
+      case 'warning':
+        return isDark ? 'bg-amber-500/15 text-amber-400' : 'bg-amber-500/15 text-amber-600';
+      default:
+        return isDark ? 'bg-sky-500/15 text-sky-400' : 'bg-sky-500/15 text-sky-600';
+    }
+  }
 </script>
 
 <div
-  class="fixed top-5 right-5 z-[9999] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none"
+  class={`fixed inset-x-3 sm:inset-x-auto sm:right-5 z-[9999] flex flex-col gap-2.5 max-w-[400px] sm:w-[372px] mx-auto sm:mx-0 pointer-events-none ${
+    appSession.currentUser ? 'top-[62px] sm:top-[66px]' : 'top-4 sm:top-5'
+  }`}
   aria-live="assertive"
 >
   {#each appSession.notifications as notif (notif.id)}
     <div
-      class="pointer-events-auto rounded-xl p-3.5 shadow-2xl border backdrop-blur-md transition-all duration-300
-        {notif.type === 'error' ? (appSession.isDarkMode ? 'bg-[#150a0e]/95 border-rose-500/50 text-rose-200 shadow-rose-950/40' : 'bg-white border-rose-300 text-rose-800 shadow-rose-200/60') : ''}
-        {notif.type === 'success' ? (appSession.isDarkMode ? 'bg-[#091510]/95 border-emerald-500/50 text-emerald-200 shadow-emerald-950/40' : 'bg-white border-emerald-300 text-emerald-800 shadow-emerald-200/60') : ''}
-        {notif.type === 'warning' ? (appSession.isDarkMode ? 'bg-[#181308]/95 border-amber-500/50 text-amber-200 shadow-amber-950/40' : 'bg-white border-amber-300 text-amber-800 shadow-amber-200/60') : ''}
-        {notif.type === 'info' ? (appSession.isDarkMode ? 'bg-[#0a1222]/95 border-sky-500/50 text-sky-200 shadow-sky-950/40' : 'bg-white border-sky-300 text-sky-800 shadow-sky-200/60') : ''}"
+      in:fly={{ y: -8, duration: 200 }}
+      out:fade={{ duration: 150 }}
+      class={`pointer-events-auto rounded-2xl px-3.5 py-3 border transition-colors duration-200 ${
+        appSession.isDarkMode
+          ? 'bg-[#0d1424] border-slate-700/80 text-slate-100 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.6),0_4px_12px_-4px_rgba(0,0,0,0.35)]'
+          : 'bg-white border-slate-200 text-slate-900 shadow-[0_14px_30px_-10px_rgba(15,23,42,0.16),0_4px_10px_-4px_rgba(15,23,42,0.08)]'
+      }`}
       role="alert"
     >
       <div class="flex items-start gap-3">
-        {#if notif.type === 'error'}
-          <div class="w-7 h-7 rounded-lg bg-rose-500/20 border border-rose-500/40 flex items-center justify-center flex-shrink-0 text-rose-400 mt-0.5">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          </div>
-        {:else if notif.type === 'success'}
-          <div class="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center flex-shrink-0 text-emerald-400 mt-0.5">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-          </div>
-        {:else if notif.type === 'warning'}
-          <div class="w-7 h-7 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center flex-shrink-0 text-amber-400 mt-0.5">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          </div>
-        {:else}
-          <div class="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-500/40 flex items-center justify-center flex-shrink-0 text-sky-400 mt-0.5">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          </div>
-        {/if}
+        <div
+          class={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${getIconToneClasses(notif.type, appSession.isDarkMode)}`}
+          aria-hidden="true"
+        >
+          {#if notif.type === 'error'}
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4.5m0 3.25h.01" />
+            </svg>
+          {:else if notif.type === 'success'}
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          {:else if notif.type === 'warning'}
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 3.5h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+            </svg>
+          {:else}
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 16v-4m0-3.5h.01" />
+            </svg>
+          {/if}
+        </div>
 
         <div class="flex-1 min-w-0">
           {#if notif.title}
-            <div class="text-[11px] font-bold uppercase tracking-wider mb-0.5
-              {notif.type === 'error' ? 'text-rose-400' : ''}
-              {notif.type === 'success' ? 'text-emerald-400' : ''}
-              {notif.type === 'warning' ? 'text-amber-400' : ''}
-              {notif.type === 'info' ? 'text-sky-400' : ''}">
+            <div class={`text-[13px] font-semibold leading-snug tracking-[-0.01em] ${
+              appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}>
               {notif.title}
             </div>
+            <p class={`mt-0.5 text-xs leading-relaxed break-words ${
+              appSession.isDarkMode ? 'text-slate-300' : 'text-slate-600'
+            }`}>
+              {notif.message}
+            </p>
+          {:else}
+            <p class={`pt-0.5 text-[13px] font-medium leading-snug break-words ${
+              appSession.isDarkMode ? 'text-slate-100' : 'text-slate-800'
+            }`}>
+              {notif.message}
+            </p>
           {/if}
-          <div class="text-xs leading-snug break-words {appSession.isDarkMode ? 'text-slate-200' : 'text-slate-700'}">
-            {notif.message}
-          </div>
         </div>
 
         <button
           type="button"
           onclick={() => appSession.dismissNotification(notif.id)}
-          class="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-800/60 transition"
+          class={`w-6 h-6 -mr-1 -mt-0.5 rounded-full flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer ${
+            appSession.isDarkMode
+              ? 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+              : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+          }`}
           aria-label="Cerrar notificación"
         >
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
         </button>
       </div>
     </div>
