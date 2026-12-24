@@ -7,7 +7,12 @@ import {
   computeLiveChecklistScore,
   isTemplateBase100Complete,
 } from '../src/lib/checklistScoring.ts';
-import { computeScaledDimensions, formatBytesCompact } from '../src/lib/imageCompression.ts';
+import {
+  computeScaledDimensions,
+  encodeWithQualityLadder,
+  formatBytesCompact,
+  WEBP_COMPRESSION_SPEC,
+} from '../src/lib/imageCompression.ts';
 import type { ChecklistTemplateView } from '../src/lib/types.ts';
 
 function sampleTemplate(trackQuantities = false): ChecklistTemplateView {
@@ -215,4 +220,40 @@ test('computeScaledDimensions preserves aspect ratio without upscaling and forma
   assert.equal(formatBytesCompact(512), '512 B');
   assert.equal(formatBytesCompact(185_344), '181 KB');
   assert.equal(formatBytesCompact(4_718_592), '4.50 MB');
+});
+
+test('encodeWithQualityLadder prioritizes WebP, stops when within targetBytes, and falls back when browser returns PNG for webp', async () => {
+  const calls: Array<{ mime: string; q: number }> = [];
+  const webpResult = await encodeWithQualityLadder(async (mime, q) => {
+    calls.push({ mime, q });
+    const size = q >= 0.8 ? 220 * 1024 : 150 * 1024;
+    return new Blob([new Uint8Array(size)], { type: mime });
+  });
+  assert.equal(webpResult.mimeType, 'image/webp');
+  assert.equal(webpResult.ext, 'webp');
+  assert.equal(webpResult.blob.size, 150 * 1024);
+  assert.deepEqual(
+    calls.map((c) => [c.mime, c.q]),
+    [
+      ['image/webp', WEBP_COMPRESSION_SPEC.qualities[0]],
+      ['image/webp', WEBP_COMPRESSION_SPEC.qualities[1]],
+    ]
+  );
+
+  // Simula navegador que ignora 'image/webp' devolviendo 'image/png' sin compresión -> debe caer a JPEG
+  const fallbackCalls: Array<{ mime: string; q: number }> = [];
+  const jpegFallback = await encodeWithQualityLadder(async (mime, q) => {
+    fallbackCalls.push({ mime, q });
+    if (mime === 'image/webp') {
+      return new Blob([new Uint8Array(2_100_000)], { type: 'image/png' });
+    }
+    return new Blob([new Uint8Array(180 * 1024)], { type: 'image/jpeg' });
+  });
+  assert.equal(jpegFallback.mimeType, 'image/jpeg');
+  assert.equal(jpegFallback.ext, 'jpg');
+  assert.equal(jpegFallback.blob.size, 180 * 1024);
+  assert.deepEqual(
+    fallbackCalls.map((c) => c.mime),
+    ['image/webp', 'image/jpeg']
+  );
 });

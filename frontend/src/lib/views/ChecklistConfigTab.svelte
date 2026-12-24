@@ -697,17 +697,32 @@
       </div>
 
       {#if checklistsStore.templates.length >= 3 || filterAuditTypeId}
-        <div class="flex items-center gap-2">
-          <input
-            type="text"
-            bind:value={templateSearch}
-            placeholder="Buscar plantilla..."
-            class={`flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-xs outline-none ${
-              appSession.isDarkMode
-                ? 'bg-[#060a14] border-slate-700 text-white placeholder:text-slate-500 focus:border-[#0080FF]'
-                : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-[#0080FF]'
-            }`}
-          />
+        <div class="flex items-center gap-1.5">
+          <div class="relative flex-1 min-w-0">
+            <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input
+              type="text"
+              bind:value={templateSearch}
+              placeholder="Buscar plantilla..."
+              class={`w-full h-8 rounded-full border pl-8 pr-7 text-xs outline-none transition-colors ${
+                appSession.isDarkMode
+                  ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder:text-slate-400 focus:border-[#0080FF]/50'
+                  : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-[#0080FF]/60'
+              }`}
+            />
+            {#if templateSearch}
+              <button
+                type="button"
+                onclick={() => (templateSearch = '')}
+                aria-label="Limpiar búsqueda"
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+              >
+                ✕
+              </button>
+            {/if}
+          </div>
           {#if filterAuditTypeId || templateSearch}
             <button
               type="button"
@@ -715,7 +730,11 @@
                 filterAuditTypeId = '';
                 templateSearch = '';
               }}
-              class="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-white border border-slate-700 cursor-pointer shrink-0"
+              class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+                appSession.isDarkMode
+                  ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                  : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+              }`}
             >
               Limpiar
             </button>

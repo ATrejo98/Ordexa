@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { sanitizeHexColor } from './filterUtils';
   import {
     computeFloatingMenuLayout,
     portalToBody,
@@ -12,6 +13,7 @@
     optionLabel?: string;
     sublabel?: string;
     description?: string;
+    dotColor?: string;
   }
 
   let {
@@ -25,6 +27,8 @@
     align = 'left',
     title = '',
     dropdownWidthClass = 'w-60',
+    triggerClass = '',
+    testId = undefined,
     onchange,
   }: {
     label: string;
@@ -37,6 +41,8 @@
     align?: 'left' | 'right';
     title?: string;
     dropdownWidthClass?: string;
+    triggerClass?: string;
+    testId?: string;
     onchange?: () => void;
   } = $props();
 
@@ -163,14 +169,15 @@
   });
 </script>
 
-<div class="relative inline-block text-left" bind:this={dropdownRef}>
+<div class="relative inline-block max-w-full text-left" bind:this={dropdownRef}>
   <button
     type="button"
+    data-testid={testId}
     onclick={toggleDropdown}
     aria-expanded={isOpen}
     aria-haspopup="listbox"
     {title}
-    class={`px-3 py-2 sm:py-1.5 rounded-full text-xs font-medium border transition-colors flex items-center gap-1.5 select-none cursor-pointer ${
+    class={`${triggerClass || 'px-3 py-2 sm:py-1.5'} rounded-full text-xs font-medium border transition-colors flex items-center gap-1.5 max-w-full select-none cursor-pointer ${
       isActive
         ? activeVariant === 'amber'
           ? isDarkMode
@@ -191,8 +198,14 @@
     }`}
   >
     <div class="flex items-center gap-1.5 min-w-0 truncate">
-      <span class={`font-normal ${hasAttention && !isActive ? 'opacity-80' : 'text-slate-400'}`}>{label}:</span>
-      <span class="truncate">{selectedItem ? selectedItem.label : value}</span>
+      <span class={`font-normal shrink-0 ${hasAttention && !isActive ? 'opacity-80' : 'text-slate-400'}`}>{label}:</span>
+      {#if selectedItem?.dotColor}
+        <span
+          class="w-2 h-2 rounded-full flex-shrink-0"
+          style={`background-color: ${sanitizeHexColor(selectedItem.dotColor, '#0080FF')};`}
+        ></span>
+      {/if}
+      <span class="truncate max-w-[160px] sm:max-w-[200px]">{selectedItem ? selectedItem.label : value}</span>
     </div>
     <svg
       class={`w-3 h-3 ml-0.5 text-slate-400 transition-transform duration-150 flex-shrink-0 ${
@@ -235,11 +248,19 @@
                 : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
-          <div class="flex flex-col min-w-0">
-            <span class="truncate">{item.optionLabel ?? item.label}</span>
-            {#if item.description}
-              <span class="text-[10px] text-slate-400 truncate">{item.description}</span>
+          <div class="flex items-center gap-2 min-w-0">
+            {#if item.dotColor}
+              <span
+                class="w-2 h-2 rounded-full flex-shrink-0"
+                style={`background-color: ${sanitizeHexColor(item.dotColor, '#0080FF')};`}
+              ></span>
             {/if}
+            <div class="flex flex-col min-w-0">
+              <span class="truncate">{item.optionLabel ?? item.label}</span>
+              {#if item.description}
+                <span class="text-[10px] text-slate-400 truncate">{item.description}</span>
+              {/if}
+            </div>
           </div>
           <div class="flex items-center gap-1.5 flex-shrink-0">
             {#if item.sublabel}

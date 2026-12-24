@@ -1100,55 +1100,97 @@
   </div>
 
   {#if activeSubtab === 'users'}
-    <!-- BARRA DE FILTROS DE USUARIOS -->
+    <!-- BARRA DE FILTROS DE USUARIOS (HOMOGÉNEA CON CENTRO DE CONTROL) -->
     <div
-      class={`rounded-xl border p-3 grid grid-cols-1 md:grid-cols-4 gap-2.5 ${
-        isDarkMode ? 'bg-[#0c1324] border-slate-800/80' : 'bg-white border-slate-200'
+      class={`rounded-xl border p-2.5 sm:p-3 space-y-2.5 ${
+        isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
       }`}
     >
-      <input
-        type="text"
-        bind:value={userSearch}
-        placeholder="Buscar por nombre, @usuario, puesto o área..."
-        class={`px-3 py-1.5 rounded-lg border text-xs outline-none ${
-          isDarkMode
-            ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500 focus:border-[#0080FF]'
-            : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#0080FF]'
-        }`}
-      />
+      <div class="relative w-full">
+        <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+        </svg>
+        <input
+          type="text"
+          bind:value={userSearch}
+          placeholder="Buscar por nombre, @usuario, puesto o área..."
+          class={`w-full h-8 pl-8 pr-7 rounded-full border text-xs outline-none transition-colors ${
+            isDarkMode
+              ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+              : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
+          }`}
+        />
+        {#if userSearch}
+          <button
+            type="button"
+            onclick={() => (userSearch = '')}
+            aria-label="Limpiar búsqueda"
+            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+          >
+            ✕
+          </button>
+        {/if}
+      </div>
 
-      <SmartFilterDropdown
-        label="Niveles"
-        items={roleFilterOptions}
-        bind:selected={filterRoleIds}
-        bind:mode={roleFilterMode}
-        {isDarkMode}
-        isFullWidth={true}
-        placeholder="Buscar nivel de acceso..."
-        title="Filtrar usuarios por nivel de acceso (Incluir / Excluir)"
-      />
+      <div class={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${isDarkMode ? 'border-white/[0.05]' : 'border-slate-200/80'}`}>
+        <SmartFilterDropdown
+          label="Niveles"
+          items={roleFilterOptions}
+          bind:selected={filterRoleIds}
+          bind:mode={roleFilterMode}
+          {isDarkMode}
+          dropdownWidthClass="w-60"
+          placeholder="Buscar nivel de acceso..."
+          title="Filtrar usuarios por nivel de acceso (Incluir / Excluir)"
+        />
 
-      <SmartFilterDropdown
-        label="Alcance Base"
-        items={baseScopeFilterOptions}
-        bind:selected={filterBaseScopes}
-        bind:mode={baseScopeFilterMode}
-        {isDarkMode}
-        isFullWidth={true}
-        placeholder="Buscar alcance o base..."
-        title="Filtrar usuarios por alcance territorial o base asignada (Incluir / Excluir)"
-      />
+        <SmartFilterDropdown
+          label="Alcance Base"
+          items={baseScopeFilterOptions}
+          bind:selected={filterBaseScopes}
+          bind:mode={baseScopeFilterMode}
+          {isDarkMode}
+          dropdownWidthClass="w-64"
+          placeholder="Buscar alcance o base..."
+          title="Filtrar usuarios por alcance territorial o base asignada (Incluir / Excluir)"
+        />
 
-      <SmartFilterDropdown
-        label="Estado"
-        items={STATUS_FILTER_OPTIONS}
-        bind:selected={filterStatuses}
-        bind:mode={statusFilterMode}
-        {isDarkMode}
-        isFullWidth={true}
-        placeholder="Buscar estado..."
-        title="Filtrar cuentas por estado activo o desactivado (Incluir / Excluir)"
-      />
+        <SmartFilterDropdown
+          label="Estado"
+          items={STATUS_FILTER_OPTIONS}
+          bind:selected={filterStatuses}
+          bind:mode={statusFilterMode}
+          {isDarkMode}
+          dropdownWidthClass="w-56"
+          placeholder="Buscar estado..."
+          title="Filtrar cuentas por estado activo o desactivado (Incluir / Excluir)"
+        />
+
+        {#if userSearch.trim() || filterRoleIds.size > 0 || filterBaseScopes.size > 0 || filterStatuses.size > 0}
+          <button
+            type="button"
+            onclick={() => {
+              userSearch = '';
+              filterRoleIds = new Set();
+              roleFilterMode = 'include';
+              filterBaseScopes = new Set();
+              baseScopeFilterMode = 'include';
+              filterStatuses = new Set();
+              statusFilterMode = 'include';
+            }}
+            class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+              isDarkMode
+                ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+            }`}
+          >
+            <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+            </svg>
+            <span>Limpiar</span>
+          </button>
+        {/if}
+      </div>
     </div>
 
     <!-- TABLA DE USUARIOS -->

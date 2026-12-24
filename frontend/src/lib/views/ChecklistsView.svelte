@@ -5,6 +5,7 @@
   import ModalShell from '../components/ModalShell.svelte';
   import OrdexaSelect, { type OrdexaSelectOption } from '../components/OrdexaSelect.svelte';
   import PaginationBar from '../components/PaginationBar.svelte';
+  import SingleFilterDropdown, { type SingleFilterOption } from '../SingleFilterDropdown.svelte';
   import {
     isTemplateBase100Complete,
     type LiveAnswerDraft,
@@ -138,40 +139,42 @@
     })),
   ]);
 
-  let historyAuditTypeOptions = $derived<OrdexaSelectOption[]>([
-    { value: '', label: 'Tipo: Todos' },
+  let historyAuditTypeOptions = $derived<SingleFilterOption[]>([
+    { id: '', label: 'Todos' },
     ...checklistsStore.auditTypes.map((at) => ({
-      value: at.id,
+      id: at.id,
       label: at.name,
       dotColor: at.color || undefined,
+      sublabel: `${at.templates_count}`,
     })),
   ]);
 
-  let historyTemplateOptions = $derived<OrdexaSelectOption[]>([
-    { value: '', label: 'Plantilla: Todas' },
+  let historyTemplateOptions = $derived<SingleFilterOption[]>([
+    { id: '', label: 'Todas' },
     ...checklistsStore.templates
       .filter((t) => !checklistsStore.historyAuditTypeId || t.audit_type_id === checklistsStore.historyAuditTypeId)
       .map((tpl) => ({
-        value: tpl.id,
+        id: tpl.id,
         label: tpl.name,
         dotColor: tpl.audit_type_color || undefined,
+        description: tpl.audit_type_name || undefined,
       })),
   ]);
 
-  const HISTORY_RESULT_OPTIONS: OrdexaSelectOption[] = [
-    { value: '', label: 'Resultado: Todos' },
-    { value: 'APROBADO', label: 'Aprobado' },
-    { value: 'APROBADO_OBS', label: 'Aprobado c/ Obs.' },
-    { value: 'BAJO_META', label: 'Bajo Meta' },
-    { value: 'REPROBADO_CRITICO', label: 'Reprobado Crítico' },
+  const HISTORY_RESULT_OPTIONS: SingleFilterOption[] = [
+    { id: '', label: 'Todos' },
+    { id: 'APROBADO', label: 'Aprobado' },
+    { id: 'APROBADO_OBS', label: 'Aprobado c/ Obs.' },
+    { id: 'BAJO_META', label: 'Bajo Meta' },
+    { id: 'REPROBADO_CRITICO', label: 'Reprobado Crítico' },
   ];
 
-  const HISTORY_WORKFLOW_OPTIONS: OrdexaSelectOption[] = [
-    { value: '', label: 'Flujo: Todos' },
-    { value: 'FINALIZADA', label: 'Finalizadas' },
-    { value: 'EN_CURSO', label: 'En Curso' },
-    { value: 'REABIERTA', label: 'Reabiertas' },
-    { value: 'PENDIENTE_REAPERTURA', label: 'Reapertura Pendiente' },
+  const HISTORY_WORKFLOW_OPTIONS: SingleFilterOption[] = [
+    { id: '', label: 'Todos' },
+    { id: 'FINALIZADA', label: 'Finalizadas' },
+    { id: 'EN_CURSO', label: 'En Curso' },
+    { id: 'REABIERTA', label: 'Reabiertas' },
+    { id: 'PENDIENTE_REAPERTURA', label: 'Reapertura Pendiente' },
   ];
 
   let generalExistingPhotos = $derived(
@@ -357,6 +360,19 @@
       ? 'border-slate-500 bg-slate-800 text-slate-200 font-bold'
       : 'border-slate-400 bg-slate-200 text-slate-800 font-bold';
   }
+
+  let hasActiveHistoryFilters = $derived(
+    Boolean(
+      checklistsStore.historySearch.trim() ||
+        checklistsStore.historyTechId ||
+        checklistsStore.historyAuditTypeId ||
+        checklistsStore.historyTemplateId ||
+        checklistsStore.historyResultStatus ||
+        checklistsStore.historyWorkflowStatus ||
+        checklistsStore.historyDateFrom ||
+        checklistsStore.historyDateTo
+    )
+  );
 
   function clearHistoryFilters() {
     checklistsStore.historySearch = '';
@@ -1572,18 +1588,18 @@
       </div>
     </div>
 
-    <!-- Barra de filtros compacta en 1 línea (desktop) -->
-    <div class={`rounded-xl border p-2.5 space-y-2 ${
-      appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
+    <!-- Barra de filtros homogénea con Centro de Control de Órdenes -->
+    <div class={`rounded-xl border p-2.5 sm:p-3 space-y-2.5 ${
+      appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
     }`}>
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class={`flex flex-wrap p-0.5 rounded-lg border text-xs ${
-          appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
+        <div class={`flex flex-wrap p-0.5 rounded-full border text-xs ${
+          appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'
         }`}>
           <button
             type="button"
             onclick={() => (historyInnerTab = 'list')}
-            class={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
+            class={`px-3 py-1 rounded-full font-semibold cursor-pointer transition ${
               historyInnerTab === 'list'
                 ? 'bg-[#0080FF] text-white'
                 : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1594,7 +1610,7 @@
           <button
             type="button"
             onclick={() => (historyInnerTab = 'ranking')}
-            class={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
+            class={`px-3 py-1 rounded-full font-semibold cursor-pointer transition ${
               historyInnerTab === 'ranking'
                 ? 'bg-[#0080FF] text-white'
                 : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1608,10 +1624,10 @@
           <button
             type="button"
             onclick={() => checklistsStore.loadInspections()}
-            class={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition ${
+            class={`h-8 px-3.5 rounded-full border text-xs font-medium cursor-pointer transition ${
               appSession.isDarkMode
-                ? 'border-slate-700 bg-[#060a14] text-slate-200 hover:bg-slate-800'
-                : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18] hover:text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
             }`}
           >
             Actualizar
@@ -1621,7 +1637,7 @@
               type="button"
               disabled={checklistsStore.exportingExcel}
               onclick={checklistsStore.handleExportExcel}
-              class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition"
+              class="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition"
             >
               {checklistsStore.exportingExcel ? 'Generando...' : 'Exportar Excel'}
             </button>
@@ -1634,112 +1650,175 @@
           e.preventDefault();
           void checklistsStore.loadInspections(true);
         }}
-        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(160px,1.4fr)_repeat(4,minmax(115px,1fr))_125px_125px_auto] gap-1.5 text-xs"
+        class="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0"
       >
-        <input
-          type="text"
-          bind:value={checklistsStore.historySearch}
-          placeholder="Buscar líder, auxiliar, plantilla..."
-          class={`rounded-lg border px-2.5 py-1 ${
-            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+        <div class="relative flex-1 min-w-0">
+          <svg
+            class={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
+              appSession.isDarkMode ? 'text-slate-400' : 'text-slate-400'
+            }`}
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+          </svg>
+          <input
+            type="text"
+            bind:value={checklistsStore.historySearch}
+            placeholder="Buscar por líder, auxiliar, plantilla u observación..."
+            class={`w-full h-8 rounded-full pl-8 pr-7 text-xs border transition-colors focus:outline-none ${
+              appSession.isDarkMode
+                ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
+            }`}
+          />
+          {#if checklistsStore.historySearch}
+            <button
+              type="button"
+              onclick={() => {
+                checklistsStore.historySearch = '';
+                void checklistsStore.loadInspections(true);
+              }}
+              aria-label="Limpiar búsqueda de historial"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
+              ✕
+            </button>
+          {/if}
+        </div>
+        <button
+          type="submit"
+          class={`h-8 px-3 sm:px-4 rounded-full text-xs font-medium flex-shrink-0 transition-colors cursor-pointer ${
+            appSession.isDarkMode
+              ? 'bg-white/[0.08] hover:bg-white/[0.15] text-white'
+              : 'bg-slate-900 hover:bg-slate-800 text-white'
           }`}
+        >
+          Buscar
+        </button>
+      </form>
+
+      <div class={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${
+        appSession.isDarkMode ? 'border-white/[0.05]' : 'border-slate-200/80'
+      }`}>
+        <SingleFilterDropdown
+          label="Tipo"
+          items={historyAuditTypeOptions}
+          bind:value={checklistsStore.historyAuditTypeId}
+          defaultId=""
+          isDarkMode={appSession.isDarkMode}
+          dropdownWidthClass="w-64"
+          title="Filtrar por tipo de auditoría"
+          onchange={() => {
+            if (
+              checklistsStore.historyAuditTypeId &&
+              checklistsStore.historyTemplateId &&
+              !checklistsStore.templates.some(
+                (t) =>
+                  t.id === checklistsStore.historyTemplateId &&
+                  t.audit_type_id === checklistsStore.historyAuditTypeId
+              )
+            ) {
+              checklistsStore.historyTemplateId = '';
+            }
+            void checklistsStore.loadInspections(true);
+          }}
         />
 
-        <div class="min-w-0 sm:w-44">
-          <OrdexaSelect
-            ariaLabel="Filtrar por tipo de auditoría"
-            options={historyAuditTypeOptions}
-            bind:value={checklistsStore.historyAuditTypeId}
-            size="sm"
-            isDarkMode={appSession.isDarkMode}
-            onchange={() => {
-              if (
-                checklistsStore.historyAuditTypeId &&
-                checklistsStore.historyTemplateId &&
-                !checklistsStore.templates.some(
-                  (t) =>
-                    t.id === checklistsStore.historyTemplateId &&
-                    t.audit_type_id === checklistsStore.historyAuditTypeId
-                )
-              ) {
-                checklistsStore.historyTemplateId = '';
-              }
-              void checklistsStore.loadInspections(true);
-            }}
-          />
-        </div>
+        <SingleFilterDropdown
+          label="Plantilla"
+          items={historyTemplateOptions}
+          bind:value={checklistsStore.historyTemplateId}
+          defaultId=""
+          isDarkMode={appSession.isDarkMode}
+          dropdownWidthClass="w-72"
+          title="Filtrar por plantilla de checklist"
+          onchange={() => checklistsStore.loadInspections(true)}
+        />
 
-        <div class="min-w-0 sm:w-48">
-          <OrdexaSelect
-            ariaLabel="Filtrar por plantilla"
-            options={historyTemplateOptions}
-            bind:value={checklistsStore.historyTemplateId}
-            size="sm"
-            searchable={historyTemplateOptions.length >= 7}
-            isDarkMode={appSession.isDarkMode}
-            onchange={() => checklistsStore.loadInspections(true)}
-          />
-        </div>
+        <SingleFilterDropdown
+          label="Resultado"
+          items={HISTORY_RESULT_OPTIONS}
+          bind:value={checklistsStore.historyResultStatus}
+          defaultId=""
+          isDarkMode={appSession.isDarkMode}
+          dropdownWidthClass="w-56"
+          title="Filtrar por resultado de evaluación"
+          onchange={() => checklistsStore.loadInspections(true)}
+        />
 
-        <div class="min-w-0 sm:w-40">
-          <OrdexaSelect
-            ariaLabel="Filtrar por resultado"
-            options={HISTORY_RESULT_OPTIONS}
-            bind:value={checklistsStore.historyResultStatus}
-            size="sm"
-            isDarkMode={appSession.isDarkMode}
-            onchange={() => checklistsStore.loadInspections(true)}
-          />
-        </div>
+        <SingleFilterDropdown
+          label="Flujo"
+          items={HISTORY_WORKFLOW_OPTIONS}
+          bind:value={checklistsStore.historyWorkflowStatus}
+          defaultId=""
+          isDarkMode={appSession.isDarkMode}
+          dropdownWidthClass="w-60"
+          title="Filtrar por estado de flujo de la auditoría"
+          onchange={() => checklistsStore.loadInspections(true)}
+        />
 
-        <div class="min-w-0 sm:w-40">
-          <OrdexaSelect
-            ariaLabel="Filtrar por estado de flujo"
-            options={HISTORY_WORKFLOW_OPTIONS}
-            bind:value={checklistsStore.historyWorkflowStatus}
-            size="sm"
-            isDarkMode={appSession.isDarkMode}
-            onchange={() => checklistsStore.loadInspections(true)}
-          />
-        </div>
-
-        <div class="space-y-0.5">
-          <span class="block sm:hidden text-[10px] font-semibold text-slate-400">Desde fecha</span>
+        <label
+          class={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-full text-xs font-medium border transition-colors ${
+            checklistsStore.historyDateFrom
+              ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+              : appSession.isDarkMode
+                ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18]'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+          }`}
+          title="Desde fecha"
+        >
+          <span class="font-normal text-slate-400">Desde:</span>
           <input
             type="date"
             bind:value={checklistsStore.historyDateFrom}
             onchange={() => checklistsStore.loadInspections(true)}
-            title="Desde fecha"
-            class={`w-full min-h-[36px] sm:min-h-0 rounded-lg border px-2 py-1 font-mono ${
-              appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+            class={`bg-transparent text-xs font-mono focus:outline-none cursor-pointer ${
+              appSession.isDarkMode ? '[color-scheme:dark]' : ''
             }`}
           />
-        </div>
+        </label>
 
-        <div class="space-y-0.5">
-          <span class="block sm:hidden text-[10px] font-semibold text-slate-400">Hasta fecha</span>
+        <label
+          class={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-full text-xs font-medium border transition-colors ${
+            checklistsStore.historyDateTo
+              ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+              : appSession.isDarkMode
+                ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18]'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+          }`}
+          title="Hasta fecha"
+        >
+          <span class="font-normal text-slate-400">Hasta:</span>
           <input
             type="date"
             bind:value={checklistsStore.historyDateTo}
             onchange={() => checklistsStore.loadInspections(true)}
-            title="Hasta fecha"
-            class={`w-full min-h-[36px] sm:min-h-0 rounded-lg border px-2 py-1 font-mono ${
-              appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+            class={`bg-transparent text-xs font-mono focus:outline-none cursor-pointer ${
+              appSession.isDarkMode ? '[color-scheme:dark]' : ''
             }`}
           />
-        </div>
+        </label>
 
-        <button
-          type="button"
-          onclick={clearHistoryFilters}
-          title="Limpiar filtros"
-          class={`min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg border font-semibold cursor-pointer whitespace-nowrap ${
-            appSession.isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          Limpiar
-        </button>
-      </form>
+        {#if hasActiveHistoryFilters}
+          <button
+            type="button"
+            onclick={clearHistoryFilters}
+            title="Restablecer todos los filtros y búsqueda"
+            class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+              appSession.isDarkMode
+                ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+            }`}
+          >
+            <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+            </svg>
+            <span>Limpiar</span>
+          </button>
+        {/if}
+      </div>
     </div>
 
     {#if checklistsStore.loadingInspections && !hData}

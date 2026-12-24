@@ -519,8 +519,8 @@
 
               <!-- Filtros por estado + Búsqueda -->
               <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class={`inline-flex flex-wrap rounded-xl p-1 border gap-1 ${
-                  appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
+                <div class={`inline-flex flex-wrap rounded-full p-0.5 border gap-1 ${
+                  appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'
                 }`}>
                   {#each ([
                     { key: 'PENDING', label: 'Pendientes', count: store.outsideEnseRequestsData?.count_pending ?? 0 },
@@ -536,11 +536,11 @@
                         store.outsideEnseStatusFilterInitialized = true;
                         void store.loadOutsideEnseRequests(f.key);
                       }}
-                      class={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                      class={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
                         store.outsideEnseStatusFilter === f.key
-                          ? 'bg-[#0080FF] text-white shadow-xs'
+                          ? 'bg-[#0080FF] text-white font-semibold'
                           : appSession.isDarkMode
-                            ? 'text-slate-400 hover:text-white hover:bg-slate-800/70'
+                            ? 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
                             : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                       }`}
                     >
@@ -548,7 +548,7 @@
                       <span class={`px-1.5 py-0.2 rounded-full font-mono text-[10px] ${
                         store.outsideEnseStatusFilter === f.key
                           ? 'bg-white/20 text-white'
-                          : appSession.isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700'
+                          : appSession.isDarkMode ? 'bg-white/[0.08] text-slate-300' : 'bg-slate-200 text-slate-700'
                       }`}>
                         {f.count}
                       </span>
@@ -560,19 +560,38 @@
                   onsubmit={(e) => { e.preventDefault(); void store.loadOutsideEnseRequests(); }}
                   class="flex items-center gap-1.5 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-sm"
                 >
-                  <input
-                    type="text"
-                    bind:value={store.outsideEnseSearchQuery}
-                    placeholder="Buscar código, cliente, solicitante o motivo..."
-                    class={`h-8 flex-1 min-w-0 px-3 rounded-lg border text-xs focus:outline-none focus:border-[#0080FF] ${
-                      appSession.isDarkMode
-                        ? 'bg-[#060a14] border-slate-700 text-slate-200 placeholder-slate-500'
-                        : 'bg-white border-slate-300 text-slate-800 placeholder-slate-400'
-                    }`}
-                  />
+                  <div class="relative flex-1 min-w-0">
+                    <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                    </svg>
+                    <input
+                      type="text"
+                      bind:value={store.outsideEnseSearchQuery}
+                      placeholder="Buscar código, cliente, solicitante o motivo..."
+                      class={`h-8 w-full pl-8 pr-7 rounded-full border text-xs focus:outline-none transition-colors ${
+                        appSession.isDarkMode
+                          ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
+                      }`}
+                    />
+                    {#if store.outsideEnseSearchQuery}
+                      <button
+                        type="button"
+                        onclick={() => { store.outsideEnseSearchQuery = ''; void store.loadOutsideEnseRequests(); }}
+                        aria-label="Limpiar búsqueda"
+                        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    {/if}
+                  </div>
                   <button
                     type="submit"
-                    class="h-8 px-3 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold transition cursor-pointer"
+                    class={`h-8 px-3 sm:px-4 rounded-full text-xs font-medium transition-colors cursor-pointer flex-shrink-0 ${
+                      appSession.isDarkMode
+                        ? 'bg-white/[0.08] hover:bg-white/[0.15] text-white'
+                        : 'bg-slate-900 hover:bg-slate-800 text-white'
+                    }`}
                   >
                     Buscar
                   </button>

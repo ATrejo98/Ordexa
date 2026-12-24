@@ -219,11 +219,11 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <div class={`inline-flex rounded-lg p-0.5 border text-[11px] ${isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+        <div class={`inline-flex rounded-full p-0.5 border text-xs ${isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'}`}>
           <button
             type="button"
             onclick={() => applyPreset('TODAY')}
-            class={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+            class={`px-3 py-1 rounded-full font-semibold transition cursor-pointer ${
               dateFrom && dateFrom === dateTo && dateFrom === localTodayStr()
                 ? 'bg-[#0080FF] text-white'
                 : isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -234,7 +234,7 @@
           <button
             type="button"
             onclick={() => applyPreset('7D')}
-            class={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+            class={`px-3 py-1 rounded-full font-semibold transition cursor-pointer ${
               dateFrom === localDaysAgoStr(6) && dateTo === localTodayStr()
                 ? 'bg-[#0080FF] text-white'
                 : isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -245,7 +245,7 @@
           <button
             type="button"
             onclick={() => applyPreset('ALL')}
-            class={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+            class={`px-3 py-1 rounded-full font-semibold transition cursor-pointer ${
               !dateFrom && !dateTo
                 ? 'bg-[#0080FF] text-white'
                 : isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -259,10 +259,10 @@
           type="button"
           onclick={() => void reloadLogs(false)}
           disabled={loading}
-          class={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+          class={`h-8 px-3.5 rounded-full border text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
             isDarkMode
-              ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-              : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700 shadow-xs'
+              ? 'border-white/[0.08] bg-white/[0.04] hover:border-white/[0.18] text-slate-200'
+              : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-xs'
           }`}
         >
           <svg class={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#0080FF]' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -330,32 +330,63 @@
       {/each}
     </div>
 
-    <!-- FILTROS DE AGENTE, BASE, FECHAS Y BÚSQUEDA -->
+    <!-- FILTROS DE AGENTE, BASE, FECHAS Y BÚSQUEDA (ESTILO CENTRO DE CONTROL) -->
     <form
       onsubmit={(e) => { e.preventDefault(); void reloadLogs(true); }}
-      class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 mt-3"
+      class={`mt-3 pt-3 border-t space-y-2 ${isDarkMode ? 'border-white/[0.06]' : 'border-slate-200/80'}`}
     >
-      <div class="lg:col-span-3">
-        <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-          Agente / Usuario
-        </span>
+      <div class="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
+        <div class="relative flex-1 min-w-0">
+          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+          </svg>
+          <input
+            id="logs-search-input"
+            type="text"
+            bind:value={searchQuery}
+            placeholder="Buscar evento, código cliente, ticket, técnico o nota..."
+            class={`w-full h-8 pl-8 pr-7 rounded-full border text-xs focus:outline-none transition-colors ${
+              isDarkMode
+                ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
+            }`}
+          />
+          {#if searchQuery}
+            <button
+              type="button"
+              onclick={() => { searchQuery = ''; void reloadLogs(true); }}
+              aria-label="Limpiar búsqueda"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
+              ✕
+            </button>
+          {/if}
+        </div>
+        <button
+          type="submit"
+          class={`h-8 px-3 sm:px-4 rounded-full text-xs font-medium transition-colors cursor-pointer flex-shrink-0 ${
+            isDarkMode
+              ? 'bg-white/[0.08] hover:bg-white/[0.15] text-white'
+              : 'bg-slate-900 hover:bg-slate-800 text-white'
+          }`}
+        >
+          Filtrar
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
         <SmartFilterDropdown
           label="Agentes"
           items={actorFilterOptions}
           bind:selected={selectedUserIds}
           bind:mode={userFilterMode}
           {isDarkMode}
-          isFullWidth={true}
+          dropdownWidthClass="w-64"
           placeholder="Buscar agente o usuario..."
           title="Filtrar por uno o varios agentes (Incluir / Excluir)"
           onchange={() => void reloadLogs(true)}
         />
-      </div>
 
-      <div class="lg:col-span-2">
-        <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-          Base
-        </span>
         <SmartFilterDropdown
           label="Bases"
           allLabel="Todas"
@@ -363,64 +394,55 @@
           bind:selected={selectedBaseIds}
           bind:mode={baseFilterMode}
           {isDarkMode}
-          isFullWidth={true}
+          dropdownWidthClass="w-56"
           placeholder="Buscar base..."
           title="Filtrar por una o varias bases (Incluir / Excluir)"
           onchange={() => void reloadLogs(true)}
         />
-      </div>
 
-      <div class="lg:col-span-2">
-        <label for="logs-date-from" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-          Desde
-        </label>
-        <input
-          id="logs-date-from"
-          type="date"
-          bind:value={dateFrom}
-          onchange={() => void reloadLogs(true)}
-          class={`w-full h-8 px-2.5 rounded-lg border text-xs font-mono focus:outline-none focus:border-[#0080FF] ${
-            isDarkMode ? 'bg-[#060a14] border-slate-700 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
+        <label
+          for="logs-date-from"
+          class={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-full text-xs font-medium border transition-colors ${
+            dateFrom
+              ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+              : isDarkMode
+                ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18]'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
           }`}
-        />
-      </div>
-
-      <div class="lg:col-span-2">
-        <label for="logs-date-to" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-          Hasta
-        </label>
-        <input
-          id="logs-date-to"
-          type="date"
-          bind:value={dateTo}
-          onchange={() => void reloadLogs(true)}
-          class={`w-full h-8 px-2.5 rounded-lg border text-xs font-mono focus:outline-none focus:border-[#0080FF] ${
-            isDarkMode ? 'bg-[#060a14] border-slate-700 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
-          }`}
-        />
-      </div>
-
-      <div class="lg:col-span-3 flex items-end gap-1.5">
-        <div class="flex-1">
-          <label for="logs-search-input" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-            Buscar evento / código / ticket
-          </label>
+        >
+          <span class="font-normal text-slate-400">Desde:</span>
           <input
-            id="logs-search-input"
-            type="text"
-            bind:value={searchQuery}
-            placeholder="Cód. cliente, ticket, técnico, nota..."
-            class={`w-full h-8 px-3 rounded-lg border text-xs focus:outline-none focus:border-[#0080FF] ${
-              isDarkMode ? 'bg-[#060a14] border-slate-700 text-slate-200 placeholder-slate-500' : 'bg-white border-slate-300 text-slate-800 placeholder-slate-400'
+            id="logs-date-from"
+            type="date"
+            bind:value={dateFrom}
+            onchange={() => void reloadLogs(true)}
+            class={`bg-transparent text-xs font-mono focus:outline-none cursor-pointer ${
+              isDarkMode ? '[color-scheme:dark]' : ''
             }`}
           />
-        </div>
-        <button
-          type="submit"
-          class="h-8 px-3 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold transition cursor-pointer flex-shrink-0"
+        </label>
+
+        <label
+          for="logs-date-to"
+          class={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-full text-xs font-medium border transition-colors ${
+            dateTo
+              ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+              : isDarkMode
+                ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18]'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+          }`}
         >
-          Filtrar
-        </button>
+          <span class="font-normal text-slate-400">Hasta:</span>
+          <input
+            id="logs-date-to"
+            type="date"
+            bind:value={dateTo}
+            onchange={() => void reloadLogs(true)}
+            class={`bg-transparent text-xs font-mono focus:outline-none cursor-pointer ${
+              isDarkMode ? '[color-scheme:dark]' : ''
+            }`}
+          />
+        </label>
       </div>
     </form>
   </div>

@@ -29,9 +29,9 @@
 </script>
 
         <div data-dashboard-view="true" class="space-y-3 w-full min-w-0">
-          <!-- BARRA DE CONTROL COMPACTA DEL DASHBOARD (OPERATIVO SOBRIO) -->
-          <div class={`rounded-md px-3 py-2 border ${
-            appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
+          <!-- BARRA DE CONTROL COMPACTA DEL DASHBOARD (HOMOGÉNEA CON CENTRO DE CONTROL) -->
+          <div class={`rounded-xl px-3 py-2.5 border ${
+            appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
           }`}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <!-- Filtro de Período Temporal -->
@@ -41,16 +41,16 @@
                   <span>Período:</span>
                 </span>
 
-                <div class={`flex flex-wrap sm:inline-flex max-w-full rounded-md p-0.5 border gap-0.5 text-xs ${
-                  appSession.isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-slate-100/80'
+                <div class={`flex flex-wrap sm:inline-flex max-w-full rounded-full p-0.5 border gap-0.5 text-xs ${
+                  appSession.isDarkMode ? 'border-white/[0.08] bg-white/[0.03]' : 'border-slate-200 bg-slate-100/80'
                 }`}>
                   <button
                     type="button"
                     onclick={() => { store.dashboardPeriodMode = 'ALL'; store.loadAllDashboardData(); }}
-                    class={`h-7 px-2.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    class={`h-7 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                       store.dashboardPeriodMode === 'ALL'
                         ? 'bg-[#0080FF] text-white font-semibold'
-                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/[0.06]' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                     }`}
                   >
                     Histórico
@@ -58,10 +58,10 @@
                   <button
                     type="button"
                     onclick={() => { store.dashboardPeriodMode = 'THIS_MONTH'; store.loadAllDashboardData(); }}
-                    class={`h-7 px-2.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    class={`h-7 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                       store.dashboardPeriodMode === 'THIS_MONTH'
                         ? 'bg-[#0080FF] text-white font-semibold'
-                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/[0.06]' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                     }`}
                   >
                     Este mes
@@ -69,10 +69,10 @@
                   <button
                     type="button"
                     onclick={() => { store.dashboardPeriodMode = 'LAST_MONTH'; store.loadAllDashboardData(); }}
-                    class={`h-7 px-2.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    class={`h-7 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                       store.dashboardPeriodMode === 'LAST_MONTH'
                         ? 'bg-[#0080FF] text-white font-semibold'
-                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/[0.06]' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                     }`}
                   >
                     Mes anterior
@@ -80,10 +80,10 @@
                   <button
                     type="button"
                     onclick={() => { store.dashboardPeriodMode = 'LAST_30_DAYS'; store.loadAllDashboardData(); }}
-                    class={`h-7 px-2.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    class={`h-7 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                       store.dashboardPeriodMode === 'LAST_30_DAYS'
                         ? 'bg-[#0080FF] text-white font-semibold'
-                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/[0.06]' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                     }`}
                   >
                     30 días
@@ -98,10 +98,10 @@
                       }
                       store.loadAllDashboardData();
                     }}
-                    class={`h-7 px-2.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    class={`h-7 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                       store.dashboardPeriodMode === 'CUSTOM'
                         ? 'bg-[#0080FF] text-white font-semibold'
-                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-white/[0.06]' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                     }`}
                   >
                     Personalizado
@@ -109,10 +109,10 @@
                 </div>
 
                 {#if store.dashboardPeriodMode === 'CUSTOM'}
-                  <div class={`flex flex-wrap items-center gap-1.5 pl-0 sm:pl-2 sm:border-l w-full sm:w-auto ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-300'}`}>
+                  <div class={`flex flex-wrap items-center gap-1.5 pl-0 sm:pl-2 sm:border-l w-full sm:w-auto ${appSession.isDarkMode ? 'border-white/[0.08]' : 'border-slate-300'}`}>
                     <!-- Selector de tipo: Por Mes o Rango de Fechas -->
-                    <div class={`inline-flex rounded-md p-0.5 border text-[11px] ${
-                      appSession.isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-slate-100'
+                    <div class={`inline-flex rounded-full p-0.5 border text-[11px] ${
+                      appSession.isDarkMode ? 'border-white/[0.08] bg-white/[0.03]' : 'border-slate-200 bg-slate-100'
                     }`}>
                       <button
                         type="button"
@@ -124,7 +124,7 @@
                           }
                           store.loadAllDashboardData();
                         }}
-                        class={`px-2 py-0.5 rounded font-medium transition-colors cursor-pointer ${
+                        class={`px-2.5 py-0.5 rounded-full font-medium transition-colors cursor-pointer ${
                           store.dashboardCustomType === 'month'
                             ? 'bg-[#0080FF] text-white font-semibold'
                             : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -140,7 +140,7 @@
                             store.syncMonthToRange(store.dashboardMonth);
                           }
                         }}
-                        class={`px-2 py-0.5 rounded font-medium transition-colors cursor-pointer ${
+                        class={`px-2.5 py-0.5 rounded-full font-medium transition-colors cursor-pointer ${
                           store.dashboardCustomType === 'range'
                             ? 'bg-[#0080FF] text-white font-semibold'
                             : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -153,26 +153,25 @@
                     {#if store.dashboardCustomType === 'month'}
                       <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
                         {#if store.availableMonths.length > 0}
-                          <div class="w-44 max-w-full">
-                            <OrdexaSelect
-                              ariaLabel="Mes del dashboard"
-                              options={store.availableMonths.map((m) => ({
-                                value: m.month_str,
-                                label: `${store.formatMonthName(m.month_str)} (${m.count} OTs)`,
-                              }))}
-                              value={store.dashboardMonth}
-                              size="xs"
-                              searchable={store.availableMonths.length >= 8}
-                              minMenuWidth={195}
-                              isDarkMode={appSession.isDarkMode}
-                              triggerClass="min-h-[32px] sm:min-h-[28px] sm:h-7 px-2 text-xs font-medium rounded-md"
-                              onchange={(nextMonth) => {
+                          <SingleFilterDropdown
+                            label="Mes"
+                            items={store.availableMonths.map((m) => ({
+                              id: m.month_str,
+                              label: store.formatMonthName(m.month_str),
+                              sublabel: `${m.count} OTs`,
+                            }))}
+                            bind:value={() => store.dashboardMonth || store.availableMonths[0]?.month_str || '', (nextMonth) => {
+                              if (nextMonth && nextMonth !== store.dashboardMonth) {
                                 store.dashboardMonth = nextMonth;
                                 store.syncMonthToRange(store.dashboardMonth);
                                 store.loadAllDashboardData();
-                              }}
-                            />
-                          </div>
+                              }
+                            }}
+                            defaultId={store.availableMonths[0]?.month_str || ''}
+                            isDarkMode={appSession.isDarkMode}
+                            dropdownWidthClass="w-56"
+                            title="Mes del dashboard"
+                          />
                         {/if}
                         <input 
                           type="month" 
@@ -181,8 +180,10 @@
                             store.syncMonthToRange(store.dashboardMonth);
                             store.loadAllDashboardData();
                           }}
-                          class={`h-7 px-2 text-xs rounded-md border ${
-                            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'
+                          class={`h-[30px] px-3 text-xs rounded-full border ${
+                            appSession.isDarkMode
+                              ? 'bg-white/[0.04] border-white/[0.1] text-white [color-scheme:dark]'
+                              : 'bg-white border-slate-200 text-slate-800'
                           }`}
                         />
                       </div>
@@ -192,16 +193,20 @@
                         <input 
                           type="date" 
                           bind:value={store.dashboardDateFrom}
-                          class={`h-7 px-2 text-xs rounded-md border ${
-                            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'
+                          class={`h-[30px] px-3 text-xs font-mono rounded-full border ${
+                            appSession.isDarkMode
+                              ? 'bg-white/[0.04] border-white/[0.1] text-white [color-scheme:dark]'
+                              : 'bg-white border-slate-200 text-slate-800'
                           }`}
                         />
                         <span class="text-[11px] text-slate-400 font-medium">A:</span>
                         <input 
                           type="date" 
                           bind:value={store.dashboardDateTo}
-                          class={`h-7 px-2 text-xs rounded-md border ${
-                            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'
+                          class={`h-[30px] px-3 text-xs font-mono rounded-full border ${
+                            appSession.isDarkMode
+                              ? 'bg-white/[0.04] border-white/[0.1] text-white [color-scheme:dark]'
+                              : 'bg-white border-slate-200 text-slate-800'
                           }`}
                         />
                         <button
@@ -210,7 +215,7 @@
                             store.dashboardCustomType = 'range';
                             store.loadAllDashboardData();
                           }}
-                          class="h-7 px-2.5 rounded-md bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                          class="h-[30px] px-3 rounded-full bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
                         >
                           <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"/></svg>
                           <span>Aplicar</span>
@@ -225,10 +230,10 @@
               <div class="flex flex-wrap items-center gap-2">
                 {#if activeSweepSummary}
                   <div
-                    class={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium max-w-full sm:whitespace-nowrap tabular-nums ${
+                    class={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium max-w-full sm:whitespace-nowrap tabular-nums ${
                       appSession.isDarkMode
-                        ? 'bg-[#060a14] border-slate-800 text-slate-300'
-                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                        ? 'bg-white/[0.05] text-slate-300'
+                        : 'bg-slate-100 text-slate-700'
                     }`}
                     title={activeSweepTooltip}
                   >
@@ -1034,10 +1039,10 @@
             {/if}
           {:else if store.activeDashboardTab === 'zones'}
             <!-- BARRA COMPACTA DE FILTROS GEOGRÁFICOS (ESTILO CENTRO DE CONTROL) -->
-            <div class={`p-2.5 rounded-md border flex flex-wrap items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div class={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200 shadow-xs'}`}>
               <div class="flex flex-wrap items-center gap-1.5">
                 <!-- Agrupación: Colonia vs Sector -->
-                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
+                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-full border ${appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'}`}>
                   <button
                     type="button"
                     onclick={() => {
@@ -1046,7 +1051,7 @@
                         store.loadDashboardZonesStats('colonia', store.dashboardZonesStatusScope);
                       }
                     }}
-                    class={`h-6 px-2.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-3 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.dashboardZoneMode === 'colonia'
                         ? 'bg-[#0080FF] text-white'
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1062,7 +1067,7 @@
                         store.loadDashboardZonesStats('sector', store.dashboardZonesStatusScope);
                       }
                     }}
-                    class={`h-6 px-2.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-3 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.dashboardZoneMode === 'sector'
                         ? 'bg-[#0080FF] text-white'
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1073,7 +1078,7 @@
                 </div>
 
                 <!-- Universo de estados -->
-                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
+                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-full border ${appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'}`}>
                   <button
                     type="button"
                     onclick={() => {
@@ -1082,7 +1087,7 @@
                         store.loadDashboardZonesStats(store.dashboardZoneMode, 'ALL');
                       }
                     }}
-                    class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.dashboardZonesStatusScope === 'ALL'
                         ? 'bg-slate-700 text-white'
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1098,7 +1103,7 @@
                         store.loadDashboardZonesStats(store.dashboardZoneMode, 'OPEN');
                       }
                     }}
-                    class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.dashboardZonesStatusScope === 'OPEN'
                         ? 'bg-amber-600 text-white'
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1114,7 +1119,7 @@
                         store.loadDashboardZonesStats(store.dashboardZoneMode, 'EXECUTED');
                       }
                     }}
-                    class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.dashboardZonesStatusScope === 'EXECUTED'
                         ? 'bg-emerald-600 text-white'
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1125,16 +1130,16 @@
                 </div>
 
                 {#if store.zonesStats && store.zonesStats.bases.length > 0}
-                  <div class="flex flex-wrap items-center gap-1 pl-1">
+                  <div class="flex flex-wrap items-center gap-1.5 pl-1">
                     <button
                       type="button"
                       onclick={() => store.selectedZoneBaseFilter = 'ALL'}
-                      class={`h-7 px-2.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer tabular-nums ${
+                      class={`h-7 px-3 rounded-full text-xs font-medium border transition-colors cursor-pointer tabular-nums ${
                         store.selectedZoneBaseFilter === 'ALL'
-                          ? 'bg-[#0080FF] text-white border-[#0080FF]'
+                          ? 'bg-[#0080FF] text-white border-[#0080FF] font-semibold'
                           : appSession.isDarkMode
-                            ? 'bg-[#060a14] text-slate-300 border-slate-800 hover:border-slate-600'
-                            : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                            ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18] hover:text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                       }`}
                     >
                       Bases: Todas ({store.zonesStats.bases.length})
@@ -1143,12 +1148,12 @@
                       <button
                         type="button"
                         onclick={() => store.selectedZoneBaseFilter = store.selectedZoneBaseFilter === bChip.base_name ? 'ALL' : bChip.base_name}
-                        class={`h-7 px-2.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer flex items-center gap-1 ${
+                        class={`h-7 px-3 rounded-full text-xs font-medium border transition-colors cursor-pointer flex items-center gap-1 ${
                           store.selectedZoneBaseFilter === bChip.base_name
-                            ? 'bg-[#0080FF] text-white border-[#0080FF]'
+                            ? 'bg-[#0080FF] text-white border-[#0080FF] font-semibold'
                             : appSession.isDarkMode
-                              ? 'bg-[#060a14] text-slate-300 border-slate-800 hover:border-slate-600'
-                              : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                              ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18] hover:text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                         }`}
                       >
                         <span>{bChip.base_name}</span>
@@ -1679,7 +1684,7 @@
             {/if}
           {:else if store.activeDashboardTab === 'technicians'}
             <!-- BARRA COMPACTA DE FILTROS DE PRODUCTIVIDAD DE TÉCNICOS -->
-            <div class={`p-2.5 rounded-md border flex flex-wrap items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div class={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200 shadow-xs'}`}>
               <div class="flex flex-wrap items-center gap-1.5">
                 <SmartFilterDropdown
                   label="Empresas"
@@ -1728,12 +1733,20 @@
                   onchange={() => store.loadDashboardTechniciansProductivity()}
                 />
 
-                <label class={`flex items-center gap-1.5 px-1.5 text-[11px] font-medium cursor-pointer select-none ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                <label
+                  class={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer select-none transition-colors ${
+                    store.techProdOnlyWithActivity
+                      ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+                      : appSession.isDarkMode
+                        ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18]'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     bind:checked={store.techProdOnlyWithActivity}
                     onchange={() => store.loadDashboardTechniciansProductivity()}
-                    class="rounded border-slate-500 text-[#0080FF] focus:ring-[#0080FF]"
+                    class="rounded border-slate-500 accent-[#0080FF]"
                   />
                   <span>Con actividad</span>
                 </label>
@@ -1742,7 +1755,7 @@
                   <button
                     type="button"
                     onclick={() => store.techProdHighlightedDay = null}
-                    class="h-7 px-2 rounded-md text-[11px] font-semibold bg-[#0080FF]/12 text-[#0080FF] border border-[#0080FF]/30 hover:bg-[#0080FF]/20 transition-colors cursor-pointer tabular-nums"
+                    class="px-3 py-1.5 rounded-full text-xs font-semibold bg-[#0080FF]/12 text-[#0080FF] border border-[#0080FF]/40 hover:bg-[#0080FF]/20 transition-colors cursor-pointer tabular-nums"
                   >
                     Día {store.techProdHighlightedDay} ✕
                   </button>
@@ -1761,13 +1774,16 @@
                       store.techProdHighlightedDay = null;
                       store.loadDashboardTechniciansProductivity();
                     }}
-                    class={`h-7 px-2 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
                       appSession.isDarkMode
-                        ? 'border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
-                        : 'border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
                     }`}
                   >
-                    Limpiar
+                    <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    <span>Limpiar</span>
                   </button>
                 {/if}
               </div>
@@ -1775,7 +1791,7 @@
               <div class="flex flex-wrap items-center gap-1.5">
                 {#if store.techProdData}
                   <span
-                    class="px-2 py-1 rounded-md text-[11px] font-mono font-semibold tabular-nums bg-[#0080FF]/10 text-[#0080FF] border border-[#0080FF]/25"
+                    class="px-3 py-1 rounded-full text-[11px] font-mono font-semibold tabular-nums bg-[#0080FF]/10 text-[#0080FF] border border-[#0080FF]/25"
                     title="Ejecutadas mide Fecha Fin + estado Ejecutada. En Ruta conserva todas las OTs visitadas aunque reprogramaran."
                   >
                     {formatDate(store.techProdData.date_from)} — {formatDate(store.techProdData.date_to)}
@@ -1805,11 +1821,11 @@
                   />
                 {/if}
 
-                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
+                <div class={`flex flex-wrap sm:inline-flex max-w-full gap-0.5 p-0.5 rounded-full border ${appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'}`}>
                   <button
                     type="button"
                     onclick={() => store.techProdCellMode = 'meta'}
-                    class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.techProdCellMode === 'meta'
                         ? 'bg-[#0080FF] text-white'
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1821,7 +1837,7 @@
                   <button
                     type="button"
                     onclick={() => store.techProdCellMode = 'ratio'}
-                    class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.techProdCellMode === 'ratio'
                         ? (appSession.isDarkMode ? 'bg-slate-700 text-white' : 'bg-slate-800 text-white')
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1833,7 +1849,7 @@
                   <button
                     type="button"
                     onclick={() => store.techProdCellMode = 'executed_only'}
-                    class={`h-6 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                    class={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       store.techProdCellMode === 'executed_only'
                         ? 'bg-emerald-600 text-white'
                         : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -2277,40 +2293,35 @@
                     onchange={() => store.loadDashboardCustomerRecurrence()}
                   />
 
-                  <div class="w-40 max-w-full">
-                    <OrdexaSelect
-                      ariaLabel="Ventana de días entre OTs"
-                      options={[
-                        { value: '', label: 'Días entre OTs: Todos' },
-                        { value: '0', label: 'Mismo día (0d)' },
-                        { value: '1', label: '0–1 día' },
-                        { value: '2', label: '0–2 días' },
-                        { value: '3', label: 'Hasta 3 días' },
-                        { value: '7', label: 'Hasta 7 días' },
-                        { value: '15', label: 'Hasta 15 días' },
-                        { value: '30', label: 'Hasta 30 días' },
-                      ]}
-                      value={store.recurrenceMaxDays}
-                      size="xs"
-                      searchable={false}
-                      minMenuWidth={175}
-                      isDarkMode={appSession.isDarkMode}
-                      triggerClass="min-h-[32px] sm:min-h-[28px] sm:h-7 px-2 rounded-md text-xs font-medium"
-                      onchange={(v) => { store.recurrenceMaxDays = v; void store.loadDashboardCustomerRecurrence(); }}
-                    />
-                  </div>
+                  <SingleFilterDropdown
+                    label="Días entre OTs"
+                    items={[
+                      { id: '', label: 'Todos' },
+                      { id: '0', label: 'Mismo día (0d)' },
+                      { id: '1', label: '0–1 día' },
+                      { id: '2', label: '0–2 días' },
+                      { id: '3', label: 'Hasta 3 días' },
+                      { id: '7', label: 'Hasta 7 días' },
+                      { id: '15', label: 'Hasta 15 días' },
+                      { id: '30', label: 'Hasta 30 días' },
+                    ]}
+                    bind:value={store.recurrenceMaxDays}
+                    defaultId=""
+                    isDarkMode={appSession.isDarkMode}
+                    dropdownWidthClass="w-52"
+                    title="Ventana máxima de días entre OT previa y OT posterior"
+                    onchange={() => store.loadDashboardCustomerRecurrence()}
+                  />
                 </div>
 
                 <div class="flex flex-wrap items-center gap-1.5">
                   <div
-                    class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium select-none ${
+                    class={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-medium select-none ${
                       store.recurrenceEarlyAdditionOnly
-                        ? appSession.isDarkMode
-                          ? 'bg-sky-500/12 border-sky-500/35 text-sky-300'
-                          : 'bg-sky-50 border-sky-300 text-sky-800'
+                        ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
                         : appSession.isDarkMode
-                          ? 'bg-[#060a14] border-slate-700 text-slate-400'
-                          : 'bg-slate-50 border-slate-300 text-slate-600'
+                          ? 'border-white/[0.08] bg-white/[0.04] text-slate-300'
+                          : 'border-slate-200 bg-white text-slate-700'
                     }`}
                     title="Solo correlaciona Adición → Reparación si la reparación ocurre dentro de los días indicados"
                   >
@@ -2337,7 +2348,7 @@
                         searchable={false}
                         minMenuWidth={90}
                         isDarkMode={appSession.isDarkMode}
-                        triggerClass="h-6 min-h-[24px] px-1.5 py-0 text-[11px] font-mono font-bold border-0 bg-transparent"
+                        triggerClass="h-5 min-h-[20px] px-1.5 py-0 text-[11px] font-mono font-bold border-0 bg-transparent"
                         onchange={(v) => {
                           store.recurrenceEarlyAdditionDays = Number(v);
                           void store.loadDashboardCustomerRecurrence();
@@ -2348,24 +2359,42 @@
 
                   <form
                     onsubmit={(e) => { e.preventDefault(); void store.loadDashboardCustomerRecurrence(); }}
-                    class="flex items-center gap-1 w-full sm:w-auto"
+                    class="flex items-center gap-1.5 w-full sm:w-auto"
                   >
-                    <input
-                      type="text"
-                      bind:value={store.recurrenceSearch}
-                      placeholder="Código o cliente..."
-                      class={`h-8 sm:h-7 px-2.5 text-xs rounded-md border w-full sm:w-40 ${
-                        appSession.isDarkMode
-                          ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500'
-                          : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
-                      }`}
-                    />
+                    <div class="relative flex-1 sm:w-44 min-w-0">
+                      <input
+                        type="text"
+                        bind:value={store.recurrenceSearch}
+                        placeholder="Código o cliente..."
+                        class={`h-8 sm:h-[30px] pl-8 pr-6 text-xs rounded-full border w-full focus:outline-none transition-colors ${
+                          appSession.isDarkMode
+                            ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
+                        }`}
+                      />
+                      <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                      </svg>
+                      {#if store.recurrenceSearch}
+                        <button
+                          type="button"
+                          onclick={() => {
+                            store.recurrenceSearch = '';
+                            void store.loadDashboardCustomerRecurrence();
+                          }}
+                          aria-label="Limpiar búsqueda"
+                          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      {/if}
+                    </div>
                     <button
                       type="submit"
-                      class={`h-7 px-2.5 rounded-md border text-xs font-semibold cursor-pointer transition-colors ${
+                      class={`h-8 sm:h-[30px] px-3 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                         appSession.isDarkMode
-                          ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-                          : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                          ? 'bg-white/[0.08] hover:bg-white/[0.15] text-white'
+                          : 'bg-slate-900 hover:bg-slate-800 text-white'
                       }`}
                     >
                       Filtrar
@@ -2376,9 +2405,16 @@
                     <button
                       type="button"
                       onclick={store.resetRecurrenceFilters}
-                      class="h-7 px-2 rounded-md bg-rose-500/12 hover:bg-rose-500/20 text-rose-400 text-xs font-medium cursor-pointer transition-colors"
+                      class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                        appSession.isDarkMode
+                          ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                          : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                      }`}
                     >
-                      Limpiar
+                      <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                      </svg>
+                      <span>Limpiar</span>
                     </button>
                   {/if}
                 </div>

@@ -40,6 +40,116 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number):
   });
 }
 
+export interface CompressionFormatSpec {
+  mimeType: 'image/webp' | 'image/jpeg' | 'image/png';
+  ext: 'webp' | 'jpg' | 'png';
+  qualities: readonly number[];
+  targetBytes: number;
+}
+
+export const WEBP_COMPRESSION_SPEC: CompressionFormatSpec = {
+  mimeType: 'image/webp',
+  ext: 'webp',
+  qualities: [0.8, 0.72, 0.64],
+  targetBytes: 185 * 1024,
+};
+
+export const JPEG_COMPRESSION_SPEC: CompressionFormatSpec = {
+  mimeType: 'image/jpeg',
+  ext: 'jpg',
+  qualities: [0.82, 0.7, 0.58],
+  targetBytes: 260 * 1024,
+};
+
+export type BlobEncoder = (mime: string, quality: number) => Promise<Blob | null>;
+
+/**
+ * Codifica usando WebP como primera opción (menor peso con mejor nitidez).
+ * Si el navegador no soporta codificar WebP real en `<canvas>` (p. ej. Safari
+ * antiguo que devuelve silently `image/png` o `null`), cae limpiamente a JPEG.
+ */
+export async function encodeWithQualityLadder(
+  encode: BlobEncoder,
+  opts?: { targetBytes?: number }
+): Promise<{ blob: Blob; mimeType: 'image/webp' | 'image/jpeg' | 'image/png'; ext: 'webp' | 'jpg' | 'png' }> {
+  const tryLadder = async (
+    spec: CompressionFormatSpec
+  ): Promise<Blob | null> => {
+    const goal = opts?.targetBytes ?? spec.targetBytes;
+    let best: Blob | null = null;
+    for (const q of spec.qualities) {
+      const candidate = await encode(spec.mimeType, q);
+      // Algunos navegadores ignoran `image/webp` y retornan PNG gigante sin compresión.
+      if (!candidate || candidate.type !== spec.mimeType) {
+        return best;
+      }
+      if (!best || candidate.size < best.size) {
+        best = candidate;
+      }
+      if (best.size <= goal) break;
+    }
+    return best;
+  };
+
+  const webpBlob = await tryLadder(WEBP_COMPRESSION_SPEC);
+  if (webpBlob) {
+    return { blob: webpBlob, mimeType: 'image/webp', ext: 'webp' };
+  }
+
+  const jpegBlob = await tryLadder(JPEG_COMPRESSION_SPEC);
+  if (jpegBlob) {
+    return { blob: jpegBlob, mimeType: 'image/jpeg', ext: 'jpg' };
+  }
+
+  const pngBlob = await encode('image/png', 0.92);
+  if (!pngBlob) {
+    throw new Error('El navegador no pudo generar la imagen comprimida.');
+  }
+  return { blob: pngBlob, mimeType: 'image/png', ext: 'png' };
+}
+
+function drawResizedToCanvas(
+  source: CanvasImageSource,
+  origWidth: number,
+  origHeight: number,
+  targetWidth: number,
+  targetHeight: number
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('No se pudo inicializar el lienzo de compresión gráfica.');
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  // Downscale progresivo (tope 2x final) cuando la cámara entrega sensores muy grandes (12–48 MP)
+  // para conservar mayor nitidez de series/etiquetas sin aumentar el peso final.
+  if (origWidth > targetWidth * 2 && origHeight > targetHeight * 2) {
+    const stepCanvas = document.createElement('canvas');
+    stepCanvas.width = targetWidth * 2;
+    stepCanvas.height = targetHeight * 2;
+    try {
+      const stepCtx = stepCanvas.getContext('2d');
+      if (stepCtx) {
+        stepCtx.imageSmoothingEnabled = true;
+        stepCtx.imageSmoothingQuality = 'high';
+        stepCtx.drawImage(source, 0, 0, stepCanvas.width, stepCanvas.height);
+        ctx.drawImage(stepCanvas, 0, 0, targetWidth, targetHeight);
+        return canvas;
+      }
+    } finally {
+      stepCanvas.width = 0;
+      stepCanvas.height = 0;
+    }
+  }
+
+  ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
+  return canvas;
+}
+
 async function decodeImageSource(file: File): Promise<{
   source: CanvasImageSource;
   width: number;
@@ -78,15 +188,14 @@ async function decodeImageSource(file: File): Promise<{
 
 /**
  * Redimensiona y comprime fotos tomadas en campo (hasta 1280px en su lado mayor)
- * usando JPEG optimizado (compatible nativo con Excel/OOXML y navegadores móviles),
- * preservando nitidez de series/etiquetas (~120-260 KB).
+ * priorizando WebP (~25-35% más liviano que JPEG manteniendo nitidez) con respaldo
+ * automático a JPEG en navegadores sin codificador WebP.
  */
 export async function compressFieldImage(
   file: File,
   opts?: { maxDim?: number; targetBytes?: number; maxHardBytes?: number }
 ): Promise<CompressedFieldImage> {
   const maxDim = opts?.maxDim ?? 1280;
-  const targetBytes = opts?.targetBytes ?? 260 * 1024;
   const maxHardBytes = opts?.maxHardBytes ?? 1_450_000;
 
   if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) {
@@ -96,62 +205,41 @@ export async function compressFieldImage(
   const decoded = await decodeImageSource(file);
   try {
     const { width, height } = computeScaledDimensions(decoded.width, decoded.height, maxDim);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('No se pudo inicializar el lienzo de compresión gráfica.');
-    }
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(decoded.source, 0, 0, width, height);
-
-    let mimeType = 'image/jpeg';
-    let bestBlob = await canvasToBlob(canvas, 'image/jpeg', 0.82);
-    if (!bestBlob) {
-      mimeType = 'image/png';
-      bestBlob = await canvasToBlob(canvas, 'image/png', 0.92);
-    }
-
-    if (mimeType === 'image/jpeg' && bestBlob && bestBlob.size > targetBytes) {
-      for (const q of [0.7, 0.58]) {
-        const nextBlob = await canvasToBlob(canvas, 'image/jpeg', q);
-        if (nextBlob && nextBlob.size < bestBlob.size) {
-          bestBlob = nextBlob;
-        }
-        if (bestBlob && bestBlob.size <= targetBytes) break;
-      }
-    }
-
-    if (!bestBlob) {
-      throw new Error(`No se pudo comprimir "${file.name}".`);
-    }
-    if (bestBlob.size > maxHardBytes) {
-      throw new Error(
-        `Incluso tras comprimir (${formatBytesCompact(bestBlob.size)}), "${file.name}" supera el límite de 1.4 MB.`
+    const canvas = drawResizedToCanvas(decoded.source, decoded.width, decoded.height, width, height);
+    try {
+      const { blob: bestBlob, mimeType, ext } = await encodeWithQualityLadder(
+        (mime, q) => canvasToBlob(canvas, mime, q),
+        opts?.targetBytes ? { targetBytes: opts.targetBytes } : undefined
       );
+
+      if (bestBlob.size > maxHardBytes) {
+        throw new Error(
+          `Incluso tras comprimir (${formatBytesCompact(bestBlob.size)}), "${file.name}" supera el límite de 1.4 MB.`
+        );
+      }
+
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'evidencia_campo';
+      const previewUrl = URL.createObjectURL(bestBlob);
+      const savedPct =
+        file.size > 0
+          ? Math.max(0, Math.round(((file.size - bestBlob.size) / file.size) * 100))
+          : 0;
+
+      return {
+        blob: bestBlob,
+        previewUrl,
+        filename: `${baseName}.${ext}`,
+        mimeType,
+        width,
+        height,
+        originalSizeBytes: file.size,
+        compressedSizeBytes: bestBlob.size,
+        savedPct,
+      };
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
-
-    const baseName = file.name.replace(/\.[^.]+$/, '') || 'evidencia_campo';
-    const ext = mimeType === 'image/png' ? 'png' : 'jpg';
-    const previewUrl = URL.createObjectURL(bestBlob);
-    const savedPct =
-      file.size > 0
-        ? Math.max(0, Math.round(((file.size - bestBlob.size) / file.size) * 100))
-        : 0;
-
-    return {
-      blob: bestBlob,
-      previewUrl,
-      filename: `${baseName}.${ext}`,
-      mimeType,
-      width,
-      height,
-      originalSizeBytes: file.size,
-      compressedSizeBytes: bestBlob.size,
-      savedPct,
-    };
   } finally {
     decoded.cleanup();
   }

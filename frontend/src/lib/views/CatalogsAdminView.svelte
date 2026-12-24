@@ -866,23 +866,39 @@
                 <div class="flex flex-wrap items-center justify-between gap-2.5 mb-3">
                   <div class="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-md">
                     <div class="relative w-full">
-                      <svg class="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <svg class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                       </svg>
                       <input 
                         type="text"
                         bind:value={catalogsStore.baseSearchQuery}
                         placeholder="Buscar base por nombre o código..."
-                        class={`w-full pl-8 pr-2.5 py-1.5 rounded-lg border text-xs ${
-                          appSession.isDarkMode ? 'bg-[#0a0f1d] border-slate-800 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 text-slate-800 placeholder-slate-400'
+                        class={`w-full h-8 pl-8 pr-7 rounded-full border text-xs outline-none transition-colors ${
+                          appSession.isDarkMode
+                            ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                         }`}
                       />
+                      {#if catalogsStore.baseSearchQuery}
+                        <button
+                          type="button"
+                          onclick={() => (catalogsStore.baseSearchQuery = '')}
+                          aria-label="Limpiar búsqueda"
+                          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      {/if}
                     </div>
                     {#if catalogsStore.baseSearchQuery.trim()}
                       <button 
                         type="button" 
                         onclick={() => catalogsStore.baseSearchQuery = ''} 
-                        class="text-[11px] text-slate-400 hover:text-white px-2 py-1 rounded bg-slate-800/60"
+                        class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+                          appSession.isDarkMode
+                            ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                            : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                        }`}
                       >
                         Limpiar
                       </button>
@@ -1096,11 +1112,23 @@
                         type="text"
                         bind:value={catalogsStore.branchMappingSearch}
                         placeholder="Buscar sucursal o base..."
-                        class={`pl-8 pr-3 py-1.5 text-xs rounded-lg border transition-colors w-56 ${
-                          appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-300 placeholder-slate-400'
+                        class={`h-8 pl-8 pr-7 text-xs rounded-full border transition-colors w-56 outline-none ${
+                          appSession.isDarkMode
+                            ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                         }`}
                       />
-                      <svg class="w-4 h-4 text-slate-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                      <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                      {#if catalogsStore.branchMappingSearch}
+                        <button
+                          type="button"
+                          onclick={() => (catalogsStore.branchMappingSearch = '')}
+                          aria-label="Limpiar búsqueda"
+                          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      {/if}
                     </div>
 
                     <SmartFilterDropdown
@@ -1136,9 +1164,13 @@
                         catalogsStore.branchMappingStatusFilter = new Set();
                         catalogsStore.branchMappingStatusMode = 'include';
                       }}
-                      class="text-xs text-rose-400 hover:text-rose-300 font-medium cursor-pointer"
+                      class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                        appSession.isDarkMode
+                          ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                          : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                      }`}
                     >
-                      Limpiar Filtros
+                      Limpiar
                     </button>
                   {/if}
                 </div>
@@ -1389,17 +1421,17 @@
                     </p>
                   </div>
 
-                  <div class="flex flex-wrap items-center gap-2">
-                    <div class={`inline-flex rounded-lg border p-0.5 text-[11px] font-semibold ${
-                      appSession.isDarkMode ? 'bg-[#060a14] border-slate-700' : 'bg-slate-100 border-slate-300'
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <div class={`inline-flex rounded-full border p-0.5 text-xs font-medium ${
+                      appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'
                     }`}>
                       <button
                         type="button"
                         onclick={() => (catalogsStore.techCatalogRoleFilter = 'ALL')}
-                        class={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                        class={`px-3 py-1 rounded-full cursor-pointer transition ${
                           catalogsStore.techCatalogRoleFilter === 'ALL'
-                            ? 'bg-[#0080FF] text-white'
-                            : 'text-slate-400 hover:text-white'
+                            ? 'bg-[#0080FF] text-white font-semibold'
+                            : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         Todos ({catalogsStore.allTechnicians.length})
@@ -1407,10 +1439,10 @@
                       <button
                         type="button"
                         onclick={() => (catalogsStore.techCatalogRoleFilter = 'LIDER')}
-                        class={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                        class={`px-3 py-1 rounded-full cursor-pointer transition ${
                           catalogsStore.techCatalogRoleFilter === 'LIDER'
-                            ? 'bg-[#0080FF] text-white'
-                            : 'text-slate-400 hover:text-white'
+                            ? 'bg-[#0080FF] text-white font-semibold'
+                            : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         Líderes ({catalogsStore.leadersCount})
@@ -1418,10 +1450,10 @@
                       <button
                         type="button"
                         onclick={() => (catalogsStore.techCatalogRoleFilter = 'AUXILIAR')}
-                        class={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                        class={`px-3 py-1 rounded-full cursor-pointer transition ${
                           catalogsStore.techCatalogRoleFilter === 'AUXILIAR'
-                            ? 'bg-violet-600 text-white'
-                            : 'text-slate-400 hover:text-white'
+                            ? 'bg-violet-600 text-white font-semibold'
+                            : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         Auxiliares ({catalogsStore.auxiliariesCount})
@@ -1433,11 +1465,23 @@
                         type="text"
                         bind:value={catalogsStore.techCatalogSearch}
                         placeholder="Buscar técnico, DNI o base..."
-                        class={`pl-8 pr-3 py-1.5 text-xs rounded-lg border transition-colors w-48 ${
-                          appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 placeholder-slate-400'
+                        class={`h-8 pl-8 pr-7 text-xs rounded-full border transition-colors w-48 outline-none ${
+                          appSession.isDarkMode
+                            ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                         }`}
                       />
-                      <svg class="w-4 h-4 text-slate-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                      <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                      {#if catalogsStore.techCatalogSearch}
+                        <button
+                          type="button"
+                          onclick={() => (catalogsStore.techCatalogSearch = '')}
+                          aria-label="Limpiar búsqueda"
+                          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      {/if}
                     </div>
 
                     <SmartFilterDropdown
@@ -1466,7 +1510,11 @@
                       <button
                         type="button"
                         onclick={() => catalogsStore.resetTechCatalogFilters()}
-                        class="text-xs text-rose-400 hover:text-rose-300 px-2 py-1 font-medium cursor-pointer"
+                        class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                          appSession.isDarkMode
+                            ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                            : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                        }`}
                       >
                         Limpiar
                       </button>
@@ -1747,18 +1795,30 @@
                     </p>
                   </div>
 
-                  <div class="flex flex-wrap items-center gap-2.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
                     <!-- Búsqueda -->
                     <div class="relative">
                       <input 
                         type="text" 
                         bind:value={catalogsStore.jirehTechSearch} 
                         placeholder="Buscar técnico..." 
-                        class={`pl-8 pr-3 py-1.5 text-xs rounded-lg border transition-colors w-48 ${
-                          appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 placeholder-slate-400'
+                        class={`h-8 pl-8 pr-7 text-xs rounded-full border transition-colors w-48 outline-none ${
+                          appSession.isDarkMode
+                            ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                         }`}
                       />
-                      <svg class="w-4 h-4 text-slate-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                      <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                      {#if catalogsStore.jirehTechSearch}
+                        <button
+                          type="button"
+                          onclick={() => (catalogsStore.jirehTechSearch = '')}
+                          aria-label="Limpiar búsqueda"
+                          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      {/if}
                     </div>
 
                     <!-- Filtro por Base -->
@@ -1801,7 +1861,11 @@
                       <button 
                         type="button" 
                         onclick={catalogsStore.resetTechMappingFilters}
-                        class="text-xs text-rose-400 hover:text-rose-300 px-2 py-1 font-medium cursor-pointer"
+                        class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                          appSession.isDarkMode
+                            ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                            : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                        }`}
                       >
                         Limpiar
                       </button>
@@ -2291,38 +2355,44 @@
                 </div>
               </div>
 
-              <!-- BARRA DE FILTROS AVANZADOS MULTISISTEMA -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
-                
-                <!-- BUSCADOR -->
-                <div class="relative">
+              <!-- BARRA DE FILTROS AVANZADOS MULTISISTEMA (ESTILO CENTRO DE CONTROL) -->
+              <div class="space-y-2 mb-3">
+                <div class="relative w-full">
                   <input 
                     type="text" 
                     bind:value={catalogsStore.orderTypeSearch} 
                     placeholder="Buscar por labor, tipo unificado, subclasificación..." 
-                    class={`w-full pl-8 pr-3 py-1.5 text-xs rounded border transition-colors ${
-                      appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500 focus:border-[#0080FF]' : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]'
+                    class={`w-full h-8 pl-8 pr-7 text-xs rounded-full border transition-colors outline-none ${
+                      appSession.isDarkMode
+                        ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                     }`}
                   />
-                  <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                  <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                  {#if catalogsStore.orderTypeSearch}
+                    <button
+                      type="button"
+                      onclick={() => (catalogsStore.orderTypeSearch = '')}
+                      aria-label="Limpiar búsqueda"
+                      class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  {/if}
                 </div>
 
-                <!-- FILTRO POR SISTEMA DE ORIGEN -->
-                <div>
+                <div class={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${appSession.isDarkMode ? 'border-white/[0.05]' : 'border-slate-200/80'}`}>
                   <SmartFilterDropdown
                     label="Sistema"
                     items={catalogsStore.orderTypeSystemOptions}
                     bind:selected={catalogsStore.orderTypeSystemFilter}
                     bind:mode={catalogsStore.orderTypeSystemMode}
                     isDarkMode={appSession.isDarkMode}
-                    isFullWidth={true}
+                    dropdownWidthClass="w-56"
                     placeholder="Buscar sistema..."
                     title="Filtrar tipos de orden por sistema de origen (Incluir / Excluir)"
                   />
-                </div>
 
-                <!-- FILTRO POR SUBCLASIFICACIÓN -->
-                <div>
                   <SmartFilterDropdown
                     label="Subclasificación"
                     allLabel="Todas"
@@ -2330,24 +2400,43 @@
                     bind:selected={catalogsStore.orderTypeCategoryFilter}
                     bind:mode={catalogsStore.orderTypeCategoryMode}
                     isDarkMode={appSession.isDarkMode}
-                    isFullWidth={true}
+                    dropdownWidthClass="w-60"
                     placeholder="Buscar categoría JANTRAR..."
                     title="Filtrar por subclasificación JANTRAR (Incluir / Excluir)"
                   />
-                </div>
 
-                <!-- FILTRO POR ESTADO OPERATIVO -->
-                <div>
                   <SmartFilterDropdown
                     label="Estado Operación"
                     items={ORDER_TYPE_ENSE_OPTIONS}
                     bind:selected={catalogsStore.orderTypeEnseFilter}
                     bind:mode={catalogsStore.orderTypeEnseMode}
                     isDarkMode={appSession.isDarkMode}
-                    isFullWidth={true}
+                    dropdownWidthClass="w-56"
                     placeholder="Buscar estado operativo..."
                     title="Filtrar tipos de orden activos en operación o descartados en Fuera de Área (Incluir / Excluir)"
                   />
+
+                  {#if catalogsStore.orderTypeSearch || catalogsStore.orderTypeSystemFilter.size > 0 || catalogsStore.orderTypeCategoryFilter.size > 0 || catalogsStore.orderTypeEnseFilter.size > 0}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        catalogsStore.orderTypeSearch = '';
+                        catalogsStore.orderTypeSystemFilter = new Set();
+                        catalogsStore.orderTypeSystemMode = 'include';
+                        catalogsStore.orderTypeCategoryFilter = new Set();
+                        catalogsStore.orderTypeCategoryMode = 'include';
+                        catalogsStore.orderTypeEnseFilter = new Set();
+                        catalogsStore.orderTypeEnseMode = 'include';
+                      }}
+                      class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                        appSession.isDarkMode
+                          ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                          : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                      }`}
+                    >
+                      Limpiar
+                    </button>
+                  {/if}
                 </div>
               </div>
 
@@ -2691,25 +2780,41 @@
 
               <!-- BARRA DE HERRAMIENTAS Y VISTAS COMPACTAS -->
               <div class="flex flex-wrap items-center justify-between gap-2.5 mb-3">
-                <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-xl">
+                <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-xl">
                   <div class="relative flex-1 min-w-[180px]">
-                    <svg class="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                     </svg>
                     <input 
                       type="text"
                       bind:value={catalogsStore.sectorSearchQuery}
                       placeholder="Buscar sector por nombre o código..."
-                      class={`w-full pl-8 pr-2.5 py-1.5 rounded-lg border text-xs ${
-                        appSession.isDarkMode ? 'bg-[#0a0f1d] border-slate-800 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 text-slate-800 placeholder-slate-400'
+                      class={`w-full h-8 pl-8 pr-7 rounded-full border text-xs outline-none transition-colors ${
+                        appSession.isDarkMode
+                          ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                       }`}
                     />
+                    {#if catalogsStore.sectorSearchQuery}
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.sectorSearchQuery = '')}
+                        aria-label="Limpiar búsqueda"
+                        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    {/if}
                   </div>
                   {#if catalogsStore.sectorSearchQuery.trim()}
                     <button 
                       type="button" 
                       onclick={() => catalogsStore.sectorSearchQuery = ''} 
-                      class="text-[11px] text-slate-400 hover:text-white px-2 py-1 rounded bg-slate-800/60"
+                      class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        appSession.isDarkMode
+                          ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                          : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                      }`}
                     >
                       Limpiar
                     </button>
@@ -2905,17 +3010,29 @@
 
               <!-- BARRA DE BÚSQUEDA Y FILTROS RÁPIDOS -->
               <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
                   <div class="relative">
                     <input 
                       type="text" 
                       bind:value={catalogsStore.coloniaSearchQuery} 
                       placeholder="Buscar colonia o sector..." 
-                      class={`pl-8 pr-3 py-1.5 text-xs rounded-lg border transition-colors w-56 ${
-                        appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 text-slate-800 placeholder-slate-400'
+                      class={`h-8 pl-8 pr-7 text-xs rounded-full border transition-colors w-56 outline-none ${
+                        appSession.isDarkMode
+                          ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                       }`}
                     />
-                    <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    {#if catalogsStore.coloniaSearchQuery}
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.coloniaSearchQuery = '')}
+                        aria-label="Limpiar búsqueda"
+                        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    {/if}
                   </div>
 
                   <!-- Filtro por Sistema -->
@@ -2931,25 +3048,27 @@
                   />
 
                   <!-- BOTONES DE FILTRO RÁPIDO -->
-                  <div class="flex items-center rounded-lg border border-slate-700 overflow-hidden text-xs">
+                  <div class={`inline-flex rounded-full border p-0.5 text-xs ${
+                    appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'
+                  }`}>
                     <button
                       type="button"
                       onclick={() => catalogsStore.coloniaFilterMode = 'all'}
-                      class={`px-2.5 py-1 font-semibold transition cursor-pointer ${catalogsStore.coloniaFilterMode === 'all' ? 'bg-[#0080FF] text-white' : 'bg-slate-900 text-slate-400 hover:text-white'}`}
+                      class={`px-3 py-1 rounded-full font-medium transition cursor-pointer ${catalogsStore.coloniaFilterMode === 'all' ? 'bg-[#0080FF] text-white font-semibold' : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}
                     >
                       Todas ({catalogsStore.jirehColonias.length})
                     </button>
                     <button
                       type="button"
                       onclick={() => catalogsStore.coloniaFilterMode = 'unlinked'}
-                      class={`px-2.5 py-1 font-semibold transition cursor-pointer ${catalogsStore.coloniaFilterMode === 'unlinked' ? 'bg-amber-600 text-white' : 'bg-slate-900 text-amber-400 hover:text-white'}`}
+                      class={`px-3 py-1 rounded-full font-medium transition cursor-pointer ${catalogsStore.coloniaFilterMode === 'unlinked' ? 'bg-amber-600 text-white font-semibold' : 'text-amber-400 hover:text-amber-300'}`}
                     >
                       Sin Sector ({catalogsStore.unlinkedColoniasCount})
                     </button>
                     <button
                       type="button"
                       onclick={() => catalogsStore.coloniaFilterMode = 'linked'}
-                      class={`px-2.5 py-1 font-semibold transition cursor-pointer ${catalogsStore.coloniaFilterMode === 'linked' ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-emerald-400 hover:text-white'}`}
+                      class={`px-3 py-1 rounded-full font-medium transition cursor-pointer ${catalogsStore.coloniaFilterMode === 'linked' ? 'bg-emerald-600 text-white font-semibold' : 'text-emerald-400 hover:text-emerald-300'}`}
                     >
                       Vinculadas ({catalogsStore.linkedColoniasCount})
                     </button>
@@ -3449,18 +3568,30 @@
               </div>
 
               <!-- BARRA DE FILTROS Y BÚSQUEDA -->
-              <div class={`p-3 rounded-xl border mb-4 flex flex-wrap items-center justify-between gap-3 ${appSession.isDarkMode ? 'bg-[#060a14]/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                <div class="flex flex-wrap items-center gap-3">
+              <div class={`p-3 rounded-xl border mb-4 flex flex-wrap items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200 shadow-xs'}`}>
+                <div class="flex flex-wrap items-center gap-1.5">
                   <div class="relative">
                     <input
                       type="text"
                       bind:value={catalogsStore.statusMappingSearch}
                       placeholder="Buscar estado de origen..."
-                      class={`pl-8 pr-3 py-1.5 text-xs rounded-lg border transition-colors w-56 ${
-                        appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-300 placeholder-slate-400'
+                      class={`h-8 pl-8 pr-7 text-xs rounded-full border transition-colors w-56 outline-none ${
+                        appSession.isDarkMode
+                          ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
                       }`}
                     />
-                    <svg class="w-4 h-4 text-slate-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    {#if catalogsStore.statusMappingSearch}
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.statusMappingSearch = '')}
+                        aria-label="Limpiar búsqueda"
+                        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    {/if}
                   </div>
 
                   <SmartFilterDropdown
@@ -3496,9 +3627,13 @@
                       catalogsStore.statusMappingFilter = new Set();
                       catalogsStore.statusMappingStatusMode = 'include';
                     }}
-                    class="text-xs text-rose-400 hover:text-rose-300 font-medium cursor-pointer"
+                    class={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                      appSession.isDarkMode
+                        ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-300'
+                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                    }`}
                   >
-                    Limpiar Filtros
+                    Limpiar
                   </button>
                 {/if}
               </div>

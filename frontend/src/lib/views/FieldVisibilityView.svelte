@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import EmptyState from '../components/EmptyState.svelte';
-  import OrdexaSelect from '../components/OrdexaSelect.svelte';
+  import SingleFilterDropdown from '../SingleFilterDropdown.svelte';
   import SmartFilterDropdown, { type FilterOption } from '../SmartFilterDropdown.svelte';
   import {
     exportFieldVisibilityExcelFile,
@@ -517,13 +517,13 @@
             type="text"
             bind:value={searchQuery}
             placeholder="Buscar cliente, código, ticket, dirección, técnico..."
-            class={`w-full h-7 rounded-lg pl-7 pr-6 text-[11px] border transition-colors focus:outline-none focus:ring-1 focus:ring-[#0080FF] ${
+            class={`w-full h-8 rounded-full pl-8 pr-7 text-xs border transition-colors focus:outline-none ${
               appSession.isDarkMode
-                ? 'bg-[#060a14] border-slate-700 text-slate-100 placeholder-slate-500'
-                : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400'
+                ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+                : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
             }`}
           />
-          <svg class="w-3.5 h-3.5 absolute left-2 top-1.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
           {#if searchQuery}
@@ -534,7 +534,7 @@
                 void loadVisibility();
               }}
               aria-label="Limpiar búsqueda"
-              class="absolute right-1.5 top-1 text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
             >
               ✕
             </button>
@@ -542,10 +542,10 @@
         </div>
         <button
           type="submit"
-          class={`h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+          class={`h-8 px-3 sm:px-4 rounded-full text-xs font-medium cursor-pointer flex-shrink-0 transition-colors ${
             appSession.isDarkMode
-              ? 'bg-white/[0.08] hover:bg-white/[0.14] text-slate-100'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+              ? 'bg-white/[0.08] hover:bg-white/[0.15] text-white'
+              : 'bg-slate-900 hover:bg-slate-800 text-white'
           }`}
         >
           Buscar
@@ -647,25 +647,21 @@
           </span>
         </label>
 
-        <div class="w-48 max-w-full flex-1 sm:flex-initial">
-          <OrdexaSelect
-            ariaLabel="Ordenar asignaciones"
-            options={[
-              { value: 'company_tech', label: 'Orden: Empresa → Técnico' },
-              { value: 'scheduled_date', label: 'Orden: Fecha Programada' },
-              { value: 'days_desc', label: 'Orden: Mayor Antigüedad' },
-              { value: 'order_type', label: 'Orden: Tipo de Orden' },
-              { value: 'base_sector', label: 'Orden: Base / Sector' },
-            ]}
-            value={sortKey}
-            size="xs"
-            searchable={false}
-            minMenuWidth={210}
-            isDarkMode={appSession.isDarkMode}
-            triggerClass="min-h-[32px] sm:min-h-[28px] sm:h-7 px-2 text-[11px] font-medium"
-            onchange={(nextVal) => { sortKey = nextVal as FieldVisibilitySortKey; }}
-          />
-        </div>
+        <SingleFilterDropdown
+          label="Orden"
+          items={[
+            { id: 'company_tech', label: 'Empresa → Técnico' },
+            { id: 'scheduled_date', label: 'Fecha Programada' },
+            { id: 'days_desc', label: 'Mayor Antigüedad' },
+            { id: 'order_type', label: 'Tipo de Orden' },
+            { id: 'base_sector', label: 'Base / Sector' },
+          ]}
+          bind:value={sortKey}
+          defaultId="company_tech"
+          isDarkMode={appSession.isDarkMode}
+          dropdownWidthClass="w-56"
+          title="Ordenar asignaciones"
+        />
 
         {#if hasActiveFilters}
           <button

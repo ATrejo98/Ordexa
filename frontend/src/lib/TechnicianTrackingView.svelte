@@ -3,6 +3,7 @@
   import EmptyState from './components/EmptyState.svelte';
   import ModalShell from './components/ModalShell.svelte';
   import OrdexaSelect, { type OrdexaSelectOption } from './components/OrdexaSelect.svelte';
+  import SingleFilterDropdown from './SingleFilterDropdown.svelte';
   import SmartFilterDropdown, { type FilterOption } from './SmartFilterDropdown.svelte';
   import { matchesSmartFilter, sanitizeHexColor } from './filterUtils';
   import { formatShortEsDate as formatDate } from './dateFormat';
@@ -655,7 +656,7 @@
         </span>
       </div>
     {:else}
-      <div class="flex flex-wrap items-center gap-1">
+      <div class="flex flex-wrap items-center gap-1.5">
         {#each [
           { id: 'today', label: 'Hoy' },
           { id: 'yesterday', label: 'Ayer' },
@@ -673,10 +674,12 @@
                 applyPresetDates(preset.id as PeriodPreset);
               }
             }}
-            class={`h-7 px-2.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+            class={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
               activePeriodPreset === preset.id
-                ? 'bg-[#0080FF] text-white shadow-sm'
-                : isDarkMode ? 'bg-[#060a14] border border-slate-800 text-slate-300 hover:border-slate-700' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                ? 'bg-[#0080FF] text-white border-[#0080FF] font-semibold'
+                : isDarkMode
+                  ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18] hover:text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
             }`}
           >
             {preset.label}
@@ -684,19 +687,19 @@
         {/each}
 
         {#if activePeriodPreset === 'custom_range'}
-          <div class="flex flex-wrap items-center gap-1 w-full sm:w-auto sm:ml-1">
+          <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto sm:ml-1">
             <input 
               type="date"
               bind:value={customDateFrom}
               onchange={loadData}
-              class={`min-h-[34px] sm:min-h-0 h-7 px-1.5 text-[11px] font-mono rounded border ${isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'}`}
+              class={`min-h-[34px] sm:min-h-[30px] px-3 text-xs font-mono rounded-full border ${isDarkMode ? 'bg-white/[0.04] border-white/[0.1] text-white [color-scheme:dark]' : 'bg-white border-slate-200 text-slate-800'}`}
             />
-            <span class="text-[11px] text-slate-500">a</span>
+            <span class="text-xs text-slate-400">a</span>
             <input 
               type="date"
               bind:value={customDateTo}
               onchange={loadData}
-              class={`min-h-[34px] sm:min-h-0 h-7 px-1.5 text-[11px] font-mono rounded border ${isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'}`}
+              class={`min-h-[34px] sm:min-h-[30px] px-3 text-xs font-mono rounded-full border ${isDarkMode ? 'bg-white/[0.04] border-white/[0.1] text-white [color-scheme:dark]' : 'bg-white border-slate-200 text-slate-800'}`}
             />
           </div>
         {/if}
@@ -735,32 +738,56 @@
           type="text"
           bind:value={searchTechQuery}
           placeholder="Buscar técnico o DNI..."
-          class={`h-7 pl-7 pr-2.5 text-[11px] rounded-lg border transition-colors w-full sm:w-44 ${
-            isDarkMode ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-300 placeholder-slate-400'
+          class={`h-8 sm:h-[30px] pl-8 pr-7 text-xs rounded-full border transition-colors w-full sm:w-48 focus:outline-none ${
+            isDarkMode
+              ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
+              : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
           }`}
         />
-        <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        {#if searchTechQuery}
+          <button
+            type="button"
+            onclick={() => (searchTechQuery = '')}
+            aria-label="Limpiar búsqueda"
+            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+          >
+            ✕
+          </button>
+        {/if}
       </div>
 
       {#if viewLayout !== 'shifts'}
-        <label class="flex items-center gap-1 cursor-pointer text-slate-400 hover:text-slate-200 select-none px-1.5">
+        <label
+          class={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer select-none ${
+            onlyWithOrders
+              ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
+              : isDarkMode
+                ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.18] hover:text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+          }`}
+        >
           <input 
             type="checkbox"
             bind:checked={onlyWithOrders}
             onchange={loadData}
-            class="rounded border-slate-700 text-[#0080FF] focus:ring-0 cursor-pointer"
+            class="rounded border-slate-600 accent-[#0080FF] cursor-pointer"
           />
-          <span class="text-[11px] font-medium">Con OTs</span>
+          <span>Con OTs</span>
         </label>
 
         {#if isRiskClockApplicable}
           <button
             type="button"
             onclick={() => onlyAtRisk = !onlyAtRisk}
-            class={`h-7 px-2 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+            class={`px-3 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
               onlyAtRisk
-                ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
-                : isDarkMode ? 'bg-[#060a14] border-slate-700 text-slate-400 hover:text-rose-300' : 'bg-slate-50 border-slate-300 text-slate-600'
+                ? isDarkMode
+                  ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 font-semibold'
+                  : 'bg-rose-50 border-rose-300 text-rose-700 font-semibold'
+                : isDarkMode
+                  ? 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-rose-500/40 hover:text-rose-300'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:text-rose-700'
             }`}
             title="Filtrar solo técnicos con órdenes en riesgo de no cierre hoy"
           >
@@ -768,25 +795,22 @@
           </button>
         {/if}
 
-        <div class="w-44 max-w-full">
-          <OrdexaSelect
-            testId="tech-sort-select"
-            ariaLabel="Ordenar monitoreo de técnicos"
-            title="Orden de monitoreo operativo"
-            options={[
-              { value: 'priority', label: 'Orden: Prioridad operativa' },
-              { value: 'open_desc', label: 'Orden: Más abiertas' },
-              { value: 'completion_desc', label: 'Orden: Mayor avance (%)' },
-              { value: 'total_desc', label: 'Orden: Mayor carga' },
-              { value: 'name_asc', label: 'Orden: Nombre A–Z' },
-            ]}
-            value={sortMode}
-            size="sm"
-            triggerClass="h-7"
-            {isDarkMode}
-            onchange={(v) => { sortMode = v as TechSortMode; }}
-          />
-        </div>
+        <SingleFilterDropdown
+          testId="tech-sort-select"
+          label="Orden"
+          items={[
+            { id: 'priority', label: 'Prioridad operativa' },
+            { id: 'open_desc', label: 'Más abiertas' },
+            { id: 'completion_desc', label: 'Mayor avance (%)' },
+            { id: 'total_desc', label: 'Mayor carga' },
+            { id: 'name_asc', label: 'Nombre A–Z' },
+          ]}
+          bind:value={sortMode}
+          defaultId="priority"
+          {isDarkMode}
+          dropdownWidthClass="w-56"
+          title="Orden de monitoreo operativo"
+        />
       {/if}
     </div>
   </div>
