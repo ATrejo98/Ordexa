@@ -1,5 +1,14 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import {
+    computeFloatingMenuLayout,
+    FLOATING_SELECT_OPEN_EVENT,
+    isCoarsePointerDevice,
+    isWidthStableResize,
+    portalToBody,
+    readViewportMetrics,
+    shouldIgnoreScrollClose,
+  } from './floatingMenu';
 
   export interface TechSelectItem {
     id: string;
@@ -39,6 +48,9 @@
   let menuRef = $state<HTMLDivElement | null>(null);
   let searchInputRef = $state<HTMLInputElement | null>(null);
   let menuStyle = $state('');
+  let listMaxHeight = $state(224);
+  let openedAtMs = 0;
+  let lastViewportWidth = 0;
   const instanceId = Math.random().toString(36).slice(2);
 
   function normalizeText(str: string): string {
@@ -60,32 +72,35 @@
   function updateMenuPosition() {
     if (!triggerRef) return;
     const rect = triggerRef.getBoundingClientRect();
-    const menuWidth = Math.min(window.innerWidth - 16, Math.max(rect.width, 250));
-    const maxLeft = Math.max(8, window.innerWidth - menuWidth - 12);
-    const left = Math.max(8, Math.min(rect.left, maxLeft));
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUpward = spaceBelow < 250 && rect.top > spaceBelow;
-
-    if (openUpward) {
-      const bottom = window.innerHeight - rect.top + 4;
-      menuStyle = `position:fixed; left:${left}px; bottom:${bottom}px; width:${menuWidth}px; z-index:9999;`;
-    } else {
-      const top = rect.bottom + 4;
-      menuStyle = `position:fixed; left:${left}px; top:${top}px; width:${menuWidth}px; z-index:9999;`;
-    }
+    const vp = readViewportMetrics();
+    const layout = computeFloatingMenuLayout(rect, vp, {
+      minWidth: 250,
+      maxPanelHeight: 300,
+      hasSearch: true,
+      preferredMinSpaceBelow: 220,
+    });
+    menuStyle = layout.style;
+    listMaxHeight = layout.listMaxHeight;
   }
 
   async function toggleOpen(e: MouseEvent) {
     e.stopPropagation();
     if (disabled) return;
     if (!isOpen) {
+      openedAtMs = Date.now();
+      lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
       updateMenuPosition();
       searchTerm = '';
       highlightedIndex = 0;
       isOpen = true;
       window.dispatchEvent(new CustomEvent('searchable-tech-select-opened', { detail: instanceId }));
+      window.dispatchEvent(new CustomEvent(FLOATING_SELECT_OPEN_EVENT, { detail: instanceId }));
       await tick();
-      searchInputRef?.focus();
+      // En dispositivos táctiles no forzamos apertura automática del teclado para evitar reacomodos bruscos;
+      // el usuario puede tocar "Buscar..." cuando quiera filtrar escribiendo.
+      if (!isCoarsePointerDevice()) {
+        searchInputRef?.focus();
+      }
     } else {
       isOpen = false;
     }
@@ -141,30 +156,77 @@
     }
   }
 
-  function handleDocumentMouseDown(e: MouseEvent) {
+  function handleDocumentPointerDown(e: PointerEvent) {
     if (!isOpen) return;
-    const target = e.target as Node;
-    if (triggerRef?.contains(target) || menuRef?.contains(target)) return;
+    const target = e.target as Node | null;
+    if (target && (triggerRef?.contains(target) || menuRef?.contains(target))) return;
     closeMenu();
   }
 
   function handleWindowScroll(e: Event) {
     if (!isOpen) return;
     const target = e.target as Node | null;
-    if (target && menuRef?.contains(target)) return;
+    const isWithinMenu = Boolean(target && menuRef?.contains(target));
+    if (isWithinMenu) return;
+
+    const searchFocused = Boolean(
+      typeof document !== 'undefined' &&
+      searchInputRef &&
+      document.activeElement === searchInputRef
+    );
+    if (
+      shouldIgnoreScrollClose({
+        isWithinMenu,
+        openedAgoMs: Date.now() - openedAtMs,
+        searchFocused,
+        isCoarsePointer: isCoarsePointerDevice(),
+      })
+    ) {
+      updateMenuPosition();
+      return;
+    }
     closeMenu();
   }
 
+  function handleViewportResize() {
+    if (!isOpen) return;
+    const nextW = typeof window !== 'undefined' ? window.innerWidth : lastViewportWidth;
+    if (isWidthStableResize(lastViewportWidth, nextW)) {
+      updateMenuPosition();
+      return;
+    }
+    lastViewportWidth = nextW;
+    closeMenu();
+  }
+
+  function handleSearchFocus() {
+    openedAtMs = Date.now();
+    window.setTimeout(() => {
+      if (isOpen) updateMenuPosition();
+    }, 120);
+    window.setTimeout(() => {
+      if (isOpen) updateMenuPosition();
+    }, 320);
+  }
+
   onMount(() => {
-    document.addEventListener('mousedown', handleDocumentMouseDown);
+    document.addEventListener('pointerdown', handleDocumentPointerDown);
     window.addEventListener('searchable-tech-select-opened', handleOtherOpened);
+    window.addEventListener(FLOATING_SELECT_OPEN_EVENT, handleOtherOpened);
+    window.addEventListener('smart-filter-opened', handleOtherOpened);
     window.addEventListener('scroll', handleWindowScroll, true);
-    window.addEventListener('resize', closeMenu);
+    window.addEventListener('resize', handleViewportResize);
+    window.visualViewport?.addEventListener('resize', handleViewportResize);
+    window.visualViewport?.addEventListener('scroll', updateMenuPosition);
     return () => {
-      document.removeEventListener('mousedown', handleDocumentMouseDown);
+      document.removeEventListener('pointerdown', handleDocumentPointerDown);
       window.removeEventListener('searchable-tech-select-opened', handleOtherOpened);
+      window.removeEventListener(FLOATING_SELECT_OPEN_EVENT, handleOtherOpened);
+      window.removeEventListener('smart-filter-opened', handleOtherOpened);
       window.removeEventListener('scroll', handleWindowScroll, true);
-      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('resize', handleViewportResize);
+      window.visualViewport?.removeEventListener('resize', handleViewportResize);
+      window.visualViewport?.removeEventListener('scroll', updateMenuPosition);
     };
   });
 
@@ -219,17 +281,18 @@
 
 {#if isOpen}
   <div
+    use:portalToBody
     bind:this={menuRef}
     style={menuStyle}
     role="listbox"
     tabindex="-1"
-    class={`rounded-lg shadow-lg border overflow-hidden text-xs ${
+    class={`rounded-xl shadow-xl border overflow-hidden flex flex-col text-xs ${
       isDarkMode
-        ? 'bg-[#0d1424] border-slate-700 text-slate-200 shadow-black/50'
-        : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'
+        ? 'bg-[#0d1424] border-slate-700 text-slate-200 shadow-black/60'
+        : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/15'
     }`}
   >
-    <div class={`p-2 border-b ${isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-slate-50'}`}>
+    <div class={`p-2 border-b shrink-0 ${isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-slate-50'}`}>
       <div class="relative">
         <svg
           class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none"
@@ -243,6 +306,7 @@
           type="text"
           bind:this={searchInputRef}
           bind:value={searchTerm}
+          onfocus={handleSearchFocus}
           onkeydown={handleSearchKeydown}
           {placeholder}
           class={`w-full text-[11px] pl-7 pr-6 py-1.5 rounded-md border focus:outline-none focus:ring-1 focus:ring-[#0080FF] ${
@@ -266,7 +330,10 @@
       </div>
     </div>
 
-    <div class="max-h-56 overflow-y-auto p-1 space-y-0.5">
+    <div
+      style={`max-height:${listMaxHeight}px; overscroll-behavior:contain;`}
+      class="overflow-y-auto p-1 space-y-0.5"
+    >
       {#if allowClear && !searchTerm.trim()}
         <button
           type="button"

@@ -3,6 +3,7 @@
   import SearchableTechSelect from '../SearchableTechSelect.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
+  import OrdexaSelect, { type OrdexaSelectOption } from '../components/OrdexaSelect.svelte';
   import PaginationBar from '../components/PaginationBar.svelte';
   import {
     isTemplateBase100Complete,
@@ -113,6 +114,65 @@
     }
     return list;
   });
+
+  let applyTemplateOptions = $derived<OrdexaSelectOption[]>(
+    checklistsStore.activeTemplates.map((tpl) => ({
+      value: tpl.id,
+      label: tpl.name,
+      badge: `Base 100% (${tpl.categories.length} cat.)`,
+      dotColor: tpl.audit_type_color || undefined,
+    }))
+  );
+
+  let applyBaseOptions = $derived<OrdexaSelectOption[]>([
+    { value: '', label: '-- Seleccionar base --' },
+    ...scopedBases.map((b) => ({ value: b.id, label: b.name })),
+  ]);
+
+  let photoItemSelectOptions = $derived<OrdexaSelectOption[]>([
+    { value: '', label: 'General' },
+    ...allApplyItems.map((it) => ({
+      value: it.id,
+      label: `${it.require_photo ? '[Req] ' : ''}${it.label}`,
+      badge: it.categoryName,
+    })),
+  ]);
+
+  let historyAuditTypeOptions = $derived<OrdexaSelectOption[]>([
+    { value: '', label: 'Tipo: Todos' },
+    ...checklistsStore.auditTypes.map((at) => ({
+      value: at.id,
+      label: at.name,
+      dotColor: at.color || undefined,
+    })),
+  ]);
+
+  let historyTemplateOptions = $derived<OrdexaSelectOption[]>([
+    { value: '', label: 'Plantilla: Todas' },
+    ...checklistsStore.templates
+      .filter((t) => !checklistsStore.historyAuditTypeId || t.audit_type_id === checklistsStore.historyAuditTypeId)
+      .map((tpl) => ({
+        value: tpl.id,
+        label: tpl.name,
+        dotColor: tpl.audit_type_color || undefined,
+      })),
+  ]);
+
+  const HISTORY_RESULT_OPTIONS: OrdexaSelectOption[] = [
+    { value: '', label: 'Resultado: Todos' },
+    { value: 'APROBADO', label: 'Aprobado' },
+    { value: 'APROBADO_OBS', label: 'Aprobado c/ Obs.' },
+    { value: 'BAJO_META', label: 'Bajo Meta' },
+    { value: 'REPROBADO_CRITICO', label: 'Reprobado Crítico' },
+  ];
+
+  const HISTORY_WORKFLOW_OPTIONS: OrdexaSelectOption[] = [
+    { value: '', label: 'Flujo: Todos' },
+    { value: 'FINALIZADA', label: 'Finalizadas' },
+    { value: 'EN_CURSO', label: 'En Curso' },
+    { value: 'REABIERTA', label: 'Reabiertas' },
+    { value: 'PENDIENTE_REAPERTURA', label: 'Reapertura Pendiente' },
+  ];
 
   let generalExistingPhotos = $derived(
     checklistsStore.existingAttachments.filter(
@@ -478,19 +538,16 @@
               <label for="chk-apply-tpl" class="block text-[11px] font-semibold text-slate-400">
                 Plantilla de Checklist
               </label>
-              <select
+              <OrdexaSelect
                 id="chk-apply-tpl"
+                options={applyTemplateOptions}
                 value={currentTemplate.id}
                 disabled={unlocked}
-                onchange={(e) => checklistsStore.selectApplyTemplate((e.currentTarget as HTMLSelectElement).value)}
-                class={`w-full rounded-lg border px-2.5 py-1.5 text-xs disabled:opacity-65 ${
-                  appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                }`}
-              >
-                {#each checklistsStore.activeTemplates as tpl (tpl.id)}
-                  <option value={tpl.id}>{tpl.name} · Base 100% ({tpl.categories.length} cat.)</option>
-                {/each}
-              </select>
+                searchable={applyTemplateOptions.length >= 6}
+                searchPlaceholder="Buscar plantilla..."
+                isDarkMode={appSession.isDarkMode}
+                onchange={(nextId) => checklistsStore.selectApplyTemplate(nextId)}
+              />
               <div class={`text-[11px] flex items-center gap-1.5 min-w-0 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                 {#if currentTemplate.audit_type_name || currentTemplate.category_tag}
                   {@const tplAtColor = sanitizeHexColor(currentTemplate.audit_type_color || undefined, '#64748b')}
@@ -548,19 +605,14 @@
                 <label for="chk-apply-base" class="block text-[10px] font-semibold text-amber-400 mb-0.5">
                   Base Operativa
                 </label>
-                <select
+                <OrdexaSelect
                   id="chk-apply-base"
-                  disabled={unlocked}
+                  options={applyBaseOptions}
                   bind:value={checklistsStore.selectedBaseId}
-                  class={`w-full rounded-lg border px-2 py-1 text-xs disabled:opacity-65 ${
-                    appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                  }`}
-                >
-                  <option value="">-- Seleccionar base --</option>
-                  {#each scopedBases as b (b.id)}
-                    <option value={b.id}>{b.name}</option>
-                  {/each}
-                </select>
+                  disabled={unlocked}
+                  size="sm"
+                  isDarkMode={appSession.isDarkMode}
+                />
               </div>
             {/if}
 
@@ -1206,20 +1258,16 @@
                         </button>
                       </div>
                       <div class="p-1.5">
-                        <select
-                          disabled={!unlocked || markedRemove}
+                        <OrdexaSelect
+                          options={photoItemSelectOptions}
                           value={att.id in checklistsStore.existingAttachmentItemOverrides ? checklistsStore.existingAttachmentItemOverrides[att.id] : att.item_id || ''}
-                          onchange={(e) =>
-                            checklistsStore.setExistingAttachmentItem(att.id, (e.currentTarget as HTMLSelectElement).value)}
-                          class={`w-full rounded border px-1 py-0.5 text-[10px] truncate ${
-                            appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
-                          }`}
-                        >
-                          <option value="">General</option>
-                          {#each allApplyItems as it (it.id)}
-                            <option value={it.id}>{it.require_photo ? '[Req] ' : ''}{it.label}</option>
-                          {/each}
-                        </select>
+                          disabled={!unlocked || markedRemove}
+                          size="xs"
+                          searchable={true}
+                          searchPlaceholder="Buscar ítem..."
+                          isDarkMode={appSession.isDarkMode}
+                          onchange={(nextVal) => checklistsStore.setExistingAttachmentItem(att.id, nextVal)}
+                        />
                       </div>
                     </div>
                   {/each}
@@ -1239,18 +1287,15 @@
                         >✕</button>
                       </div>
                       <div class="p-1.5 space-y-1">
-                        <select
-                          disabled={!unlocked}
+                        <OrdexaSelect
+                          options={photoItemSelectOptions}
                           bind:value={photo.itemId}
-                          class={`w-full rounded border px-1 py-0.5 text-[10px] truncate ${
-                            appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-sky-300' : 'bg-white border-slate-300 text-sky-800'
-                          }`}
-                        >
-                          <option value="">General</option>
-                          {#each allApplyItems as it (it.id)}
-                            <option value={it.id}>{it.require_photo ? '[Req] ' : ''}{it.label}</option>
-                          {/each}
-                        </select>
+                          disabled={!unlocked}
+                          size="xs"
+                          searchable={true}
+                          searchPlaceholder="Buscar ítem..."
+                          isDarkMode={appSession.isDarkMode}
+                        />
                         <div class="text-[9px] font-mono text-emerald-500">
                           {formatBytesCompact(photo.compressedSizeBytes)}
                         </div>
@@ -1651,74 +1696,63 @@
           }`}
         />
 
-        <select
-          aria-label="Filtrar por tipo de auditoría"
-          bind:value={checklistsStore.historyAuditTypeId}
-          onchange={() => {
-            if (
-              checklistsStore.historyAuditTypeId &&
-              checklistsStore.historyTemplateId &&
-              !checklistsStore.templates.some(
-                (t) =>
-                  t.id === checklistsStore.historyTemplateId &&
-                  t.audit_type_id === checklistsStore.historyAuditTypeId
-              )
-            ) {
-              checklistsStore.historyTemplateId = '';
-            }
-            void checklistsStore.loadInspections(true);
-          }}
-          class={`rounded-lg border px-2 py-1 ${
-            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-          }`}
-        >
-          <option value="">Tipo: Todos</option>
-          {#each checklistsStore.auditTypes as at (at.id)}
-            <option value={at.id}>{at.name}</option>
-          {/each}
-        </select>
+        <div class="min-w-0 sm:w-44">
+          <OrdexaSelect
+            ariaLabel="Filtrar por tipo de auditoría"
+            options={historyAuditTypeOptions}
+            bind:value={checklistsStore.historyAuditTypeId}
+            size="sm"
+            isDarkMode={appSession.isDarkMode}
+            onchange={() => {
+              if (
+                checklistsStore.historyAuditTypeId &&
+                checklistsStore.historyTemplateId &&
+                !checklistsStore.templates.some(
+                  (t) =>
+                    t.id === checklistsStore.historyTemplateId &&
+                    t.audit_type_id === checklistsStore.historyAuditTypeId
+                )
+              ) {
+                checklistsStore.historyTemplateId = '';
+              }
+              void checklistsStore.loadInspections(true);
+            }}
+          />
+        </div>
 
-        <select
-          bind:value={checklistsStore.historyTemplateId}
-          onchange={() => checklistsStore.loadInspections(true)}
-          class={`rounded-lg border px-2 py-1 ${
-            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-          }`}
-        >
-          <option value="">Plantilla: Todas</option>
-          {#each checklistsStore.templates.filter((t) => !checklistsStore.historyAuditTypeId || t.audit_type_id === checklistsStore.historyAuditTypeId) as tpl (tpl.id)}
-            <option value={tpl.id}>{tpl.name}</option>
-          {/each}
-        </select>
+        <div class="min-w-0 sm:w-48">
+          <OrdexaSelect
+            ariaLabel="Filtrar por plantilla"
+            options={historyTemplateOptions}
+            bind:value={checklistsStore.historyTemplateId}
+            size="sm"
+            searchable={historyTemplateOptions.length >= 7}
+            isDarkMode={appSession.isDarkMode}
+            onchange={() => checklistsStore.loadInspections(true)}
+          />
+        </div>
 
-        <select
-          bind:value={checklistsStore.historyResultStatus}
-          onchange={() => checklistsStore.loadInspections(true)}
-          class={`rounded-lg border px-2 py-1 ${
-            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-          }`}
-        >
-          <option value="">Resultado: Todos</option>
-          <option value="APROBADO">Aprobado</option>
-          <option value="APROBADO_OBS">Aprobado c/ Obs.</option>
-          <option value="BAJO_META">Bajo Meta</option>
-          <option value="REPROBADO_CRITICO">Reprobado Crítico</option>
-        </select>
+        <div class="min-w-0 sm:w-40">
+          <OrdexaSelect
+            ariaLabel="Filtrar por resultado"
+            options={HISTORY_RESULT_OPTIONS}
+            bind:value={checklistsStore.historyResultStatus}
+            size="sm"
+            isDarkMode={appSession.isDarkMode}
+            onchange={() => checklistsStore.loadInspections(true)}
+          />
+        </div>
 
-        <select
-          aria-label="Filtrar por estado de flujo"
-          bind:value={checklistsStore.historyWorkflowStatus}
-          onchange={() => checklistsStore.loadInspections(true)}
-          class={`rounded-lg border px-2 py-1 ${
-            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-          }`}
-        >
-          <option value="">Flujo: Todos</option>
-          <option value="FINALIZADA">Finalizadas</option>
-          <option value="EN_CURSO">En Curso</option>
-          <option value="REABIERTA">Reabiertas</option>
-          <option value="PENDIENTE_REAPERTURA">Reapertura Pendiente</option>
-        </select>
+        <div class="min-w-0 sm:w-40">
+          <OrdexaSelect
+            ariaLabel="Filtrar por estado de flujo"
+            options={HISTORY_WORKFLOW_OPTIONS}
+            bind:value={checklistsStore.historyWorkflowStatus}
+            size="sm"
+            isDarkMode={appSession.isDarkMode}
+            onchange={() => checklistsStore.loadInspections(true)}
+          />
+        </div>
 
         <input
           type="date"

@@ -1,5 +1,6 @@
 <script lang="ts">
   import LazyView from '../LazyView.svelte';
+  import OrdexaSelect from '../components/OrdexaSelect.svelte';
   import PaginationBar from '../components/PaginationBar.svelte';
   import SearchableTechSelect from '../SearchableTechSelect.svelte';
   import SmartFilterDropdown from '../SmartFilterDropdown.svelte';
@@ -1703,28 +1704,28 @@
                         <span>Programar lote</span>
                       </button>
 
-                      <select
-                        aria-label="Cambiar prioridad del lote"
-                        disabled={store.isBatchUpdatingPriority}
-                        onchange={(e) => {
-                          const val = Number((e.currentTarget as HTMLSelectElement).value);
-                          if (val >= 1 && val <= 4) {
-                            void store.handleBatchPriorityChange(val);
-                            (e.currentTarget as HTMLSelectElement).value = '';
-                          }
-                        }}
-                        class={`h-8 px-2.5 rounded-md border text-xs font-medium cursor-pointer focus:outline-none ${
-                          appSession.isDarkMode
-                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                            : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-300'
-                        }`}
-                        title="Asignar nivel de prioridad en lote sin esperar programación"
-                      >
-                        <option value="">Prioridad lote...</option>
-                        {#each catalogsStore.priorityConfigs as p}
-                          <option value={String(p.level)}>{p.level}. {p.name}</option>
-                        {/each}
-                      </select>
+                      <div class="w-40 max-w-full">
+                        <OrdexaSelect
+                          ariaLabel="Cambiar prioridad del lote"
+                          placeholder="Prioridad lote..."
+                          value=""
+                          commitOnSelect={false}
+                          disabled={store.isBatchUpdatingPriority}
+                          isDarkMode={appSession.isDarkMode}
+                          triggerClass="h-8"
+                          title="Asignar nivel de prioridad en lote sin esperar programación"
+                          options={catalogsStore.priorityConfigs.map((p) => ({
+                            value: String(p.level),
+                            label: `${p.level}. ${p.name}`,
+                          }))}
+                          onchange={(raw) => {
+                            const val = Number(raw);
+                            if (val >= 1 && val <= 4) {
+                              void store.handleBatchPriorityChange(val);
+                            }
+                          }}
+                        />
+                      </div>
 
                       {#if store.selectedTab === 'programadas' || store.selectedTab === 'todas'}
                         <button

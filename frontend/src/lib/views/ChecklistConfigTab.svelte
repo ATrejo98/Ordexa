@@ -1,5 +1,6 @@
 <script lang="ts">
   import EmptyState from '../components/EmptyState.svelte';
+  import OrdexaSelect, { type OrdexaSelectOption } from '../components/OrdexaSelect.svelte';
   import {
     countTemplateRequiredPhotoItems,
     isTemplateBase100Complete,
@@ -86,6 +87,31 @@
   let activeAuditTypes: ChecklistAuditType[] = $derived(
     checklistsStore.auditTypes.filter((a) => a.is_active)
   );
+
+  let editAuditTypeOptions = $derived<OrdexaSelectOption[]>([
+    { value: '', label: '-- Sin tipo asignado --' },
+    ...(selectedTpl?.audit_type_id && !activeAuditTypes.some((a) => a.id === selectedTpl?.audit_type_id)
+      ? [{
+          value: selectedTpl.audit_type_id,
+          label: `${selectedTpl.audit_type_name || selectedTpl.category_tag} (Inactivo)`,
+          dotColor: selectedTpl.audit_type_color || undefined,
+        }]
+      : []),
+    ...activeAuditTypes.map((at) => ({
+      value: at.id,
+      label: at.name,
+      dotColor: at.color || undefined,
+    })),
+  ]);
+
+  let modalAuditTypeOptions = $derived<OrdexaSelectOption[]>([
+    { value: '', label: '-- Sin tipo asignado --' },
+    ...activeAuditTypes.map((at) => ({
+      value: at.id,
+      label: at.name,
+      dotColor: at.color || undefined,
+    })),
+  ]);
   let filteredTemplates: ChecklistTemplateView[] = $derived.by(() => {
     const q = templateSearch.trim().toLowerCase();
     return checklistsStore.templates.filter((tpl) => {
@@ -936,25 +962,15 @@
                     }`}
                   />
                 </label>
-                <label class="sm:col-span-4 space-y-1">
-                  <span class="font-semibold text-[11px] text-slate-400">Tipo de Auditoría</span>
-                  <select
+                <div class="sm:col-span-4 space-y-1">
+                  <span class="block font-semibold text-[11px] text-slate-400">Tipo de Auditoría</span>
+                  <OrdexaSelect
+                    ariaLabel="Tipo de Auditoría"
+                    options={editAuditTypeOptions}
                     bind:value={editTplAuditTypeId}
-                    class={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${
-                      appSession.isDarkMode ? 'bg-[#0b1220] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
-                    }`}
-                  >
-                    <option value="">-- Sin tipo asignado --</option>
-                    {#if selectedTpl?.audit_type_id && !activeAuditTypes.some((a) => a.id === selectedTpl?.audit_type_id)}
-                      <option value={selectedTpl.audit_type_id}>
-                        {selectedTpl.audit_type_name || selectedTpl.category_tag} (Inactivo)
-                      </option>
-                    {/if}
-                    {#each activeAuditTypes as at (at.id)}
-                      <option value={at.id}>{at.name}</option>
-                    {/each}
-                  </select>
-                </label>
+                    isDarkMode={appSession.isDarkMode}
+                  />
+                </div>
                 <label class="sm:col-span-2 space-y-1">
                   <span class="font-semibold text-[11px] text-slate-400">Meta mín. %</span>
                   <input
@@ -1527,18 +1543,12 @@
               {showQuickAuditTypeInModal ? 'Cancelar nuevo tipo' : '+ Crear tipo rápido'}
             </button>
           </div>
-          <select
+          <OrdexaSelect
             id="new-tpl-audit-type"
+            options={modalAuditTypeOptions}
             bind:value={newTplAuditTypeId}
-            class={`w-full rounded-lg border px-3 py-2 text-xs outline-none ${
-              appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-            }`}
-          >
-            <option value="">-- Sin tipo asignado --</option>
-            {#each activeAuditTypes as at (at.id)}
-              <option value={at.id}>{at.name}</option>
-            {/each}
-          </select>
+            isDarkMode={appSession.isDarkMode}
+          />
 
           {#if showQuickAuditTypeInModal}
             <div class={`p-2.5 rounded-lg border flex flex-wrap items-center gap-2 ${

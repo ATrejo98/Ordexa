@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import EmptyState from './components/EmptyState.svelte';
   import ModalShell from './components/ModalShell.svelte';
+  import OrdexaSelect, { type OrdexaSelectOption } from './components/OrdexaSelect.svelte';
   import SmartFilterDropdown, { type FilterOption } from './SmartFilterDropdown.svelte';
   import { matchesSmartFilter, sanitizeHexColor } from './filterUtils';
   import { formatShortEsDate as formatDate } from './dateFormat';
@@ -767,23 +768,25 @@
           </button>
         {/if}
 
-        <select
-          data-testid="tech-sort-select"
-          bind:value={sortMode}
-          aria-label="Ordenar monitoreo de técnicos"
-          title="Orden de monitoreo operativo"
-          class={`h-7 px-2 max-w-full rounded-lg border text-[11px] font-semibold outline-none cursor-pointer ${
-            isDarkMode
-              ? 'bg-[#060a14] border-slate-700 text-slate-200 focus:border-[#0080FF]'
-              : 'bg-slate-50 border-slate-300 text-slate-700 focus:border-[#0080FF]'
-          }`}
-        >
-          <option value="priority">Orden: Prioridad operativa</option>
-          <option value="open_desc">Orden: Más abiertas</option>
-          <option value="completion_desc">Orden: Mayor avance (%)</option>
-          <option value="total_desc">Orden: Mayor carga</option>
-          <option value="name_asc">Orden: Nombre A–Z</option>
-        </select>
+        <div class="w-44 max-w-full">
+          <OrdexaSelect
+            testId="tech-sort-select"
+            ariaLabel="Ordenar monitoreo de técnicos"
+            title="Orden de monitoreo operativo"
+            options={[
+              { value: 'priority', label: 'Orden: Prioridad operativa' },
+              { value: 'open_desc', label: 'Orden: Más abiertas' },
+              { value: 'completion_desc', label: 'Orden: Mayor avance (%)' },
+              { value: 'total_desc', label: 'Orden: Mayor carga' },
+              { value: 'name_asc', label: 'Orden: Nombre A–Z' },
+            ]}
+            value={sortMode}
+            size="sm"
+            triggerClass="h-7"
+            {isDarkMode}
+            onchange={(v) => { sortMode = v as TechSortMode; }}
+          />
+        </div>
       {/if}
     </div>
   </div>
@@ -920,29 +923,22 @@
                 </div>
 
                 {#if !av.allow_mixed_categories}
-                  <div class="flex-shrink-0">
-                    <select
+                  {@const dailyShiftOptions: OrdexaSelectOption[] = [
+                    { value: '', label: 'Libre / Auto' },
+                    ...(av.quota_groups && av.quota_groups.length > 0
+                      ? av.quota_groups.map((grp) => ({ value: grp.code, label: `${grp.name} (${grp.daily_max_orders})` }))
+                      : subcategories.map((sub) => ({ value: sub.code, label: sub.name }))),
+                  ]}
+                  <div class="flex-shrink-0 w-36 max-w-full">
+                    <OrdexaSelect
+                      options={dailyShiftOptions}
                       value={av.assigned_category_code || ''}
                       disabled={!av.can_change_role_manually || updatingDailyRoleTechId === av.technician_id}
-                      onchange={(e) => { if (onSetDailyRole) onSetDailyRole(av.technician_id, dailyAvailabilityDate, (e.currentTarget as HTMLSelectElement).value || null); }}
-                      class={`max-w-[140px] truncate px-2 py-1 rounded-lg border text-[11px] font-semibold ${
-                        !av.can_change_role_manually
-                          ? 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'
-                          : 'bg-[#0d1424] border-slate-700 text-white cursor-pointer hover:border-[#0080FF]'
-                      }`}
+                      size="sm"
+                      {isDarkMode}
                       title={av.can_change_role_manually ? 'Pre-fijar turno del día para esta fecha' : 'Ya tiene OTs computables hoy; desasígnalas para cambiar turno'}
-                    >
-                      <option value="">Libre / Auto</option>
-                      {#if av.quota_groups && av.quota_groups.length > 0}
-                        {#each av.quota_groups as grp}
-                          <option value={grp.code}>{grp.name} ({grp.daily_max_orders})</option>
-                        {/each}
-                      {:else}
-                        {#each subcategories as sub}
-                          <option value={sub.code}>{sub.name}</option>
-                        {/each}
-                      {/if}
-                    </select>
+                      onchange={(val) => { if (onSetDailyRole) onSetDailyRole(av.technician_id, dailyAvailabilityDate, val || null); }}
+                    />
                   </div>
                 {/if}
               </div>

@@ -3,6 +3,7 @@
   import SearchableTechSelect from '../SearchableTechSelect.svelte';
   import ConflictReviewBanner from '../components/ConflictReviewBanner.svelte';
   import ModalShell from '../components/ModalShell.svelte';
+  import OrdexaSelect from '../components/OrdexaSelect.svelte';
   import { formatIsoDate as formatDate } from '../dateFormat';
   import { appendQuickReasonChip, RESCHEDULE_REASON_CHIPS } from '../uiHelpers';
   import { appSession } from '../state/appSession.svelte';
@@ -303,16 +304,16 @@
               <label class="block text-[11px] font-semibold text-amber-200 mb-1" for="pending-unassign-mct">
                 Etiqueta MCT de seguimiento (Opcional)
               </label>
-              <select
+              <OrdexaSelect
                 id="pending-unassign-mct"
+                options={[
+                  { value: '', label: '-- Sin etiqueta / Solo nota --' },
+                  ...catalogsStore.statuses.map((st) => ({ value: st.id, label: st.name })),
+                ]}
                 bind:value={store.pendingUnassignMctStatusId}
-                class="w-full bg-[#060a14] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-              >
-                <option value="">-- Sin etiqueta / Solo nota --</option>
-                {#each catalogsStore.statuses as st}
-                  <option value={st.id}>{st.name}</option>
-                {/each}
-              </select>
+                isDarkMode={true}
+                triggerClass="rounded-xl px-3 py-2"
+              />
             </div>
           {/if}
 
@@ -361,15 +362,15 @@
             </button>
           </div>
           {#if store.pendingSwapOldTechWasInRoute}
-            <select
+            <OrdexaSelect
+              ariaLabel="Etiqueta MCT opcional"
+              options={[
+                { value: '', label: '-- Etiqueta MCT opcional --' },
+                ...catalogsStore.statuses.map((st) => ({ value: st.id, label: st.name })),
+              ]}
               bind:value={store.pendingUnassignMctStatusId}
-              class="w-full bg-[#060a14] border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
-            >
-              <option value="">-- Etiqueta MCT opcional --</option>
-              {#each catalogsStore.statuses as st}
-                <option value={st.id}>{st.name}</option>
-              {/each}
-            </select>
+              isDarkMode={true}
+            />
           {/if}
         </div>
       {/if}
@@ -565,16 +566,16 @@
                 <label class="block text-[11px] font-semibold text-purple-300 mb-1" for="reschedule-route-mct">
                   Etiqueta MCT de seguimiento (Opcional)
                 </label>
-                <select
+                <OrdexaSelect
                   id="reschedule-route-mct"
+                  options={[
+                    { value: '', label: '-- Sin etiqueta / Solo nota --' },
+                    ...catalogsStore.statuses.map((st) => ({ value: st.id, label: st.name })),
+                  ]}
                   bind:value={store.rescheduleRouteMctStatusId}
-                  class="w-full bg-[#060a14] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400"
-                >
-                  <option value="">-- Sin etiqueta / Solo nota --</option>
-                  {#each catalogsStore.statuses as st}
-                    <option value={st.id}>{st.name}</option>
-                  {/each}
-                </select>
+                  isDarkMode={true}
+                  triggerClass="rounded-xl px-3 py-2"
+                />
               </div>
             {/if}
           </div>
@@ -823,16 +824,19 @@
             <label class="block font-semibold text-slate-300 mb-1.5" for="batch-priority-select">
               Prioridad Lote (Opcional)
             </label>
-            <select
+            <OrdexaSelect
               id="batch-priority-select"
+              options={[
+                { value: '', label: '-- Mantener actual --' },
+                ...catalogsStore.priorityConfigs.map((p) => ({
+                  value: String(p.level),
+                  label: `${p.level}. ${p.name}`,
+                })),
+              ]}
               bind:value={store.batchPriorityLevel}
-              class="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-[#0080FF]"
-            >
-              <option value="">-- Mantener actual --</option>
-              {#each catalogsStore.priorityConfigs as p}
-                <option value={String(p.level)}>{p.level}. {p.name}</option>
-              {/each}
-            </select>
+              isDarkMode={true}
+              triggerClass="rounded-xl px-3 py-2.5 bg-slate-900"
+            />
           </div>
         </div>
       </div>
@@ -943,16 +947,16 @@
             <label class="block text-[11px] font-semibold text-amber-200 mb-1" for="batch-unassign-mct">
               Etiqueta MCT de seguimiento (Opcional)
             </label>
-            <select
+            <OrdexaSelect
               id="batch-unassign-mct"
+              options={[
+                { value: '', label: '-- Sin etiqueta / Solo nota --' },
+                ...catalogsStore.statuses.map((st) => ({ value: st.id, label: st.name })),
+              ]}
               bind:value={store.batchUnassignMctStatusId}
-              class="w-full bg-[#060a14] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-            >
-              <option value="">-- Sin etiqueta / Solo nota --</option>
-              {#each catalogsStore.statuses as st}
-                <option value={st.id}>{st.name}</option>
-              {/each}
-            </select>
+              isDarkMode={true}
+              triggerClass="rounded-xl px-3 py-2"
+            />
           </div>
         {/if}
 

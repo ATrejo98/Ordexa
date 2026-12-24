@@ -2,6 +2,7 @@
   import SearchableTechSelect from '../SearchableTechSelect.svelte';
   import ConflictReviewBanner from '../components/ConflictReviewBanner.svelte';
   import ModalShell from '../components/ModalShell.svelte';
+  import OrdexaSelect from '../components/OrdexaSelect.svelte';
   import { formatIsoDate as formatDate } from '../dateFormat';
   import { sanitizeHexColor } from '../filterUtils';
   import {
@@ -931,18 +932,16 @@
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
             <div>
               <label for="drawer-status" class={`block text-[11px] mb-1 font-medium ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Situación MCT</label>
-              <select 
+              <OrdexaSelect
                 id="drawer-status"
+                options={[
+                  { value: '', label: '-- Sin etiqueta MCT --' },
+                  ...catalogsStore.statuses.map((s) => ({ value: s.code, label: s.name })),
+                ]}
                 bind:value={store.newLogStatus}
-                class={`w-full h-8 px-2.5 rounded-md border text-xs ${
-                  appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              >
-                <option value="">-- Sin etiqueta MCT --</option>
-                {#each catalogsStore.statuses as s}
-                  <option value={s.code}>{s.name}</option>
-                {/each}
-              </select>
+                isDarkMode={appSession.isDarkMode}
+                triggerClass="h-8"
+              />
             </div>
 
             <div>
@@ -1054,18 +1053,17 @@
                   <label for="drawer-route-mct" class={`block text-[10px] font-medium mb-1 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
                     Etiqueta MCT en ruta (opcional)
                   </label>
-                  <select
+                  <OrdexaSelect
                     id="drawer-route-mct"
+                    options={[
+                      { value: '', label: '-- Sin etiqueta / Solo nota --' },
+                      ...catalogsStore.statuses.map((st) => ({ value: st.id, label: st.name })),
+                    ]}
                     bind:value={store.drawerRouteMctStatusId}
-                    class={`w-full h-8 px-2.5 rounded-md border text-[11px] focus:outline-none ${
-                      appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-white focus:border-amber-400' : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
-                    }`}
-                  >
-                    <option value="">-- Sin etiqueta / Solo nota --</option>
-                    {#each catalogsStore.statuses as st}
-                      <option value={st.id}>{st.name}</option>
-                    {/each}
-                  </select>
+                    isDarkMode={appSession.isDarkMode}
+                    size="sm"
+                    triggerClass="h-8"
+                  />
                 </div>
               {/if}
             </div>
