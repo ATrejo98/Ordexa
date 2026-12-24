@@ -358,38 +358,6 @@
       : 'border-slate-400 bg-slate-200 text-slate-800 font-bold';
   }
 
-  function stateSegBtnClass(current: ChecklistAnswerState, btnState: ChecklistAnswerState): string {
-    const active = current === btnState;
-    if (!active) {
-      return appSession.isDarkMode
-        ? 'bg-[#060a14] text-slate-400 hover:text-white hover:bg-[#0d1526]'
-        : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50';
-    }
-    if (btnState === 'pass') {
-      return appSession.isDarkMode
-        ? 'bg-[#0a2720] text-emerald-300 font-bold'
-        : 'bg-emerald-50 text-emerald-700 font-bold';
-    }
-    if (btnState === 'minor') {
-      return appSession.isDarkMode
-        ? 'bg-[#0a2438] text-sky-300 font-bold'
-        : 'bg-sky-50 text-sky-700 font-bold';
-    }
-    if (btnState === 'obs') {
-      return appSession.isDarkMode
-        ? 'bg-[#2b1f09] text-amber-300 font-bold'
-        : 'bg-amber-50 text-amber-800 font-bold';
-    }
-    if (btnState === 'fail') {
-      return appSession.isDarkMode
-        ? 'bg-[#2d0f18] text-rose-300 font-bold'
-        : 'bg-rose-50 text-rose-700 font-bold';
-    }
-    return appSession.isDarkMode
-      ? 'bg-slate-800 text-slate-200 font-bold'
-      : 'bg-slate-200 text-slate-800 font-bold';
-  }
-
   function clearHistoryFilters() {
     checklistsStore.historySearch = '';
     checklistsStore.historyTechId = '';
@@ -413,7 +381,7 @@
     <div
       role="tablist"
       aria-label="Submódulos de Checklists"
-      class="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto shrink-0"
+      class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full sm:w-auto shrink-0"
     >
       {#if appSession.canApplyChecklists}
         <button
@@ -421,7 +389,7 @@
           role="tab"
           aria-selected={appSession.checklistSubtab === 'apply'}
           onclick={() => switchSubtab('apply')}
-          class={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition cursor-pointer flex items-center justify-center gap-1.5 ${
+          class={`flex-1 sm:flex-initial min-w-[92px] px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition cursor-pointer flex items-center justify-center gap-1.5 ${
             appSession.checklistSubtab === 'apply'
               ? 'bg-[#0080FF] border-[#0080FF] text-white'
               : appSession.isDarkMode
@@ -441,7 +409,7 @@
         role="tab"
         aria-selected={appSession.checklistSubtab === 'history'}
         onclick={() => switchSubtab('history')}
-        class={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition cursor-pointer flex items-center justify-center gap-1 ${
+        class={`flex-1 sm:flex-initial min-w-[106px] px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition cursor-pointer flex items-center justify-center gap-1 ${
           appSession.checklistSubtab === 'history'
             ? 'bg-[#0080FF] border-[#0080FF] text-white'
             : appSession.isDarkMode
@@ -466,7 +434,7 @@
           role="tab"
           aria-selected={appSession.checklistSubtab === 'config'}
           onclick={() => switchSubtab('config')}
-          class={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition cursor-pointer flex items-center justify-center ${
+          class={`flex-1 sm:flex-initial min-w-[96px] px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition cursor-pointer flex items-center justify-center ${
             appSession.checklistSubtab === 'config'
               ? 'bg-[#0080FF] border-[#0080FF] text-white'
               : appSession.isDarkMode
@@ -527,11 +495,6 @@
                 placeholder="Buscar por nombre o empresa..."
                 emptyLabel="Seleccionar técnico..."
               />
-              {#if selectedTech}
-                <div class={`text-[11px] truncate ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                  {selectedTech.base_name || 'Sin base fija'} · {selectedTech.contractor_name || 'Interno'}
-                </div>
-              {/if}
             </div>
 
             <div class="min-w-0 space-y-1">
@@ -548,19 +511,6 @@
                 isDarkMode={appSession.isDarkMode}
                 onchange={(nextId) => checklistsStore.selectApplyTemplate(nextId)}
               />
-              <div class={`text-[11px] flex items-center gap-1.5 min-w-0 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                {#if currentTemplate.audit_type_name || currentTemplate.category_tag}
-                  {@const tplAtColor = sanitizeHexColor(currentTemplate.audit_type_color || undefined, '#64748b')}
-                  <span class="w-1.5 h-1.5 rounded-full shrink-0" style={`background-color: ${tplAtColor};`}></span>
-                  <span class="truncate">
-                    {currentTemplate.audit_type_name || currentTemplate.category_tag} · Meta {currentTemplate.pass_score_pct}% · Máx. {currentTemplate.max_photos} fotos{currentTemplate.track_quantities ? ' · Con cantidades' : ''}
-                  </span>
-                {:else}
-                  <span class="truncate">
-                    Meta {currentTemplate.pass_score_pct}% · Máx. {currentTemplate.max_photos} fotos{currentTemplate.track_quantities ? ' · Con cantidades' : ''}
-                  </span>
-                {/if}
-              </div>
             </div>
           </div>
 
@@ -755,7 +705,7 @@
           </div>
 
           {#if showCategoryBreakdown && liveScore.categoryScoreList.length > 0}
-            <div class={`pt-1.5 border-t grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] ${
+            <div class={`pt-1.5 border-t grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[11px] ${
               appSession.isDarkMode ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-slate-700'
             }`}>
               {#each liveScore.categoryScoreList as cs (cs.category_name)}
@@ -787,7 +737,7 @@
       <div class={`grid grid-cols-1 lg:grid-cols-12 gap-3 items-start transition-opacity ${
         !unlocked ? 'opacity-50 pointer-events-none select-none' : ''
       }`}>
-        <div class="lg:col-span-8 space-y-2.5 min-w-0">
+        <div class="lg:col-span-8 space-y-3.5 sm:space-y-2.5 min-w-0">
           {#if currentTemplate.categories.length === 0}
             <EmptyState
               isDarkMode={appSession.isDarkMode}
@@ -825,18 +775,18 @@
               {@const isCollapsed = Boolean(collapsedCats[cat.id])}
               {@const catReqItems = cat.items.filter((it) => it.is_active && it.require_photo && (checklistsStore.answersByItem[it.id]?.state ?? 'pass') !== 'na')}
               {@const catCoveredPhotos = catReqItems.filter((it) => checklistsStore.attachedPhotoItemIds.has(it.id)).length}
-              <div class={`rounded-xl border overflow-hidden ${
-                appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
+              <div class={`space-y-2.5 sm:space-y-0 sm:rounded-xl sm:border sm:overflow-hidden ${
+                appSession.isDarkMode ? 'sm:bg-[#0d1424] sm:border-slate-800' : 'sm:bg-white sm:border-slate-200'
               }`}>
                 <button
                   type="button"
                   onclick={() => toggleCategoryCollapse(cat.id)}
-                  class={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer transition ${
-                    !isCollapsed ? 'border-b ' : ''
+                  class={`w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl sm:rounded-none border sm:border-0 flex items-center justify-between gap-2 text-left cursor-pointer transition ${
+                    !isCollapsed ? 'sm:border-b ' : ''
                   }${
                     appSession.isDarkMode
-                      ? 'bg-[#060a14] border-slate-800 hover:bg-slate-900/80'
-                      : 'bg-slate-50 border-slate-200 hover:bg-slate-100/80'
+                      ? 'bg-[#0b1220] sm:bg-[#060a14] border-slate-800 hover:bg-slate-900/80'
+                      : 'bg-slate-100/90 sm:bg-slate-50 border-slate-200 hover:bg-slate-100/80'
                   }`}
                 >
                   <div class="flex items-center gap-2 min-w-0">
@@ -868,7 +818,7 @@
                 </button>
 
                 {#if !isCollapsed}
-                <div class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800/80' : 'divide-slate-100'}`}>
+                <div class={`space-y-2.5 sm:space-y-0 sm:divide-y ${appSession.isDarkMode ? 'sm:divide-slate-800/80' : 'sm:divide-slate-100'}`}>
                   {#each cat.items as item (item.id)}
                     {@const ans: LiveAnswerDraft = checklistsStore.answersByItem[item.id] ?? { state: 'pass', note: '', actualQuantity: null }}
                     {@const qtyDiff = ans.actualQuantity !== null ? ans.actualQuantity - item.expected_quantity : null}
@@ -882,12 +832,14 @@
                     {@const itemPendingPhotos = checklistsStore.pendingPhotos.filter((p) => p.itemId === item.id)}
                     {@const itemTotalPhotos = itemExistingPhotos.length + itemPendingPhotos.length}
                     {@const totalAllPhotos = checklistsStore.existingAttachments.filter((a) => !checklistsStore.removedAttachmentIds.includes(a.id)).length + checklistsStore.pendingPhotos.length}
-                    <div class="px-3 py-2.5 space-y-2">
-                      <!-- Fila 1: Nombre + metadatos sutiles a la izq · Control segmentado limpio a la der -->
-                      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div class={`rounded-xl border sm:rounded-none sm:border-0 p-3.5 sm:px-3 sm:py-2.5 space-y-3 sm:space-y-2 ${
+                      appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/90 sm:bg-transparent' : 'bg-white border-slate-200 sm:bg-transparent'
+                    }`}>
+                      <!-- Fila 1: Nombre + metadatos sutiles a la izq · Botones de evaluación espaciados a la der -->
+                      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-2">
                         <div class="min-w-0 flex-1">
-                          <div class="text-[13px] font-semibold leading-snug">{item.label}</div>
-                          <div class={`text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 ${
+                          <div class="text-[13.5px] sm:text-[13px] font-semibold leading-snug">{item.label}</div>
+                          <div class={`text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 sm:mt-0.5 ${
                             appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'
                           }`}>
                             <span class="font-mono font-semibold text-[#0080FF]">{item.points} pts</span>
@@ -902,15 +854,15 @@
                           </div>
                         </div>
 
-                        <div class={`grid rounded-lg border overflow-hidden gap-px shrink-0 ${
+                        <div class={`grid gap-1.5 sm:gap-1 sm:inline-flex shrink-0 ${
                           currentTemplate.allow_na ? 'grid-cols-6 sm:inline-flex' : 'grid-cols-4 sm:inline-flex'
-                        } ${appSession.isDarkMode ? 'border-slate-700 bg-slate-700' : 'border-slate-200 bg-slate-200'}`}>
+                        }`}>
                           <button
                             type="button"
                             disabled={!unlocked}
                             title="Cumple (100%)"
                             onclick={() => checklistsStore.setItemState(item.id, 'pass')}
-                            class={`col-span-2 sm:col-span-1 min-h-[34px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-[11px] whitespace-nowrap transition cursor-pointer ${stateSegBtnClass(ans.state, 'pass')}`}
+                            class={`col-span-2 sm:col-span-1 rounded-lg border min-h-[36px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-xs sm:text-[11px] whitespace-nowrap transition cursor-pointer ${stateBtnClass(ans.state, 'pass')}`}
                           >
                             Cumple
                           </button>
@@ -919,7 +871,7 @@
                             disabled={!unlocked}
                             title="Observación leve (80%)"
                             onclick={() => checklistsStore.setItemState(item.id, 'minor')}
-                            class={`col-span-2 sm:col-span-1 min-h-[34px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-[11px] whitespace-nowrap transition cursor-pointer ${stateSegBtnClass(ans.state, 'minor')}`}
+                            class={`col-span-2 sm:col-span-1 rounded-lg border min-h-[36px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-xs sm:text-[11px] whitespace-nowrap transition cursor-pointer ${stateBtnClass(ans.state, 'minor')}`}
                           >
                             Obs. leve
                           </button>
@@ -928,7 +880,7 @@
                             disabled={!unlocked}
                             title="Cumple parcial (50%)"
                             onclick={() => checklistsStore.setItemState(item.id, 'obs')}
-                            class={`col-span-2 sm:col-span-1 min-h-[34px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-[11px] whitespace-nowrap transition cursor-pointer ${stateSegBtnClass(ans.state, 'obs')}`}
+                            class={`col-span-2 sm:col-span-1 rounded-lg border min-h-[36px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-xs sm:text-[11px] whitespace-nowrap transition cursor-pointer ${stateBtnClass(ans.state, 'obs')}`}
                           >
                             Parcial
                           </button>
@@ -937,7 +889,7 @@
                             disabled={!unlocked}
                             title="No cumple (0%)"
                             onclick={() => checklistsStore.setItemState(item.id, 'fail')}
-                            class={`${currentTemplate.allow_na ? 'col-span-3' : 'col-span-2'} sm:col-span-1 min-h-[34px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-[11px] whitespace-nowrap transition cursor-pointer ${stateSegBtnClass(ans.state, 'fail')}`}
+                            class={`${currentTemplate.allow_na ? 'col-span-3' : 'col-span-2'} sm:col-span-1 rounded-lg border min-h-[36px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-xs sm:text-[11px] whitespace-nowrap transition cursor-pointer ${stateBtnClass(ans.state, 'fail')}`}
                           >
                             No cumple
                           </button>
@@ -947,7 +899,7 @@
                               disabled={!unlocked}
                               title="No aplica (excluir del total)"
                               onclick={() => checklistsStore.setItemState(item.id, 'na')}
-                              class={`col-span-3 sm:col-span-1 min-h-[34px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-[11px] whitespace-nowrap transition cursor-pointer ${stateSegBtnClass(ans.state, 'na')}`}
+                              class={`col-span-3 sm:col-span-1 rounded-lg border min-h-[36px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 text-xs sm:text-[11px] whitespace-nowrap transition cursor-pointer ${stateBtnClass(ans.state, 'na')}`}
                             >
                               N/A
                             </button>
@@ -955,123 +907,133 @@
                         </div>
                       </div>
 
-                      <!-- Fila 2 (compacta, sin subcajas): Cantidades + Foto del ítem -->
+                      <!-- Fila 2: Cantidades y Foto separadas en móvil (evita amontonamiento horizontal) -->
                       {#if ans.state !== 'na' && (currentTemplate.track_quantities || ((item.require_photo || itemTotalPhotos > 0) && currentTemplate.max_photos > 0))}
-                        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div class={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-2 pt-2 border-t text-xs sm:text-[11px] ${
+                          appSession.isDarkMode ? 'border-slate-800/70 sm:border-transparent sm:pt-0' : 'border-slate-100 sm:border-transparent sm:pt-0'
+                        }`}>
                           {#if currentTemplate.track_quantities}
-                            <div class={`inline-flex items-center gap-1.5 ${
+                            <div class={`flex items-center justify-between sm:justify-start gap-2 ${
                               appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'
                             }`}>
-                              <span class="font-mono text-slate-400">Req:{item.expected_quantity}</span>
-                              <span>Real:</span>
-                              <div class={`inline-flex items-center rounded-md border overflow-hidden ${
-                                qtyDiff === null
-                                  ? 'border-amber-500/60'
-                                  : qtyDiff < 0
-                                    ? 'border-rose-500/60'
-                                    : appSession.isDarkMode ? 'border-slate-700' : 'border-slate-300'
-                              }`}>
-                                <button
-                                  type="button"
-                                  disabled={!unlocked}
-                                  onclick={() => checklistsStore.setItemQuantity(item.id, Math.max(0, (ans.actualQuantity ?? item.expected_quantity) - 1))}
-                                  class={`w-6 h-6 text-xs font-bold cursor-pointer ${
-                                    appSession.isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                                  }`}
-                                >-</button>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="9999"
-                                  disabled={!unlocked}
-                                  value={ans.actualQuantity ?? ''}
-                                  placeholder="—"
-                                  oninput={(e) => {
-                                    const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                                    checklistsStore.setItemQuantity(item.id, raw === '' ? null : Number(raw));
-                                  }}
-                                  class={`w-10 h-6 text-center font-mono text-[11px] outline-none ${
-                                    appSession.isDarkMode
-                                      ? 'bg-[#060a14] text-white placeholder:text-slate-500'
-                                      : 'bg-white text-slate-900 placeholder:text-slate-400'
-                                  }`}
-                                />
-                                <button
-                                  type="button"
-                                  disabled={!unlocked}
-                                  onclick={() => checklistsStore.setItemQuantity(item.id, (ans.actualQuantity ?? 0) + 1)}
-                                  class={`w-6 h-6 text-xs font-bold cursor-pointer ${
-                                    appSession.isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                                  }`}
-                                >+</button>
+                              <div class="flex items-center gap-1.5">
+                                <span class="text-slate-400">Cant.</span>
+                                <span class="font-mono text-slate-400">(Req: {item.expected_quantity})</span>
                               </div>
-                              {#if qtyDiff !== null && qtyDiff < 0}
-                                <span class="font-mono font-bold text-rose-500">({qtyDiff})</span>
-                              {:else if qtyDiff !== null}
-                                <span class="text-emerald-500 font-bold">✓</span>
-                              {/if}
+                              <div class="flex items-center gap-1.5">
+                                <div class={`inline-flex items-center rounded-lg sm:rounded-md border overflow-hidden ${
+                                  qtyDiff === null
+                                    ? 'border-amber-500/60'
+                                    : qtyDiff < 0
+                                      ? 'border-rose-500/60'
+                                      : appSession.isDarkMode ? 'border-slate-700' : 'border-slate-300'
+                                }`}>
+                                  <button
+                                    type="button"
+                                    disabled={!unlocked}
+                                    onclick={() => checklistsStore.setItemQuantity(item.id, Math.max(0, (ans.actualQuantity ?? item.expected_quantity) - 1))}
+                                    class={`w-8 h-8 sm:w-6 sm:h-6 text-sm sm:text-xs font-bold cursor-pointer ${
+                                      appSession.isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                    }`}
+                                  >-</button>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="9999"
+                                    disabled={!unlocked}
+                                    value={ans.actualQuantity ?? ''}
+                                    placeholder="—"
+                                    oninput={(e) => {
+                                      const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                                      checklistsStore.setItemQuantity(item.id, raw === '' ? null : Number(raw));
+                                    }}
+                                    class={`w-12 sm:w-10 h-8 sm:h-6 text-center font-mono text-xs sm:text-[11px] outline-none ${
+                                      appSession.isDarkMode
+                                        ? 'bg-[#060a14] text-white placeholder:text-slate-500'
+                                        : 'bg-white text-slate-900 placeholder:text-slate-400'
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={!unlocked}
+                                    onclick={() => checklistsStore.setItemQuantity(item.id, (ans.actualQuantity ?? 0) + 1)}
+                                    class={`w-8 h-8 sm:w-6 sm:h-6 text-sm sm:text-xs font-bold cursor-pointer ${
+                                      appSession.isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                    }`}
+                                  >+</button>
+                                </div>
+                                {#if qtyDiff !== null && qtyDiff < 0}
+                                  <span class="font-mono font-bold text-rose-500">({qtyDiff})</span>
+                                {:else if qtyDiff !== null}
+                                  <span class="text-emerald-500 font-bold">✓</span>
+                                {/if}
+                              </div>
                             </div>
                           {:else}
-                            <span></span>
+                            <span class="hidden sm:inline"></span>
                           {/if}
 
                           {#if (item.require_photo || itemTotalPhotos > 0) && currentTemplate.max_photos > 0}
-                            <div class="flex flex-wrap items-center gap-1.5 ml-auto">
-                              {#if itemTotalPhotos > 0}
-                                {#each itemExistingPhotos as att (att.id)}
-                                  <div class="relative w-7 h-7 rounded-md overflow-hidden border border-emerald-500/50 shrink-0">
-                                    <img src={att.preview_url} alt={item.label} class="w-full h-full object-cover" />
-                                    <button
-                                      type="button"
-                                      disabled={!unlocked}
-                                      onclick={() => checklistsStore.toggleRemoveExistingAttachment(att.id)}
-                                      title="Quitar foto"
-                                      class="absolute inset-0 bg-black/55 opacity-0 hover:opacity-100 text-white text-[10px] font-bold flex items-center justify-center cursor-pointer transition-opacity"
-                                    >✕</button>
-                                  </div>
-                                {/each}
-                                {#each itemPendingPhotos as p (p.id)}
-                                  <div class="relative w-7 h-7 rounded-md overflow-hidden border border-sky-500/60 shrink-0">
-                                    <img src={p.previewUrl} alt={item.label} class="w-full h-full object-cover" />
-                                    <button
-                                      type="button"
-                                      disabled={!unlocked}
-                                      onclick={() => checklistsStore.removePendingPhoto(p.id)}
-                                      title="Quitar foto"
-                                      class="absolute inset-0 bg-black/55 opacity-0 hover:opacity-100 text-white text-[10px] font-bold flex items-center justify-center cursor-pointer transition-opacity"
-                                    >✕</button>
-                                  </div>
-                                {/each}
-                                <span class="text-[10px] font-semibold text-emerald-500 mr-0.5">{itemTotalPhotos} ✓</span>
-                              {:else}
-                                <span class={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                                  appSession.isDarkMode ? 'text-amber-300' : 'text-amber-700'
-                                }`}>
-                                  <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                                  <span>Sin foto</span>
-                                </span>
-                              {/if}
+                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-2 sm:ml-auto">
+                              <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                                {#if itemTotalPhotos > 0}
+                                  {#each itemExistingPhotos as att (att.id)}
+                                    <div class="group relative w-9 h-9 sm:w-7 sm:h-7 rounded-md overflow-hidden border border-emerald-500/50 shrink-0">
+                                      <img src={att.preview_url} alt={item.label} class="w-full h-full object-cover" />
+                                      <button
+                                        type="button"
+                                        disabled={!unlocked}
+                                        onclick={() => checklistsStore.toggleRemoveExistingAttachment(att.id)}
+                                        title="Quitar foto"
+                                        class="absolute inset-0 bg-black/50 sm:bg-black/55 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 hover:opacity-100 text-white text-[11px] sm:text-[10px] font-bold flex items-center justify-center cursor-pointer transition-opacity"
+                                      >✕</button>
+                                    </div>
+                                  {/each}
+                                  {#each itemPendingPhotos as p (p.id)}
+                                    <div class="group relative w-9 h-9 sm:w-7 sm:h-7 rounded-md overflow-hidden border border-sky-500/60 shrink-0">
+                                      <img src={p.previewUrl} alt={item.label} class="w-full h-full object-cover" />
+                                      <button
+                                        type="button"
+                                        disabled={!unlocked}
+                                        onclick={() => checklistsStore.removePendingPhoto(p.id)}
+                                        title="Quitar foto"
+                                        class="absolute inset-0 bg-black/50 sm:bg-black/55 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 hover:opacity-100 text-white text-[11px] sm:text-[10px] font-bold flex items-center justify-center cursor-pointer transition-opacity"
+                                      >✕</button>
+                                    </div>
+                                  {/each}
+                                  <span class="text-[11px] font-semibold text-emerald-500">{itemTotalPhotos} foto ✓</span>
+                                {:else}
+                                  <span class={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                                    appSession.isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                                  }`}>
+                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                    <span>Sin foto</span>
+                                  </span>
+                                {/if}
+                              </div>
 
-                              <button
-                                type="button"
-                                disabled={!unlocked || checklistsStore.compressingPhotos || totalAllPhotos >= currentTemplate.max_photos}
-                                onclick={() => triggerPhotoUpload('camera', item.id)}
-                                class="px-2 py-1 rounded-md bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-45 text-white text-[10px] font-semibold cursor-pointer"
-                              >
-                                Cámara
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!unlocked || checklistsStore.compressingPhotos || totalAllPhotos >= currentTemplate.max_photos}
-                                onclick={() => triggerPhotoUpload('gallery', item.id)}
-                                class={`px-2 py-1 rounded-md border text-[10px] font-semibold cursor-pointer disabled:opacity-45 ${
-                                  appSession.isDarkMode
-                                    ? 'border-slate-700 bg-[#060a14] text-slate-300 hover:bg-slate-800'
-                                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                Galería
-                              </button>
+                              <div class="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={!unlocked || checklistsStore.compressingPhotos || totalAllPhotos >= currentTemplate.max_photos}
+                                  onclick={() => triggerPhotoUpload('camera', item.id)}
+                                  class="min-h-[32px] sm:min-h-[26px] px-2.5 sm:px-2 py-1 rounded-lg sm:rounded-md bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-45 text-white text-[11px] sm:text-[10px] font-semibold cursor-pointer"
+                                >
+                                  Cámara
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!unlocked || checklistsStore.compressingPhotos || totalAllPhotos >= currentTemplate.max_photos}
+                                  onclick={() => triggerPhotoUpload('gallery', item.id)}
+                                  class={`min-h-[32px] sm:min-h-[26px] px-2.5 sm:px-2 py-1 rounded-lg sm:rounded-md border text-[11px] sm:text-[10px] font-semibold cursor-pointer disabled:opacity-45 ${
+                                    appSession.isDarkMode
+                                      ? 'border-slate-700 bg-[#060a14] text-slate-300 hover:bg-slate-800'
+                                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  Galería
+                                </button>
+                              </div>
                             </div>
                           {/if}
                         </div>
@@ -1086,7 +1048,7 @@
                           oninput={(e) =>
                             checklistsStore.setItemNote(item.id, (e.currentTarget as HTMLInputElement).value)}
                           placeholder="Describe el hallazgo o detalle encontrado..."
-                          class={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${
+                          class={`w-full rounded-lg border px-3 py-2 sm:px-2.5 sm:py-1.5 text-xs outline-none ${
                             appSession.isDarkMode
                               ? 'bg-[#060a14] border-slate-700 text-white placeholder:text-slate-500 focus:border-[#0080FF]'
                               : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-[#0080FF]'
@@ -1102,26 +1064,24 @@
           {/if}
         </div>
 
-        <!-- Barra lateral limpia: Resumen Evidencias (sin galería gigante) + Auxiliares + Notas + Guardar/Concluir -->
-        <aside class={`lg:col-span-4 rounded-xl border p-3.5 space-y-3 min-w-0 lg:sticky lg:top-4 ${
+        <!-- Barra lateral limpia: Resumen Evidencias + Auxiliares + Notas (botones desktop) -->
+        <aside class={`lg:col-span-4 rounded-xl border p-4 sm:p-3.5 space-y-3.5 sm:space-y-3 min-w-0 lg:sticky lg:top-4 ${
           appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
         }`}>
           <div class="flex items-center justify-between gap-2">
-            <div>
-              <h3 class="text-xs font-bold">Evidencias y Cierre</h3>
-              <p class="text-[10px] text-slate-400">Fotos desde cada ítem o generales</p>
-            </div>
-            <div class="text-right font-mono">
-              <div class={`text-xs font-bold ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-900'}`}>
-                {totalAllSidebarPhotos} / {currentTemplate.max_photos}
-              </div>
+            <h3 class="text-xs font-bold">Evidencias y Cierre</h3>
+            <div class="flex items-center gap-2 font-mono text-[11px]">
               {#if liveScore.requiredPhotoCount > 0}
-                <div class={`text-[10px] font-semibold ${
+                <span class={`font-semibold ${
                   liveScore.coveredPhotoCount >= liveScore.requiredPhotoCount ? 'text-emerald-500' : 'text-amber-500'
                 }`}>
-                  Ítems: {liveScore.coveredPhotoCount}/{liveScore.requiredPhotoCount}
-                </div>
+                  Ítems {liveScore.coveredPhotoCount}/{liveScore.requiredPhotoCount}
+                </span>
+                <span class="text-slate-500">·</span>
               {/if}
+              <span class={`font-bold ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-900'}`}>
+                {totalAllSidebarPhotos}/{currentTemplate.max_photos}
+              </span>
             </div>
           </div>
 
@@ -1208,7 +1168,7 @@
                       type="button"
                       disabled={!unlocked}
                       onclick={() => checklistsStore.toggleRemoveExistingAttachment(att.id)}
-                      class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white text-[9px] flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                      class="absolute top-0.5 right-0.5 w-6 h-6 sm:w-4 sm:h-4 rounded-full bg-black/75 text-white text-[10px] sm:text-[9px] flex items-center justify-center hover:bg-rose-600 cursor-pointer"
                     >✕</button>
                   </div>
                 {/each}
@@ -1219,7 +1179,7 @@
                       type="button"
                       disabled={!unlocked}
                       onclick={() => checklistsStore.removePendingPhoto(photo.id)}
-                      class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white text-[9px] flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                      class="absolute top-0.5 right-0.5 w-6 h-6 sm:w-4 sm:h-4 rounded-full bg-black/75 text-white text-[10px] sm:text-[9px] flex items-center justify-center hover:bg-rose-600 cursor-pointer"
                     >✕</button>
                   </div>
                 {/each}
@@ -1240,7 +1200,7 @@
               </button>
 
               {#if showSidebarFullGallery}
-                <div class="mt-2 grid grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                <div class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
                   {#each checklistsStore.existingAttachments as att (att.id)}
                     {@const markedRemove = checklistsStore.removedAttachmentIds.includes(att.id)}
                     <div class={`rounded-lg border overflow-hidden transition ${
@@ -1252,7 +1212,7 @@
                           type="button"
                           disabled={!unlocked}
                           onclick={() => checklistsStore.toggleRemoveExistingAttachment(att.id)}
-                          class="absolute top-1 right-1 px-1.5 h-5 rounded-full bg-black/80 text-white text-[10px] hover:bg-rose-600 cursor-pointer"
+                          class="absolute top-1 right-1 px-2 sm:px-1.5 h-7 sm:h-5 rounded-full bg-black/80 text-white text-[11px] sm:text-[10px] hover:bg-rose-600 cursor-pointer"
                         >
                           {markedRemove ? 'Restaurar' : '✕'}
                         </button>
@@ -1283,7 +1243,7 @@
                           disabled={!unlocked}
                           onclick={() => checklistsStore.removePendingPhoto(photo.id)}
                           aria-label="Quitar foto"
-                          class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/75 text-white text-[10px] flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                          class="absolute top-1 right-1 w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-black/75 text-white text-[11px] sm:text-[10px] flex items-center justify-center hover:bg-rose-600 cursor-pointer"
                         >✕</button>
                       </div>
                       <div class="p-1.5 space-y-1">
@@ -1308,15 +1268,10 @@
           {/if}
 
           {#if currentTemplate.allow_assistants}
-            <div class={`pt-2 border-t space-y-1.5 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="block text-[11px] font-semibold text-slate-400">
-                  Auxiliares en Cuadrilla <span class="font-normal opacity-80">(Opcional · {selectedAssistantObjects.length})</span>
-                </span>
-                {#if unlocked}
-                  <span class="text-[10px] text-sky-400">Se guarda con la auditoría</span>
-                {/if}
-              </div>
+            <div class={`pt-3 border-t space-y-2 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+              <span class="block text-[11px] font-semibold text-slate-400">
+                Auxiliares en Cuadrilla <span class="font-normal opacity-80">(Opcional · {selectedAssistantObjects.length})</span>
+              </span>
               <SearchableTechSelect
                 id="chk-add-assistant"
                 items={assistantSelectItems}
@@ -1329,7 +1284,7 @@
                 disabled={!unlocked}
                 variant="modal"
                 isDarkMode={appSession.isDarkMode}
-                placeholder="+ Agregar auxiliar / acompañante (libre)..."
+                placeholder="+ Agregar auxiliar / acompañante..."
                 emptyLabel="+ Agregar auxiliar / acompañante..."
               />
               {#if selectedAssistantObjects.length > 0}
@@ -1347,7 +1302,7 @@
                           type="button"
                           onclick={() => checklistsStore.removeAssistant(asst.id)}
                           aria-label={`Quitar a ${asst.full_name}`}
-                          class="ml-0.5 hover:text-rose-400 cursor-pointer font-bold"
+                          class="ml-0.5 px-1.5 py-0.5 sm:p-0 hover:text-rose-400 cursor-pointer font-bold"
                         >
                           ✕
                         </button>
@@ -1355,17 +1310,11 @@
                     </span>
                   {/each}
                 </div>
-              {:else}
-                <p class="text-[10px] text-slate-400">
-                  {unlocked
-                    ? '0 auxiliares agregados (puedes dejarla en 0 para auditoría individual o añadir ayudantes presentes).'
-                    : 'Al iniciar la auditoría podrás agregar 0, 1 o más auxiliares de esta cuadrilla.'}
-                </p>
               {/if}
             </div>
           {/if}
 
-          <div class={`pt-2 border-t space-y-1 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          <div class={`pt-3 border-t space-y-1.5 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
             <label for="chk-general-notes" class="block text-[11px] font-semibold text-slate-400">
               Observación General de Supervisión
             </label>
@@ -1376,7 +1325,7 @@
               maxlength={1500}
               bind:value={checklistsStore.generalNotes}
               placeholder="Ej. Supervisión en campo; técnico con maletín y EPP en orden..."
-              class={`w-full rounded-lg border p-2 text-xs ${
+              class={`w-full rounded-lg border p-2.5 sm:p-2 text-xs ${
                 appSession.isDarkMode
                   ? 'bg-[#060a14] border-slate-700 text-white placeholder:text-slate-500'
                   : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
@@ -1384,7 +1333,7 @@
             ></textarea>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div class="hidden lg:grid lg:grid-cols-2 gap-2">
             <button
               type="button"
               disabled={!unlocked || checklistsStore.submittingInspection || checklistsStore.compressingPhotos}
@@ -1410,28 +1359,28 @@
       </div>
 
       {#if unlocked}
-        <!-- Barra flotante inferior en móvil para guardar o concluir sin hacer scroll largo -->
-        <div class={`lg:hidden sticky bottom-2 z-30 rounded-xl border px-3 py-2 shadow-lg flex items-center justify-between gap-2 ${
+        <!-- Barra flotante inferior en móvil para guardar o concluir sin duplicar botones arriba -->
+        <div class={`lg:hidden sticky bottom-2 z-30 rounded-xl border px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 ${
           appSession.isDarkMode
             ? 'bg-[#0b1220]/95 border-slate-700 backdrop-blur-md'
             : 'bg-white/95 border-slate-300 backdrop-blur-md'
         }`}>
           <div class="min-w-0">
-            <div class="text-xs font-extrabold font-mono">{liveScore.scorePct}%</div>
+            <div class="text-sm font-extrabold font-mono">{liveScore.scorePct}%</div>
             {#if liveScore.requiredPhotoCount > 0}
-              <div class={`text-[10px] font-mono font-semibold ${
+              <div class={`text-[11px] font-mono font-semibold ${
                 liveScore.coveredPhotoCount >= liveScore.requiredPhotoCount ? 'text-emerald-500' : 'text-amber-500'
               }`}>
                 Fotos {liveScore.coveredPhotoCount}/{liveScore.requiredPhotoCount}
               </div>
             {/if}
           </div>
-          <div class="flex items-center gap-1.5 shrink-0">
+          <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"
               disabled={checklistsStore.submittingInspection || checklistsStore.compressingPhotos}
               onclick={() => checklistsStore.saveOrConcludeInspection(false)}
-              class={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+              class={`min-h-[36px] px-3.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-50 ${
                 appSession.isDarkMode
                   ? 'border-slate-700 bg-[#060a14] text-slate-200'
                   : 'border-slate-300 bg-slate-100 text-slate-800'
@@ -1443,7 +1392,7 @@
               type="button"
               disabled={checklistsStore.submittingInspection || checklistsStore.compressingPhotos}
               onclick={() => checklistsStore.saveOrConcludeInspection(true)}
-              class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
+              class="min-h-[36px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
             >
               {checklistsStore.submittingInspection ? 'Cerrando...' : 'Concluir'}
             </button>
@@ -1460,7 +1409,7 @@
       closeOnEscape={true}
       closeOnBackdrop={true}
       onClose={() => (checklistsStore.startConfirmModalOpen = false)}
-      panelClass={`w-full max-w-md rounded-2xl border p-4 sm:p-5 shadow-2xl space-y-4 ${
+      panelClass={`w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-2xl border p-4 sm:p-5 shadow-2xl space-y-4 ${
         appSession.isDarkMode ? 'bg-[#0b1220] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
       }`}
     >
@@ -1528,7 +1477,7 @@
                     <button
                       type="button"
                       onclick={() => checklistsStore.removeAssistant(asst.id)}
-                      class="ml-0.5 hover:text-rose-400 cursor-pointer font-bold"
+                      class="ml-0.5 px-1.5 py-0.5 sm:p-0 hover:text-rose-400 cursor-pointer font-bold"
                     >
                       ✕
                     </button>
@@ -1540,11 +1489,11 @@
         {/if}
       </div>
 
-      <div class="flex items-center justify-end gap-2 pt-1">
+      <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-1">
         <button
           type="button"
           onclick={() => (checklistsStore.startConfirmModalOpen = false)}
-          class={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+          class={`w-full sm:w-auto px-3.5 py-2.5 sm:py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
             appSession.isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
           }`}
         >
@@ -1554,7 +1503,7 @@
           type="button"
           disabled={checklistsStore.startingInspection}
           onclick={() => checklistsStore.beginInspection(Boolean(selectedTech?.base_id))}
-          class="px-4 py-2 rounded-xl bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          class="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
         >
           {checklistsStore.startingInspection ? 'Iniciando...' : 'Aceptar y Comenzar'}
         </button>
@@ -1588,38 +1537,38 @@
 
     <!-- KPIs compactos en 1 sola franja -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
-      <div class={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
-        <div>
+      <div class={`rounded-xl border px-3 py-2 flex flex-col items-start sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
+        <div class="min-w-0">
           <div class="text-[11px] text-slate-400">Auditorías / Técs.</div>
           <div class="text-xs font-semibold text-emerald-400">{hData?.kpis.distinct_technicians ?? 0} evaluados</div>
         </div>
-        <div class="text-xl font-extrabold font-mono">{hData?.kpis.total_inspections ?? 0}</div>
+        <div class="text-lg sm:text-xl font-extrabold font-mono">{hData?.kpis.total_inspections ?? 0}</div>
       </div>
 
-      <div class={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
-        <div>
+      <div class={`rounded-xl border px-3 py-2 flex flex-col items-start sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
+        <div class="min-w-0">
           <div class="text-[11px] text-slate-400">Promedio Global</div>
           <div class="text-[11px] text-slate-400">{(hData?.kpis.approved_count ?? 0) + (hData?.kpis.approved_obs_count ?? 0)} aprobadas</div>
         </div>
-        <div class="text-xl font-extrabold font-mono">{hData?.kpis.avg_score_pct ?? 0}%</div>
+        <div class="text-lg sm:text-xl font-extrabold font-mono">{hData?.kpis.avg_score_pct ?? 0}%</div>
       </div>
 
-      <div class={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
-        <div>
+      <div class={`rounded-xl border px-3 py-2 flex flex-col items-start sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
+        <div class="min-w-0">
           <div class="text-[11px] text-slate-400">Bajo Meta / Críticas</div>
           <div class="text-[11px] text-slate-400">Seguimiento / En curso: {hData?.kpis.in_progress_count ?? 0}</div>
         </div>
-        <div class="text-xl font-extrabold font-mono text-rose-400">
+        <div class="text-lg sm:text-xl font-extrabold font-mono text-rose-400">
           {hData?.kpis.below_goal_count ?? 0}/{hData?.kpis.critical_fail_count ?? 0}
         </div>
       </div>
 
-      <div class={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
-        <div>
+      <div class={`rounded-xl border px-3 py-2 flex flex-col items-start sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
+        <div class="min-w-0">
           <div class="text-[11px] text-slate-400">Anexos Fotográficos</div>
           <div class="text-[11px] text-slate-400">WebP/JPEG comprimido</div>
         </div>
-        <div class="text-xl font-extrabold font-mono text-[#0080FF]">{hData?.kpis.total_attachments ?? 0}</div>
+        <div class="text-lg sm:text-xl font-extrabold font-mono text-[#0080FF]">{hData?.kpis.total_attachments ?? 0}</div>
       </div>
     </div>
 
@@ -1754,31 +1703,37 @@
           />
         </div>
 
-        <input
-          type="date"
-          bind:value={checklistsStore.historyDateFrom}
-          onchange={() => checklistsStore.loadInspections(true)}
-          title="Desde fecha"
-          class={`rounded-lg border px-2 py-1 font-mono ${
-            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-          }`}
-        />
+        <div class="space-y-0.5">
+          <span class="block sm:hidden text-[10px] font-semibold text-slate-400">Desde fecha</span>
+          <input
+            type="date"
+            bind:value={checklistsStore.historyDateFrom}
+            onchange={() => checklistsStore.loadInspections(true)}
+            title="Desde fecha"
+            class={`w-full min-h-[36px] sm:min-h-0 rounded-lg border px-2 py-1 font-mono ${
+              appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+            }`}
+          />
+        </div>
 
-        <input
-          type="date"
-          bind:value={checklistsStore.historyDateTo}
-          onchange={() => checklistsStore.loadInspections(true)}
-          title="Hasta fecha"
-          class={`rounded-lg border px-2 py-1 font-mono ${
-            appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-          }`}
-        />
+        <div class="space-y-0.5">
+          <span class="block sm:hidden text-[10px] font-semibold text-slate-400">Hasta fecha</span>
+          <input
+            type="date"
+            bind:value={checklistsStore.historyDateTo}
+            onchange={() => checklistsStore.loadInspections(true)}
+            title="Hasta fecha"
+            class={`w-full min-h-[36px] sm:min-h-0 rounded-lg border px-2 py-1 font-mono ${
+              appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+            }`}
+          />
+        </div>
 
         <button
           type="button"
           onclick={clearHistoryFilters}
           title="Limpiar filtros"
-          class={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer whitespace-nowrap ${
+          class={`min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg border font-semibold cursor-pointer whitespace-nowrap ${
             appSession.isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
           }`}
         >
@@ -1803,7 +1758,7 @@
             <div class={`rounded-xl border p-3 space-y-1.5 ${
               appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
             }`}>
-              <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="text-xs font-bold truncate">{row.technician_name}</span>
@@ -1823,7 +1778,7 @@
                     {row.template_name} · {row.template_category_tag} · {formatIsoDate(row.inspection_date)}
                   </div>
                 </div>
-                <div class="flex flex-col items-end gap-1 shrink-0">
+                <div class="flex flex-row sm:flex-col flex-wrap items-center sm:items-end gap-1.5 sm:gap-1 shrink-0">
                   {#if row.workflow_status === 'FINALIZADA'}
                     <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadgeClasses(row.result_status)}`}>
                       {row.score_pct}% · {statusLabel(row.result_status)}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import ModalShell from './components/ModalShell.svelte';
+  import OrdexaSelect from './components/OrdexaSelect.svelte';
   import L from 'leaflet';
   import 'leaflet/dist/leaflet.css';
   import '@geoman-io/leaflet-geoman-free';
@@ -147,6 +148,7 @@
   let pinDisplayMode = $state<'auto' | 'always' | 'hidden'>('auto');
   let currentZoom = $state<number>(12);
   let isLeftPanelOpen = $state<boolean>(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
+  let showMobileVisualControls = $state<boolean>(false);
   let leftPanelTab = $state<'sectors' | 'colonias'>('sectors');
 
   function closeLeftPanelOnMobile() {
@@ -1476,6 +1478,21 @@
         <span>{isLeftPanelOpen ? 'Ocultar Capas' : 'Capas'}</span>
       </button>
 
+      <button
+        type="button"
+        onclick={() => (showMobileVisualControls = !showMobileVisualControls)}
+        class={`sm:hidden px-2.5 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+          showMobileVisualControls
+            ? 'bg-[#0080FF] border-[#0080FF] text-white'
+            : isDarkMode
+              ? 'bg-slate-900 border-slate-700 text-slate-200'
+              : 'bg-white border-slate-300 text-slate-700'
+        }`}
+        title="Mostrar u ocultar controles visuales del mapa"
+      >
+        <span>{showMobileVisualControls ? 'Ocultar Vista' : 'Vista / Capas'}</span>
+      </button>
+
       {#if canEditMap}
         <button
           type="button"
@@ -1533,7 +1550,7 @@
     </div>
 
     <!-- Controles visuales derecha -->
-    <div class="flex flex-wrap items-center gap-2">
+    <div class={`${showMobileVisualControls ? 'flex' : 'hidden sm:flex'} flex-wrap items-center gap-2 w-full sm:w-auto`}>
       <!-- Modo visual: Sectores / Carga Zonas / Mapa de Calor KDE -->
       <div class={`inline-flex p-0.5 rounded-lg border ${isDarkMode ? 'bg-[#0b1120] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
         <button
@@ -1698,21 +1715,26 @@
         />
         <svg class="w-3.5 h-3.5 text-amber-400 absolute left-2.5 top-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
       </div>
-      <select
-        bind:value={coordStatusScope}
-        onchange={() => { void refreshActiveCoordinateQuery(); }}
-        class={`px-2 py-1 text-[11px] font-bold rounded-lg border ${
-          isDarkMode ? 'bg-[#060a14] border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-300 text-slate-800'
-        }`}
-        title="Estado de OTs cercanas a consultar"
-      >
-        <option value="OPEN">OTs Abiertas</option>
-        <option value="ALL">Todas las OTs</option>
-      </select>
+      <div class="w-[126px] shrink-0">
+        <OrdexaSelect
+          ariaLabel="Estado de OTs cercanas a consultar"
+          options={[
+            { value: 'OPEN', label: 'OTs Abiertas' },
+            { value: 'ALL', label: 'Todas las OTs' },
+          ]}
+          bind:value={coordStatusScope}
+          size="xs"
+          searchable={false}
+          minMenuWidth={140}
+          {isDarkMode}
+          triggerClass="min-h-[30px] sm:min-h-[26px] px-2 text-[11px] font-bold"
+          onchange={() => { void refreshActiveCoordinateQuery(); }}
+        />
+      </div>
       <button
         type="submit"
         disabled={locatingCoord}
-        class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-[11px] font-bold transition cursor-pointer"
+        class="px-3 py-1.5 sm:py-1 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-[11px] font-bold transition cursor-pointer"
       >
         {locatingCoord ? 'Buscando...' : 'Ubicar Técnico'}
       </button>
@@ -2215,7 +2237,7 @@
 
       <!-- Panel flotante de Despacho Cercano por Coordenada -->
       {#if locateResult && !selectedSector}
-        <div class={`absolute top-3 right-3 z-[950] w-96 max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border shadow-2xl p-4 space-y-3 backdrop-blur-md ${
+        <div class={`absolute sm:top-3 sm:right-3 max-sm:bottom-2 max-sm:left-2 max-sm:right-2 max-sm:w-auto max-sm:max-h-[55%] z-[950] w-96 sm:max-w-[calc(100%-24px)] sm:max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border shadow-2xl p-3.5 sm:p-4 space-y-3 backdrop-blur-md ${
           isDarkMode
             ? 'bg-[#080d1a]/95 border-amber-500/40 text-slate-100'
             : 'bg-white/95 border-amber-400 text-slate-900'
@@ -2363,7 +2385,7 @@
 
       <!-- Tarjeta Inspector Flotante Derecha cuando hay un Sector seleccionado -->
       {#if selectedSector}
-        <div class={`absolute top-3 right-3 z-[950] w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border shadow-2xl p-4 space-y-3 backdrop-blur-md ${
+        <div class={`absolute sm:top-3 sm:right-3 max-sm:bottom-2 max-sm:left-2 max-sm:right-2 max-sm:w-auto max-sm:max-h-[55%] z-[950] w-80 sm:max-w-[calc(100%-24px)] sm:max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border shadow-2xl p-3.5 sm:p-4 space-y-3 backdrop-blur-md ${
           isDarkMode
             ? 'bg-[#080d1a]/95 border-slate-700 text-slate-100'
             : 'bg-white/95 border-slate-300 text-slate-900'
@@ -2771,8 +2793,8 @@
             </div>
             {#each docsKmlFiles as df}
               <div class="flex items-center justify-between gap-2 bg-black/25 px-3 py-2 rounded-lg">
-                <div>
-                  <div class="font-bold text-white">{df.filename}</div>
+                <div class="min-w-0 flex-1">
+                  <div class="font-bold text-white truncate" title={df.filename}>{df.filename}</div>
                   <div class="text-[10px] text-slate-400 font-mono">
                     {(df.size_bytes / 1024).toFixed(1)} KB
                   </div>
@@ -2781,7 +2803,7 @@
                   type="button"
                   onclick={() => handleImportDocsKmlFile(df.filename)}
                   disabled={importingKml}
-                  class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition cursor-pointer"
+                  class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition cursor-pointer shrink-0"
                 >
                   {importingKml ? 'Importando...' : 'Cargar Mapa'}
                 </button>

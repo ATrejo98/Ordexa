@@ -201,13 +201,13 @@
   >
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-lg bg-[#0080FF]/15 border border-[#0080FF]/30 text-[#0080FF] flex items-center justify-center">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-[#0080FF]/15 border border-[#0080FF]/30 text-[#0080FF] flex items-center justify-center flex-shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
             </svg>
           </div>
-          <div>
+          <div class="min-w-0">
             <h2 class={`text-sm font-bold ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
               Panel General de Logs y Auditoría por Agente
             </h2>
@@ -444,7 +444,72 @@
         hint={`Prueba ampliando el rango de fechas o seleccionando "Todos los Agentes".`}
       />
     {:else}
-      <div class="overflow-x-auto">
+      <!-- Vista móvil en tarjetas (< md) -->
+      <div class={`md:hidden divide-y ${isDarkMode ? 'divide-slate-800/70' : 'divide-slate-200'}`}>
+        {#each data.logs as log (log.id)}
+          {@const dt = formatDateTimeExact(log.created_at)}
+          <div class="p-3.5 space-y-2 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider border ${getModuleBadgeClass(log.module)}`}>
+                  {log.module}
+                </span>
+                <span class={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${getActionBadgeClass(log.action_type)}`}>
+                  {log.action_type}
+                </span>
+              </div>
+              <span class="text-[10px] font-mono text-slate-400">
+                {dt.date} · {dt.time}
+              </span>
+            </div>
+
+            <div class={`font-bold text-xs ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+              {log.title}
+            </div>
+
+            {#if log.details}
+              <div class={`text-[11px] whitespace-pre-wrap leading-relaxed ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                {log.details}
+              </div>
+            {/if}
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="w-5 h-5 rounded-full bg-[#0080FF]/15 border border-[#0080FF]/30 text-[#0080FF] font-bold text-[9px] flex items-center justify-center shrink-0">
+                  {(log.actor_full_name || 'S').slice(0, 1).toUpperCase()}
+                </span>
+                <span class={`font-semibold truncate ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                  {log.actor_full_name || 'Sistema ORDEXA'}
+                </span>
+                {#if log.actor_username}
+                  <span class="text-[10px] font-mono text-slate-400">@{log.actor_username}</span>
+                {/if}
+              </div>
+
+              {#if log.customer_code}
+                {#if log.work_order_id}
+                  <button
+                    type="button"
+                    onclick={() => void onOpenOrderHistory(log)}
+                    class="px-2.5 py-1 rounded bg-[#0080FF]/15 hover:bg-[#0080FF] text-[#0080FF] hover:text-white border border-[#0080FF]/35 font-mono font-bold text-[11px] cursor-pointer"
+                  >
+                    Cód. {log.customer_code}
+                  </button>
+                {:else}
+                  <span class="px-2 py-0.5 rounded bg-slate-500/15 text-slate-400 border border-slate-500/30 font-mono text-[10px]">
+                    Cód. {log.customer_code}
+                  </span>
+                {/if}
+              {:else if log.target_label}
+                <span class="text-[10px] text-slate-400 truncate max-w-[180px]">{log.target_label}</span>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+
+      <!-- Tabla escritorio (>= md) -->
+      <div class="hidden md:block overflow-x-auto">
         <table class="w-full text-left text-xs border-collapse">
           <thead>
             <tr

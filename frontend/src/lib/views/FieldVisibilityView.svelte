@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import OrdexaSelect from '../components/OrdexaSelect.svelte';
   import SmartFilterDropdown, { type FilterOption } from '../SmartFilterDropdown.svelte';
   import {
     exportFieldVisibilityExcelFile,
@@ -511,7 +512,7 @@
         }}
         class="flex items-center gap-1 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-sm"
       >
-        <div class="relative flex-1">
+        <div class="relative flex-1 min-w-0">
           <input
             type="text"
             bind:value={searchQuery}
@@ -646,21 +647,25 @@
           </span>
         </label>
 
-        <select
-          bind:value={sortKey}
-          aria-label="Ordenar asignaciones"
-          class={`h-7 px-2 max-w-full rounded-lg border text-[11px] font-medium cursor-pointer ${
-            appSession.isDarkMode
-              ? 'bg-[#060a14] border-slate-700 text-slate-200'
-              : 'bg-slate-50 border-slate-300 text-slate-700'
-          }`}
-        >
-          <option value="company_tech">Orden: Empresa → Técnico</option>
-          <option value="scheduled_date">Orden: Fecha Programada</option>
-          <option value="days_desc">Orden: Mayor Antigüedad</option>
-          <option value="order_type">Orden: Tipo de Orden</option>
-          <option value="base_sector">Orden: Base / Sector</option>
-        </select>
+        <div class="w-48 max-w-full flex-1 sm:flex-initial">
+          <OrdexaSelect
+            ariaLabel="Ordenar asignaciones"
+            options={[
+              { value: 'company_tech', label: 'Orden: Empresa → Técnico' },
+              { value: 'scheduled_date', label: 'Orden: Fecha Programada' },
+              { value: 'days_desc', label: 'Orden: Mayor Antigüedad' },
+              { value: 'order_type', label: 'Orden: Tipo de Orden' },
+              { value: 'base_sector', label: 'Orden: Base / Sector' },
+            ]}
+            value={sortKey}
+            size="xs"
+            searchable={false}
+            minMenuWidth={210}
+            isDarkMode={appSession.isDarkMode}
+            triggerClass="min-h-[32px] sm:min-h-[28px] sm:h-7 px-2 text-[11px] font-medium"
+            onchange={(nextVal) => { sortKey = nextVal as FieldVisibilitySortKey; }}
+          />
+        </div>
 
         {#if hasActiveFilters}
           <button
@@ -765,7 +770,7 @@
                   <button
                     type="button"
                     onclick={() => void handleCopyText(row.customer_code, `c-${row.id}`)}
-                    class="text-[10px] text-slate-400 hover:text-[#0080FF] cursor-pointer"
+                    class="p-1.5 -m-1 lg:p-0 lg:m-0 text-[10px] text-slate-400 hover:text-[#0080FF] cursor-pointer"
                     title="Copiar código"
                   >
                     {copiedKey === `c-${row.id}` ? '✓' : '⧉'}

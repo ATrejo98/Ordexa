@@ -198,7 +198,7 @@
           type="button"
           onclick={appSession.closeMobileSidebar}
           aria-label="Cerrar menú lateral"
-          class={`lg:hidden p-1.5 rounded-lg border transition-colors cursor-pointer flex-shrink-0 ${
+          class={`lg:hidden p-2 sm:p-1.5 rounded-lg border transition-colors cursor-pointer flex-shrink-0 ${
             appSession.isDarkMode
               ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
               : 'border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -441,7 +441,7 @@
                   type="button"
                   onclick={() => { appSession.activeView = 'map'; catalogsStore.loadSectors(); appSession.closeMobileSidebar(); }}
                   title="Mapa Interactivo de Cobertura y Sectorización"
-                  class={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] transition-colors cursor-pointer ${
+                  class={`w-full flex items-center justify-between px-2.5 py-2 lg:py-1.5 rounded-lg text-[11px] transition-colors cursor-pointer ${
                     appSession.activeView === 'map'
                       ? 'bg-[#0080FF] text-white font-semibold'
                       : appSession.isDarkMode

@@ -84,12 +84,13 @@
       <div class={`px-3.5 sm:px-5 py-3 sm:py-3.5 border-b flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 flex-shrink-0 ${
         appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
       }`}>
-        <div class="flex items-center gap-3 min-w-0 flex-1">
+        <div class="flex items-center gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
           <div class="w-9 h-9 rounded-lg bg-[#0080FF] text-white flex items-center justify-center font-bold text-xs tracking-wide flex-shrink-0">
             OT
           </div>
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap min-w-0">
               <h2 class="text-sm font-bold font-mono text-[#0080FF] whitespace-nowrap leading-tight">
                 Cód. {store.detailedOrder.customer_code}
               </h2>
@@ -116,6 +117,18 @@
                 <span class={`w-1.5 h-1.5 rounded-full ${store.detailedOrder.jireh_official_status === 'PENDIENTE' ? 'bg-amber-400' : 'bg-emerald-400'}`}></span>
                 <span>{store.detailedOrder.jireh_official_status || 'PENDIENTE'}</span>
               </span>
+              </div>
+              <button
+                type="button"
+                onclick={store.closeOrderDetail}
+                class={`sm:hidden w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer flex-shrink-0 ${
+                  appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/80'
+                }`}
+                title="Cerrar ficha"
+                aria-label="Cerrar ficha"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+              </button>
             </div>
             <div class={`text-[13px] font-semibold truncate mt-0.5 ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`} title={store.detailedOrder.customer_name || ''}>
               {store.detailedOrder.customer_name}
@@ -193,12 +206,12 @@
             </button>
           {/if}
 
-          <span class={`h-5 w-px ${appSession.isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`}></span>
+          <span class={`hidden sm:inline-block h-5 w-px ${appSession.isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`}></span>
 
           <button 
             type="button"
             onclick={store.closeOrderDetail} 
-            class={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer flex-shrink-0 ${
+            class={`hidden sm:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer flex-shrink-0 ${
               appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/80'
             }`}
             title="Cerrar ficha"
@@ -425,7 +438,7 @@
             </div>
           </div>
         {:else if store.detailedOrder.pending_outside_ense_request_id}
-          <div class={`px-3.5 py-3 rounded-lg border flex items-center justify-between gap-3 ${
+          <div class={`px-3.5 py-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 ${
             appSession.isDarkMode ? 'border-amber-500/35 bg-amber-950/20 text-amber-100' : 'border-amber-300 bg-amber-50 text-amber-900'
           }`}>
             <div class="flex items-start gap-2.5 min-w-0">
@@ -463,7 +476,7 @@
           <div class={`rounded-lg border px-4 py-3 space-y-2 ${
             appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}>
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
                 <span class={`text-xs font-semibold ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
                   Reporte de origen
@@ -675,7 +688,7 @@
         <div class={`rounded-lg border px-4 py-3.5 space-y-3 ${
           appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800' : 'bg-slate-50/70 border-slate-200'
         }`}>
-          <div class={`flex items-center justify-between gap-2 pb-2.5 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          <div class={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pb-2.5 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
             <span class={`text-xs font-semibold flex items-center gap-2 ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
               <svg class="w-4 h-4 text-[#0080FF] flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
               <span>Control operativo MCT</span>
@@ -911,7 +924,7 @@
         <div id="drawer-mct-form" class={`rounded-lg border px-4 py-3.5 space-y-3 ${
           appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800' : 'bg-white border-slate-200'
         }`}>
-          <div class={`flex items-center justify-between gap-2 pb-2.5 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          <div class={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pb-2.5 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
             <span class={`text-xs font-semibold flex items-center gap-2 ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
               <svg class="w-4 h-4 text-[#0080FF] flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
               <span>Registrar gestión MCT</span>
@@ -1208,7 +1221,7 @@
 
           <ConflictReviewBanner scope="drawer" forceDark={false} />
 
-          <div class="flex items-center justify-between gap-3 pt-1">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 pt-1">
             <span class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               {#if drawerBlockedStrict}
                 <span class={appSession.isDarkMode ? 'text-rose-400' : 'text-rose-700'}>Empresa sin excepciones MCT</span>
@@ -1226,7 +1239,7 @@
               type="button"
               onclick={store.handleSaveManualLog}
               disabled={store.isSavingLog || drawerNeedsWarranty || drawerBlockedStrict || drawerNeedsException || (store.isReschedulingDate && !store.newLogNotes.trim()) || appSession.isScopeConflictBlocked('drawer')}
-              class="h-8 px-4 rounded-md bg-[#0080FF] hover:bg-[#0070E0] text-white font-semibold text-xs shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95 whitespace-nowrap"
+              class="w-full sm:w-auto h-9 sm:h-8 px-4 rounded-md bg-[#0080FF] hover:bg-[#0070E0] text-white font-semibold text-xs shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95 whitespace-nowrap"
             >
               {store.isSavingLog ? 'Guardando...' : 'Guardar gestión'}
             </button>
@@ -1264,7 +1277,7 @@
                 <div class={`px-3.5 py-2.5 rounded-lg border text-xs space-y-1 ${
                   appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800' : 'bg-slate-50 border-slate-200'
                 }`}>
-                  <div class="flex items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
                     <span class={`font-semibold ${appSession.isDarkMode ? 'text-sky-400' : 'text-sky-700'}`}>{log.title}</span>
                     <div class={`flex items-center gap-2 font-mono text-[10px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                       {#if log.user_name}

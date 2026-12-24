@@ -454,21 +454,21 @@
                   
                   <!-- BARRA DE CABECERA CON BOTÓN VOLVER -->
                   <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-700/60">
-                    <div class="flex items-center gap-3">
+                    <div class="flex flex-wrap items-center gap-3 min-w-0 flex-1">
                       <button
                         type="button"
                         onclick={() => catalogsStore.selectedSystemForMapping = null}
-                        class="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                        class="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shrink-0"
                       >
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
                         <span>Volver a Sistemas</span>
                       </button>
-                      <div>
-                        <div class="flex items-center gap-2">
+                      <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-2">
                           <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-[#0080FF]/15 text-[#0080FF] border border-[#0080FF]/30">
                             {catalogsStore.selectedSystemForMapping.code}
                           </span>
-                          <h2 class={`text-base font-bold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                          <h2 class={`text-sm sm:text-base font-bold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                             Mapeo Dinámico de Columnas: {catalogsStore.selectedSystemForMapping.name}
                           </h2>
                         </div>
@@ -479,7 +479,7 @@
                     </div>
 
                     <!-- CONTADORES DE ESTADO -->
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <div class="px-3 py-1.5 rounded-lg bg-black/30 border border-slate-800 text-center">
                         <span class="block text-[10px] text-slate-400">Total Campos</span>
                         <span class="text-xs font-mono font-bold text-white">{catalogsStore.totalTargetFieldsCount}</span>
@@ -727,16 +727,16 @@
                   </div>
 
                   <!-- BARRA INFERIOR DE GUARDADO -->
-                  <div class="flex items-center justify-between pt-4 border-t border-slate-800">
+                  <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-slate-800">
                     <button
                       type="button"
                       onclick={() => catalogsStore.selectedSystemForMapping = null}
-                      class="px-4 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-semibold text-xs transition cursor-pointer"
+                      class="w-full sm:w-auto px-4 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-semibold text-xs transition cursor-pointer"
                     >
                       Volver a Sistemas
                     </button>
 
-                    <div class="flex items-center gap-3">
+                    <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 sm:gap-3 w-full sm:w-auto">
                       <span class="text-xs text-slate-400">
                         Campos vinculados: <strong class="text-white font-mono">{catalogsStore.mappedTargetFieldsCount}</strong> de {catalogsStore.totalTargetFieldsCount}
                       </span>
@@ -745,7 +745,7 @@
                           type="button"
                           onclick={catalogsStore.handleSaveSystemMappings}
                           disabled={catalogsStore.isSavingMappings}
-                          class="px-6 py-2.5 bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-500/25 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                          class="w-full sm:w-auto justify-center px-6 py-2.5 bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-500/25 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
                         >
                           {#if catalogsStore.isSavingMappings}
                             <div class="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
@@ -1597,7 +1597,7 @@
                 <h3 class={`text-xs font-bold uppercase tracking-wider mb-3 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
                   Registrar Nueva Empresa / Proveedor
                 </h3>
-                <div class="flex items-center gap-3 text-xs max-w-xl">
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 text-xs max-w-xl">
                   <input 
                     type="text" 
                     bind:value={catalogsStore.newCompanyName} 
@@ -1608,7 +1608,7 @@
                     type="button"
                     disabled={catalogsStore.isSavingCompany || !catalogsStore.newCompanyName.trim()}
                     onclick={catalogsStore.handleCreateCompany}
-                    class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded transition-colors disabled:opacity-50"
+                    class="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded transition-colors disabled:opacity-50"
                   >
                     {catalogsStore.isSavingCompany ? 'Guardando...' : 'Registrar Empresa'}
                   </button>
@@ -2691,8 +2691,8 @@
 
               <!-- BARRA DE HERRAMIENTAS Y VISTAS COMPACTAS -->
               <div class="flex flex-wrap items-center justify-between gap-2.5 mb-3">
-                <div class="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-xl">
-                  <div class="relative w-full">
+                <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-xl">
+                  <div class="relative flex-1 min-w-[180px]">
                     <svg class="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                     </svg>
@@ -2958,13 +2958,13 @@
 
                 <!-- ACCIÓN MASIVA PARA COLONIAS SELECCIONADAS -->
                 {#if appSession.canEditGovernanceColonias && catalogsStore.selectedColoniaNames.size > 0}
-                  <div class="flex items-center gap-2 bg-sky-500/10 border border-sky-500/30 px-3 py-1.5 rounded-lg text-xs animate-in fade-in duration-150">
+                  <div class="flex flex-wrap items-center gap-2 bg-sky-500/10 border border-sky-500/30 px-3 py-2 sm:py-1.5 rounded-lg text-xs animate-in fade-in duration-150">
                     <span class="font-bold text-sky-300">
                       {catalogsStore.selectedColoniaNames.size} seleccionadas:
                     </span>
                     <select
                       bind:value={catalogsStore.batchColoniaSectorId}
-                      class="bg-slate-900 border border-slate-700 text-white text-xs px-2 py-1 rounded font-semibold"
+                      class="w-full sm:w-auto max-w-full min-w-0 bg-slate-900 border border-slate-700 text-white text-xs px-2 py-1 rounded font-semibold"
                     >
                       <option value="" disabled>-- Asignar Sector a Selección --</option>
                       {#each catalogsStore.sectors as sec}
@@ -3004,7 +3004,7 @@
                   message="No se encontraron colonias con el criterio de búsqueda."
                 />
               {:else}
-                <div class="max-h-[500px] overflow-y-auto border border-slate-700/60 rounded-xl">
+                <div class="max-h-[500px] overflow-auto border border-slate-700/60 rounded-xl">
                   <table class="w-full text-left text-xs border-collapse">
                     <thead class="sticky top-0 z-10">
                       <tr class={`border-b font-semibold ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
@@ -3410,7 +3410,7 @@
                   </p>
                 </div>
 
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onclick={catalogsStore.loadStatusMappings}
@@ -4041,7 +4041,7 @@
                   </p>
                 </div>
 
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                   {#each [5, 10, 15, 20] as limitOption}
                     <button
                       type="button"

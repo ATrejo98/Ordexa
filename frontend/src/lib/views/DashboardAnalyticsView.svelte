@@ -1,6 +1,7 @@
 <script lang="ts">
   import SingleFilterDropdown from '../SingleFilterDropdown.svelte';
   import SmartFilterDropdown from '../SmartFilterDropdown.svelte';
+  import OrdexaSelect from '../components/OrdexaSelect.svelte';
   import LazyView from '../LazyView.svelte';
   import { formatIsoDate as formatDate, formatSweepDate } from '../dateFormat';
   import { sanitizeHexColor } from '../filterUtils';
@@ -152,22 +153,26 @@
                     {#if store.dashboardCustomType === 'month'}
                       <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
                         {#if store.availableMonths.length > 0}
-                          <select
-                            bind:value={store.dashboardMonth}
-                            onchange={() => {
-                              store.syncMonthToRange(store.dashboardMonth);
-                              store.loadAllDashboardData();
-                            }}
-                            class={`h-7 px-2 max-w-full text-xs rounded-md border font-medium transition-colors ${
-                              appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'
-                            }`}
-                          >
-                            {#each store.availableMonths as m}
-                              <option value={m.month_str} class={appSession.isDarkMode ? 'bg-[#0d1424] text-white' : 'bg-white text-slate-800'}>
-                                {store.formatMonthName(m.month_str)} ({m.count} OTs)
-                              </option>
-                            {/each}
-                          </select>
+                          <div class="w-44 max-w-full">
+                            <OrdexaSelect
+                              ariaLabel="Mes del dashboard"
+                              options={store.availableMonths.map((m) => ({
+                                value: m.month_str,
+                                label: `${store.formatMonthName(m.month_str)} (${m.count} OTs)`,
+                              }))}
+                              value={store.dashboardMonth}
+                              size="xs"
+                              searchable={store.availableMonths.length >= 8}
+                              minMenuWidth={195}
+                              isDarkMode={appSession.isDarkMode}
+                              triggerClass="min-h-[32px] sm:min-h-[28px] sm:h-7 px-2 text-xs font-medium rounded-md"
+                              onchange={(nextMonth) => {
+                                store.dashboardMonth = nextMonth;
+                                store.syncMonthToRange(store.dashboardMonth);
+                                store.loadAllDashboardData();
+                              }}
+                            />
+                          </div>
                         {/if}
                         <input 
                           type="month" 
@@ -709,7 +714,7 @@
                 <!-- RESUMEN DE CATEGORÍAS OPERATIVAS (CATÁLOGO JANTRAR) -->
                 <div>
                   <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <h3 class={`text-xs font-semibold flex items-center gap-1.5 ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                         <svg class="w-4 h-4 text-[#0080FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
                         <span>Categorías operativas JANTRAR</span>
@@ -976,7 +981,7 @@
                                     {idx + 1}
                                   </span>
                                   <div class="min-w-0 flex-1">
-                                    <div class="flex items-center gap-2">
+                                    <div class="flex flex-wrap items-center gap-2">
                                       <span class={`text-xs font-semibold truncate group-hover:text-[#0080FF] transition-colors ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
                                         {item.order_type}
                                       </span>
@@ -1169,7 +1174,7 @@
                     {store.zonesStats.total_ense} OTs · Top {catalogsStore.dashboardTopLimit}
                   </span>
                 {/if}
-                <div class="relative w-48 sm:w-56">
+                <div class="relative w-full sm:w-56">
                   <input
                     type="text"
                     bind:value={store.zoneSearchQuery}
@@ -1232,7 +1237,7 @@
                   >
                     <div class="flex items-start justify-between gap-2 mb-3">
                       <div>
-                        <div class="flex items-center gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
                           <span class={`text-xs font-semibold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                             {baseSummary.base_name}
                           </span>
@@ -1359,7 +1364,7 @@
                       <!-- TOP INSTALACIONES POR ZONA -->
                       <div class={`p-4 rounded-md border ${appSession.isDarkMode ? 'bg-[#080d1a] border-slate-800' : 'bg-slate-50/70 border-slate-200'}`}>
                         <div class={`flex items-center justify-between gap-2 pb-2.5 mb-3 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-                          <div class="flex items-center gap-2">
+                          <div class="flex flex-wrap items-center gap-2">
                             <span class="w-2 h-2 rounded-sm bg-sky-500"></span>
                             <h5 class={`text-xs font-semibold ${appSession.isDarkMode ? 'text-sky-300' : 'text-sky-800'}`}>
                               Top {catalogsStore.dashboardTopLimit} zonas — Instalaciones
@@ -1440,7 +1445,7 @@
                       <!-- TOP REPARACIONES POR ZONA -->
                       <div class={`p-4 rounded-md border ${appSession.isDarkMode ? 'bg-[#080d1a] border-slate-800' : 'bg-slate-50/70 border-slate-200'}`}>
                         <div class={`flex items-center justify-between gap-2 pb-2.5 mb-3 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-                          <div class="flex items-center gap-2">
+                          <div class="flex flex-wrap items-center gap-2">
                             <span class="w-2 h-2 rounded-sm bg-amber-500"></span>
                             <h5 class={`text-xs font-semibold ${appSession.isDarkMode ? 'text-amber-300' : 'text-amber-800'}`}>
                               Top {catalogsStore.dashboardTopLimit} zonas — Reparaciones
@@ -1871,11 +1876,11 @@
 
                 <div class={`px-3 py-2.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
                   <span class={`text-[11px] font-semibold ${appSession.isDarkMode ? 'text-amber-400' : 'text-amber-700'}`}>No concretadas / Reprog.</span>
-                  <div class="flex items-baseline justify-between mt-1 gap-2">
+                  <div class="flex flex-wrap items-baseline justify-between mt-1 gap-x-2 gap-y-0.5">
                     <span class={`text-xl font-bold font-mono tabular-nums ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                       {store.techProdData.total_unassigned_route + store.techProdData.total_rescheduled}
                     </span>
-                    <span class={`text-[10px] font-mono tabular-nums truncate ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    <span class={`text-[10px] font-mono tabular-nums ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                       {store.techProdData.total_unassigned_route} desasig · {store.techProdData.total_rescheduled} repr
                     </span>
                   </div>
@@ -1883,11 +1888,11 @@
 
                 <div class={`px-3 py-2.5 rounded-md border ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
                   <span class="text-[11px] font-semibold text-[#0080FF]">Efectividad real en ruta</span>
-                  <div class="flex items-baseline justify-between mt-1 gap-2">
+                  <div class="flex flex-wrap items-baseline justify-between mt-1 gap-x-2 gap-y-0.5">
                     <span class={`text-xl font-bold font-mono tabular-nums ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                       {store.techProdData.global_effectiveness_pct.toFixed(1)}%
                     </span>
-                    <span class={`text-[10px] tabular-nums truncate ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    <span class={`text-[10px] tabular-nums ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                       {store.techProdData.active_technicians_count} téc. · {store.techProdData.total_counted_executed} comp.
                     </span>
                   </div>
@@ -2100,12 +2105,12 @@
                       <tbody class={`divide-y text-xs ${appSession.isDarkMode ? 'divide-slate-800/70' : 'divide-slate-200'}`}>
                         {#each store.techProdData.technicians as tech (tech.technician_id)}
                           <tr class={`transition-colors ${appSession.isDarkMode ? 'hover:bg-slate-800/25' : 'hover:bg-slate-50'}`}>
-                            <td class={`sticky left-0 z-10 px-4 py-2.5 border-r ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
+                            <td class={`sticky left-0 z-10 px-2.5 sm:px-4 py-2.5 border-r ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
                               <div class="flex flex-col min-w-0">
-                                <span class={`font-semibold truncate max-w-[195px] ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
+                                <span class={`font-semibold truncate max-w-[115px] sm:max-w-[195px] ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
                                   {tech.full_name}
                                 </span>
-                                <span class={`text-[10px] truncate max-w-[195px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                                <span class={`text-[10px] truncate max-w-[115px] sm:max-w-[195px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                                   {tech.code ? `${tech.code} · ` : ''}{tech.contractor_name} · {tech.base_name}
                                 </span>
                               </div>
@@ -2272,28 +2277,33 @@
                     onchange={() => store.loadDashboardCustomerRecurrence()}
                   />
 
-                  <select
-                    aria-label="Ventana de días entre OTs"
-                    bind:value={store.recurrenceMaxDays}
-                    onchange={() => store.loadDashboardCustomerRecurrence()}
-                    class={`h-7 px-2 rounded-md border text-xs font-medium cursor-pointer ${
-                      appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
-                    }`}
-                  >
-                    <option value="">Días entre OTs: Todos</option>
-                    <option value="0">Mismo día (0d)</option>
-                    <option value="1">0–1 día</option>
-                    <option value="2">0–2 días</option>
-                    <option value="3">Hasta 3 días</option>
-                    <option value="7">Hasta 7 días</option>
-                    <option value="15">Hasta 15 días</option>
-                    <option value="30">Hasta 30 días</option>
-                  </select>
+                  <div class="w-40 max-w-full">
+                    <OrdexaSelect
+                      ariaLabel="Ventana de días entre OTs"
+                      options={[
+                        { value: '', label: 'Días entre OTs: Todos' },
+                        { value: '0', label: 'Mismo día (0d)' },
+                        { value: '1', label: '0–1 día' },
+                        { value: '2', label: '0–2 días' },
+                        { value: '3', label: 'Hasta 3 días' },
+                        { value: '7', label: 'Hasta 7 días' },
+                        { value: '15', label: 'Hasta 15 días' },
+                        { value: '30', label: 'Hasta 30 días' },
+                      ]}
+                      value={store.recurrenceMaxDays}
+                      size="xs"
+                      searchable={false}
+                      minMenuWidth={175}
+                      isDarkMode={appSession.isDarkMode}
+                      triggerClass="min-h-[32px] sm:min-h-[28px] sm:h-7 px-2 rounded-md text-xs font-medium"
+                      onchange={(v) => { store.recurrenceMaxDays = v; void store.loadDashboardCustomerRecurrence(); }}
+                    />
+                  </div>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <label
-                    class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer select-none ${
+                  <div
+                    class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium select-none ${
                       store.recurrenceEarlyAdditionOnly
                         ? appSession.isDarkMode
                           ? 'bg-sky-500/12 border-sky-500/35 text-sky-300'
@@ -2304,38 +2314,47 @@
                     }`}
                     title="Solo correlaciona Adición → Reparación si la reparación ocurre dentro de los días indicados"
                   >
-                    <input
-                      type="checkbox"
-                      bind:checked={store.recurrenceEarlyAdditionOnly}
-                      onchange={() => store.loadDashboardCustomerRecurrence()}
-                      class="rounded accent-[#0080FF] cursor-pointer"
-                    />
-                    <span>Adición &rarr; Rep. &le;</span>
-                    <select
-                      aria-label="Días máximos post-adición"
-                      bind:value={store.recurrenceEarlyAdditionDays}
-                      onclick={(e) => e.stopPropagation()}
-                      onchange={() => store.loadDashboardCustomerRecurrence()}
-                      disabled={!store.recurrenceEarlyAdditionOnly}
-                      class={`bg-transparent font-mono font-bold focus:outline-none cursor-pointer ${
-                        appSession.isDarkMode ? 'text-white' : 'text-slate-900'
-                      }`}
-                    >
-                      <option value={1} class={appSession.isDarkMode ? 'bg-slate-900' : 'bg-white'}>1d</option>
-                      <option value={2} class={appSession.isDarkMode ? 'bg-slate-900' : 'bg-white'}>2d</option>
-                      <option value={3} class={appSession.isDarkMode ? 'bg-slate-900' : 'bg-white'}>3d</option>
-                    </select>
-                  </label>
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        bind:checked={store.recurrenceEarlyAdditionOnly}
+                        onchange={() => store.loadDashboardCustomerRecurrence()}
+                        class="rounded accent-[#0080FF] cursor-pointer"
+                      />
+                      <span>Adición &rarr; Rep. &le;</span>
+                    </label>
+                    <div class="w-16 shrink-0">
+                      <OrdexaSelect
+                        ariaLabel="Días máximos post-adición"
+                        options={[
+                          { value: '1', label: '1d' },
+                          { value: '2', label: '2d' },
+                          { value: '3', label: '3d' },
+                        ]}
+                        value={String(store.recurrenceEarlyAdditionDays)}
+                        disabled={!store.recurrenceEarlyAdditionOnly}
+                        size="xs"
+                        searchable={false}
+                        minMenuWidth={90}
+                        isDarkMode={appSession.isDarkMode}
+                        triggerClass="h-6 min-h-[24px] px-1.5 py-0 text-[11px] font-mono font-bold border-0 bg-transparent"
+                        onchange={(v) => {
+                          store.recurrenceEarlyAdditionDays = Number(v);
+                          void store.loadDashboardCustomerRecurrence();
+                        }}
+                      />
+                    </div>
+                  </div>
 
                   <form
                     onsubmit={(e) => { e.preventDefault(); void store.loadDashboardCustomerRecurrence(); }}
-                    class="flex items-center gap-1"
+                    class="flex items-center gap-1 w-full sm:w-auto"
                   >
                     <input
                       type="text"
                       bind:value={store.recurrenceSearch}
                       placeholder="Código o cliente..."
-                      class={`h-7 px-2.5 text-xs rounded-md border w-40 ${
+                      class={`h-8 sm:h-7 px-2.5 text-xs rounded-md border w-full sm:w-40 ${
                         appSession.isDarkMode
                           ? 'bg-[#060a14] border-slate-700 text-white placeholder-slate-500'
                           : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
@@ -2933,7 +2952,7 @@
                   }`}
                 >
                   <div class="text-[11px] font-semibold text-rose-400">Garantías Reales (Exentas de cupo)</div>
-                  <div class="flex items-baseline justify-between gap-2 mt-0.5">
+                  <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mt-0.5">
                     <span class="text-2xl font-bold font-mono text-rose-400">{wa.net_real_warranties}</span>
                     <span class="text-[11px] text-slate-400">
                       {wa.catalog_confirmed_count} conf. · {wa.catalog_pending_count} sin rev. · +{wa.hidden_warranties_count} ocultas
@@ -2951,7 +2970,7 @@
                   }`}
                 >
                   <div class="text-[11px] font-semibold text-emerald-400">No Aplican (Suman al técnico y proveedor)</div>
-                  <div class="flex items-baseline justify-between gap-2 mt-0.5">
+                  <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mt-0.5">
                     <span class="text-2xl font-bold font-mono text-emerald-400">{notWarrantyTotal}</span>
                     <span class="text-[11px] text-slate-400">
                       {wa.rejected_no_aplica_count} externas · {wa.hidden_dismissed_count} descartadas
@@ -2969,7 +2988,7 @@
                   }`}
                 >
                   <div class="text-[11px] font-semibold text-amber-400">Pendientes de Revisar</div>
-                  <div class="flex items-baseline justify-between gap-2 mt-0.5">
+                  <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mt-0.5">
                     <span class={`text-2xl font-bold font-mono ${pendingAuditTotal > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
                       {pendingAuditTotal}
                     </span>
@@ -2987,7 +3006,7 @@
                   <div class={`px-3.5 py-2 border-b flex flex-wrap items-center justify-between gap-2 ${
                     appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
                   }`}>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <span class={`text-xs font-semibold ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
                         Impacto en OTs computables vs. Garantías
                       </span>

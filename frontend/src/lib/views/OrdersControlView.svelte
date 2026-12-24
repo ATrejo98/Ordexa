@@ -696,10 +696,10 @@
           }`}>
             <!-- SECCIÓN 1: BÚSQUEDA LIMPIA + AUDITORÍA + IMPORTAR -->
             <div class="flex flex-wrap lg:flex-nowrap items-center gap-2 w-full">
-              <form onsubmit={store.handleSearch} class="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 w-full sm:w-auto min-w-0">
-                <div class="relative flex-1 min-w-0 flex items-center w-full sm:w-auto">
+              <form onsubmit={store.handleSearch} class="flex flex-nowrap items-center gap-1.5 sm:gap-2 w-full sm:flex-1 sm:min-w-[280px] lg:w-auto lg:min-w-0">
+                <div class="relative flex-1 min-w-0 flex items-center">
                 <!-- BOTÓN DESPLEGABLE DE FILTRO ESPECIAL / ÁMBITO -->
-                <div class="relative" bind:this={store.scopeDropdownRef}>
+                <div class="relative shrink-0" bind:this={store.scopeDropdownRef}>
                   <button
                     type="button"
                     onclick={(e) => { e.stopPropagation(); store.isScopeMenuOpen = !store.isScopeMenuOpen; }}
@@ -727,7 +727,7 @@
 
                   {#if store.isScopeMenuOpen}
                     <div 
-                      class={`absolute left-0 top-full mt-1.5 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-xl border shadow-lg py-1 animate-in fade-in duration-100 ${
+                      class={`absolute left-0 top-full mt-1.5 z-40 w-64 max-w-[calc(100vw-2rem)] max-h-[65vh] overflow-y-auto rounded-xl border shadow-lg py-1 animate-in fade-in duration-100 ${
                         appSession.isDarkMode 
                           ? 'bg-[#0d1424] border-slate-700 text-slate-200 shadow-black/50' 
                           : 'bg-white border-slate-200 text-slate-800 shadow-slate-900/10'
@@ -778,7 +778,7 @@
                 </div>
 
                 <!-- INPUT PRINCIPAL DEL BUSCADOR -->
-                <div class="relative flex-1">
+                <div class="relative flex-1 min-w-0">
                   <input 
                     type="text" 
                     bind:this={store.searchInputRef}
@@ -808,16 +808,16 @@
                 </div>
               </div>
 
-              <button
-                type="submit"
-                class={`h-8 px-4 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap flex-shrink-0 ${
-                  appSession.isDarkMode
-                    ? 'bg-white/[0.08] hover:bg-white/[0.14] text-slate-100'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
-                }`}
-              >
-                Buscar
-              </button>
+                <button
+                  type="submit"
+                  class={`h-8 px-3 sm:px-4 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap flex-shrink-0 ${
+                    appSession.isDarkMode
+                      ? 'bg-white/[0.08] hover:bg-white/[0.14] text-slate-100'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                  }`}
+                >
+                  Buscar
+                </button>
               </form>
 
               {#if store.selectedTab === 'programadas' || store.selectedTab === 'finalizadas'}
@@ -1568,7 +1568,7 @@
 
           <!-- AVISO INFERIOR COMPACTO: SUCURSALES JIREH SIN VINCULAR (SEGURIDAD Y CONTROL DE ACCESO) -->
           {#if store.unlinkedBasesCount > 0}
-            <div class={`mt-2 px-3 py-2 rounded-md border flex items-center justify-between gap-3 animate-in fade-in duration-150 text-xs ${
+            <div class={`mt-2 px-3 py-2 rounded-md border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 animate-in fade-in duration-150 text-xs ${
               appSession.isDarkMode
                 ? 'border-rose-500/35 bg-rose-950/70 text-rose-100'
                 : 'border-rose-300 bg-rose-50 text-rose-900'
@@ -1579,7 +1579,7 @@
                 </svg>
                 <div class="flex items-center gap-2 flex-wrap min-w-0">
                   <span class="font-semibold">Seguridad:</span>
-                  <span class="truncate">
+                  <span class="sm:truncate">
                     {store.unlinkedBasesCount} {store.unlinkedBasesCount === 1 ? 'sucursal' : 'sucursales'} sin vincular ({store.unlinkedBaseNames.join(', ')}). Datos restringidos.
                   </span>
                   <span class={`px-1.5 py-0.5 rounded text-[10px] font-mono border font-semibold whitespace-nowrap tabular-nums ${
@@ -1596,7 +1596,7 @@
                 <button
                   type="button"
                   onclick={appSession.goToBranchMappings}
-                  class="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0 ml-auto"
+                  class="px-2.5 py-1.5 sm:py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0 self-start sm:self-auto sm:ml-auto"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
                   <span>Vincular en catálogo</span>
@@ -1604,7 +1604,7 @@
               {/if}
             </div>
           {:else if store.unlinkedStatusesCount > 0}
-            <div class={`mt-2 px-3 py-2 rounded-md border flex items-center justify-between gap-3 animate-in fade-in duration-150 text-xs ${
+            <div class={`mt-2 px-3 py-2 rounded-md border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 animate-in fade-in duration-150 text-xs ${
               appSession.isDarkMode
                 ? 'border-amber-500/35 bg-amber-950/70 text-amber-100'
                 : 'border-amber-300 bg-amber-50 text-amber-900'
@@ -1615,7 +1615,7 @@
                 </svg>
                 <div class="flex items-center gap-2 flex-wrap min-w-0">
                   <span class="font-semibold">Seguridad:</span>
-                  <span class="truncate">
+                  <span class="sm:truncate">
                     {store.unlinkedStatusesCount} {store.unlinkedStatusesCount === 1 ? 'estado' : 'estados'} sin homologar ({store.unlinkedStatusNames.join(', ')}). Datos restringidos.
                   </span>
                 </div>
@@ -1625,7 +1625,7 @@
                 <button
                   type="button"
                   onclick={appSession.goToStatusMappings}
-                  class="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0 ml-auto"
+                  class="px-2.5 py-1.5 sm:py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0 self-start sm:self-auto sm:ml-auto"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
                   <span>Vincular en catálogo</span>

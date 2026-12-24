@@ -684,19 +684,19 @@
         {/each}
 
         {#if activePeriodPreset === 'custom_range'}
-          <div class="flex items-center gap-1 ml-1">
+          <div class="flex flex-wrap items-center gap-1 w-full sm:w-auto sm:ml-1">
             <input 
               type="date"
               bind:value={customDateFrom}
               onchange={loadData}
-              class={`h-7 px-1.5 text-[11px] font-mono rounded border ${isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'}`}
+              class={`min-h-[34px] sm:min-h-0 h-7 px-1.5 text-[11px] font-mono rounded border ${isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'}`}
             />
             <span class="text-[11px] text-slate-500">a</span>
             <input 
               type="date"
               bind:value={customDateTo}
               onchange={loadData}
-              class={`h-7 px-1.5 text-[11px] font-mono rounded border ${isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'}`}
+              class={`min-h-[34px] sm:min-h-0 h-7 px-1.5 text-[11px] font-mono rounded border ${isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-800'}`}
             />
           </div>
         {/if}
@@ -856,7 +856,7 @@
         </div>
       </button>
 
-      <div class={`px-3 py-2 rounded-lg border flex flex-col justify-between ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
+      <div class={`col-span-2 sm:col-span-1 px-3 py-2 rounded-lg border flex flex-col justify-between ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
         <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Rutas Cerradas / Libres</span>
         <div class="flex items-baseline justify-between mt-1">
           <span class={`text-lg font-extrabold font-mono ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{riskSummary.completedRoutes}</span>
@@ -878,7 +878,7 @@
         {:else}
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {#each filteredDailyAvailability as av (av.technician_id)}
-              <div class={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+              <div class={`p-3 rounded-xl border flex flex-col items-stretch sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-2 text-xs ${
                 isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
               }`}>
                 <div class="min-w-0 flex-1">
@@ -929,7 +929,7 @@
                       ? av.quota_groups.map((grp) => ({ value: grp.code, label: `${grp.name} (${grp.daily_max_orders})` }))
                       : subcategories.map((sub) => ({ value: sub.code, label: sub.name }))),
                   ]}
-                  <div class="flex-shrink-0 w-36 max-w-full">
+                  <div class="flex-shrink-0 w-full sm:w-36 max-w-full">
                     <OrdexaSelect
                       options={dailyShiftOptions}
                       value={av.assigned_category_code || ''}
@@ -1291,12 +1291,12 @@
                 <button
                   type="button"
                   onclick={() => openTechDrilldown(tech)}
-                  class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#0080FF] hover:bg-[#0070E0] text-white cursor-pointer flex-shrink-0"
+                  class="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-[11px] font-semibold bg-[#0080FF] hover:bg-[#0070E0] text-white cursor-pointer flex-shrink-0"
                 >
                   Ver OTs
                 </button>
               </div>
-              <div class="grid grid-cols-4 gap-1.5 text-center text-[10px] font-mono">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center text-[10px] font-mono">
                 <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
                   <div class="text-slate-400">Total</div>
                   <div class="font-bold text-[#0080FF]">{tech.total_orders}</div>
@@ -1420,7 +1420,7 @@
                 <span class={`font-bold text-xs truncate ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{c.contractor_name}</span>
                 <span class="text-[11px] font-mono font-bold text-[#0080FF]">{c.active_technicians_count}/{c.technicians_count} téc.</span>
               </div>
-              <div class="grid grid-cols-4 gap-1.5 text-center text-[10px] font-mono">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center text-[10px] font-mono">
                 <div class={`p-1.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
                   <div class="text-slate-400">OTs</div>
                   <div class="font-bold text-[#0080FF]">{c.total_orders}</div>

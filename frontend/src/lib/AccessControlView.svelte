@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ModalShell from './components/ModalShell.svelte';
+  import OrdexaSelect from './components/OrdexaSelect.svelte';
   import SmartFilterDropdown, { type FilterOption } from './SmartFilterDropdown.svelte';
   import { matchesSmartFilter, sanitizeHexColor } from './filterUtils';
   import {
@@ -1156,7 +1157,153 @@
         isDarkMode ? 'bg-[#0c1324] border-slate-800/80' : 'bg-white border-slate-200 shadow-xs'
       }`}
     >
-      <div class="overflow-x-auto">
+      <!-- Vista móvil en tarjetas (< md) -->
+      <div class={`md:hidden divide-y ${isDarkMode ? 'divide-slate-800/70' : 'divide-slate-100'}`}>
+        {#if filteredUsers.length === 0}
+          <div class="py-8 px-4 text-center text-xs text-slate-400">
+            No se encontraron cuentas con los filtros actuales.
+          </div>
+        {:else}
+          {#each filteredUsers as u (u.id)}
+            {@const safeRoleHex = sanitizeHexColor(u.role_color_hex, '#0080FF')}
+            <div class={`p-3.5 space-y-2.5 text-xs ${!u.is_active ? 'opacity-65' : ''}`}>
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div
+                    class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-[11px] text-white flex-shrink-0"
+                    style={`background-color: ${safeRoleHex};`}
+                  >
+                    {u.full_name
+                      .split(' ')
+                      .slice(0, 2)
+                      .map(p => p[0] || '')
+                      .join('')
+                      .toUpperCase()}
+                  </div>
+                  <div class="min-w-0">
+                    <div class={`font-bold flex flex-wrap items-center gap-1.5 ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                      <span class="truncate">{u.full_name}</span>
+                      {#if u.id === currentUser.id}
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#0080FF]/20 text-sky-400">TÚ</span>
+                      {/if}
+                    </div>
+                    <div class="text-[11px] text-slate-400 font-mono truncate">
+                      @{u.username}{u.email ? ` · ${u.email}` : ''}
+                    </div>
+                    <div class="text-[10px] text-slate-500 truncate">
+                      {u.job_title || u.role_name} · {u.department}
+                    </div>
+                  </div>
+                </div>
+
+                <span
+                  class={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    u.is_active ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                  }`}
+                >
+                  {u.is_active ? 'Activo' : 'Desactivado'}
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span
+                  class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap"
+                  style={`background-color: ${safeRoleHex}20; border-color: ${safeRoleHex}55; color: ${safeRoleHex};`}
+                >
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0" style={`background-color: ${safeRoleHex};`}></span>
+                  {u.role_name}
+                </span>
+                <span class="text-[10px] font-mono text-slate-400">
+                  Autoridad: {u.hierarchy_rank}/100
+                  {#if u.active_sessions_count > 0}
+                    · {u.active_sessions_count} sesión(es)
+                  {/if}
+                </span>
+              </div>
+
+              <div class="flex flex-wrap gap-1">
+                {#if u.all_bases}
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                    Todas las Bases
+                  </span>
+                {:else if u.assigned_bases.length > 0}
+                  {#each u.assigned_bases as b (b.id)}
+                    <span class={`px-2 py-0.5 rounded text-[10px] font-semibold border ${isDarkMode ? 'bg-sky-500/15 border-sky-500/30 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-700'}`}>
+                      {b.code} · {b.name}
+                    </span>
+                  {/each}
+                {:else}
+                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                    Sin bases (Bloqueado)
+                  </span>
+                {/if}
+
+                {#if u.all_systems}
+                  <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-violet-500/15 text-violet-300 border border-violet-500/30">
+                    Todos los Sistemas
+                  </span>
+                {:else if (u.assigned_systems || []).length > 0}
+                  {#each u.assigned_systems as sys (sys.id)}
+                    <span class={`px-2 py-0.5 rounded text-[10px] font-semibold border ${isDarkMode ? 'bg-amber-500/15 border-amber-500/30 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>
+                      Sys: {sys.code}
+                    </span>
+                  {/each}
+                {:else}
+                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                    Sin sistemas (Bloqueado)
+                  </span>
+                {/if}
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/40">
+                <span class="text-[10px] text-slate-400 font-mono">
+                  Últ. acceso: {formatLastLogin(u.last_login_at)}
+                </span>
+                {#if canEditUserRow(u)}
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onclick={() => openEditUserModal(u)}
+                      class={`px-2.5 py-1.5 rounded text-[11px] font-semibold border cursor-pointer ${
+                        isDarkMode ? 'bg-slate-800 border-slate-700 text-sky-300' : 'bg-white border-slate-300 text-blue-600'
+                      }`}
+                    >
+                      Editar / Bases
+                    </button>
+                    {#if u.id !== currentUser.id}
+                      <button
+                        type="button"
+                        onclick={() => handleToggleUserActive(u)}
+                        class={`px-2.5 py-1.5 rounded text-[11px] font-semibold border cursor-pointer ${
+                          u.is_active
+                            ? isDarkMode ? 'bg-amber-950/40 border-amber-500/30 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-700'
+                            : isDarkMode ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        }`}
+                      >
+                        {u.is_active ? 'Desactivar' : 'Activar'}
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => handleDeleteUser(u)}
+                        class={`px-2.5 py-1.5 rounded text-[11px] font-semibold border cursor-pointer ${
+                          isDarkMode ? 'bg-rose-950/40 border-rose-500/30 text-rose-300' : 'bg-rose-50 border-rose-200 text-rose-700'
+                        }`}
+                      >
+                        Eliminar
+                      </button>
+                    {/if}
+                  </div>
+                {:else}
+                  <span class="text-[10px] text-slate-500 italic">Jerarquía protegida</span>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        {/if}
+      </div>
+
+      <!-- Tabla escritorio (>= md) -->
+      <div class="hidden md:block overflow-x-auto">
         <table class="w-full text-left border-collapse text-xs">
           <thead>
             <tr
@@ -1431,7 +1578,7 @@
               </div>
 
               <span
-                class={`px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
+                class={`px-2 py-0.5 rounded text-[11px] font-mono font-bold shrink-0 whitespace-nowrap ${
                   isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-700'
                 }`}
               >
@@ -1591,20 +1738,20 @@
       isDarkMode ? 'bg-[#0c1324] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
     }`}
   >
-      <div class={`px-5 py-3.5 border-b flex items-center justify-between ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-        <h3 class="text-sm font-bold">
+      <div class={`px-4 sm:px-5 py-3.5 border-b flex items-center justify-between gap-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+        <h3 class="text-sm font-bold min-w-0 truncate">
           {editingLevel ? `Editar Nivel Modular: ${editingLevel.name}` : 'Crear Nuevo Nivel de Acceso Modular'}
         </h3>
         <button
           type="button"
           onclick={() => (isLevelModalOpen = false)}
-          class="text-slate-400 hover:text-white text-sm font-bold cursor-pointer"
+          class="p-2 -m-1 sm:p-0 sm:m-0 text-slate-400 hover:text-white text-sm font-bold cursor-pointer shrink-0"
         >
           ✕
         </button>
       </div>
 
-      <form onsubmit={handleSaveLevel} class="p-5 space-y-3.5 max-h-[82vh] overflow-y-auto text-xs">
+      <form onsubmit={handleSaveLevel} class="p-3.5 sm:p-5 space-y-3.5 max-h-[82vh] overflow-y-auto text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-[11px] font-semibold mb-1" for="lvl-name">Nombre del Puesto / Nivel *</label>
@@ -2056,7 +2203,7 @@
                   <div
                     role="group"
                     aria-label={`Permiso para ${catDef.label}`}
-                    class={`grid grid-cols-3 gap-1 p-0.5 rounded-md border ${
+                    class={`grid grid-cols-1 min-[420px]:grid-cols-3 gap-1 p-0.5 rounded-md border ${
                       isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
                     }`}
                   >
@@ -2064,7 +2211,7 @@
                       type="button"
                       disabled={isLocked}
                       onclick={() => setCatalogSubMode(catDef, 'none')}
-                      class={`py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
+                      class={`py-1.5 sm:py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
                         isLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
                       } ${
                         curMode === 'none'
@@ -2081,7 +2228,7 @@
                       disabled={!canGrantView || isLocked}
                       onclick={() => setCatalogSubMode(catDef, 'view')}
                       title={!canGrantView ? 'Tu nivel no tiene acceso a esta pestaña' : 'Permitir entrar a la pestaña en modo lectura'}
-                      class={`py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
+                      class={`py-1.5 sm:py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
                         !canGrantView || isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
                       } ${
                         curMode === 'view'
@@ -2096,7 +2243,7 @@
                       disabled={!canGrantManage || isLocked}
                       onclick={() => setCatalogSubMode(catDef, 'manage')}
                       title={!canGrantManage ? 'Tu nivel solo tiene vista en esta pestaña' : 'Permitir consultar, crear, editar y eliminar'}
-                      class={`py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
+                      class={`py-1.5 sm:py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
                         !canGrantManage || isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
                       } ${
                         curMode === 'manage'
@@ -2202,20 +2349,20 @@
       isDarkMode ? 'bg-[#0c1324] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
     }`}
   >
-      <div class={`px-5 py-3.5 border-b flex items-center justify-between ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-        <h3 class="text-sm font-bold">
+      <div class={`px-4 sm:px-5 py-3.5 border-b flex items-center justify-between gap-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+        <h3 class="text-sm font-bold min-w-0 truncate">
           {editingUser ? `Editar Cuenta: ${editingUser.full_name} (@${editingUser.username})` : 'Crear Nueva Cuenta de Usuario'}
         </h3>
         <button
           type="button"
           onclick={() => (isUserModalOpen = false)}
-          class="text-slate-400 hover:text-white text-sm font-bold cursor-pointer"
+          class="p-2 -m-1 sm:p-0 sm:m-0 text-slate-400 hover:text-white text-sm font-bold cursor-pointer shrink-0"
         >
           ✕
         </button>
       </div>
 
-      <form onsubmit={handleSaveUser} class="p-5 space-y-4 max-h-[84vh] overflow-y-auto text-xs">
+      <form onsubmit={handleSaveUser} class="p-3.5 sm:p-5 space-y-4 max-h-[84vh] overflow-y-auto text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-[11px] font-semibold mb-1" for="u-fullname">Nombre Completo *</label>
@@ -2290,19 +2437,21 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label class="block text-[11px] font-semibold mb-1" for="u-role">Nivel de Acceso *</label>
-            <select
+            <OrdexaSelect
               id="u-role"
+              options={assignableLevels.map((lvl) => ({
+                value: lvl.id,
+                label: `${lvl.name} (Autoridad ${lvl.hierarchy_rank})`,
+              }))}
               value={uRoleId}
-              onchange={e => handleRoleSelectChange((e.target as HTMLSelectElement).value)}
               disabled={editingUser?.id === currentUser.id}
-              class={`w-full px-3 py-2 rounded-lg border outline-none disabled:opacity-60 ${
-                isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
-              }`}
-            >
-              {#each assignableLevels as lvl (lvl.id)}
-                <option value={lvl.id}>{lvl.name} (Autoridad {lvl.hierarchy_rank})</option>
-              {/each}
-            </select>
+              searchable={assignableLevels.length >= 6}
+              searchPlaceholder="Buscar nivel..."
+              size="md"
+              {isDarkMode}
+              triggerClass="px-3 py-2"
+              onchange={(val) => handleRoleSelectChange(val)}
+            />
           </div>
 
           <div>
@@ -2389,7 +2538,7 @@
 
             {#if !uAllBases}
               <div class="space-y-2 pt-1">
-                <div class="flex items-center justify-between text-[11px]">
+                <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                   <span class="font-semibold text-slate-300">
                     Bases permitidas ({uSelectedBaseIds.length} seleccionadas):
                   </span>
@@ -2397,14 +2546,14 @@
                     <button
                       type="button"
                       onclick={() => (uSelectedBaseIds = effectiveBases.map(b => b.id))}
-                      class="text-sky-400 hover:underline cursor-pointer"
+                      class="px-1.5 py-1 sm:p-0 text-sky-400 hover:underline cursor-pointer"
                     >
                       Marcar todas
                     </button>
                     <button
                       type="button"
                       onclick={() => (uSelectedBaseIds = [])}
-                      class="text-slate-400 hover:underline cursor-pointer"
+                      class="px-1.5 py-1 sm:p-0 text-slate-400 hover:underline cursor-pointer"
                     >
                       Limpiar
                     </button>
@@ -2496,7 +2645,7 @@
 
             {#if !uAllSystems}
               <div class="space-y-2 pt-1">
-                <div class="flex items-center justify-between text-[11px]">
+                <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                   <span class="font-semibold text-slate-300">
                     Sistemas permitidos ({uSelectedSystemIds.length} seleccionados):
                   </span>
@@ -2504,14 +2653,14 @@
                     <button
                       type="button"
                       onclick={() => (uSelectedSystemIds = localSystems.map(s => s.id))}
-                      class="text-sky-400 hover:underline cursor-pointer"
+                      class="px-1.5 py-1 sm:p-0 text-sky-400 hover:underline cursor-pointer"
                     >
                       Marcar todos
                     </button>
                     <button
                       type="button"
                       onclick={() => (uSelectedSystemIds = [])}
-                      class="text-slate-400 hover:underline cursor-pointer"
+                      class="px-1.5 py-1 sm:p-0 text-slate-400 hover:underline cursor-pointer"
                     >
                       Limpiar
                     </button>

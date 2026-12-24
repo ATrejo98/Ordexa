@@ -286,7 +286,7 @@
     </aside>
 
     <!-- Panel Derecho: Formulario Moderno de Autenticación -->
-    <div class="lg:col-span-7 flex flex-col justify-between p-6 sm:p-9 xl:p-10">
+    <div class="lg:col-span-7 flex flex-col justify-between p-5 sm:p-9 xl:p-10">
       <div>
         <!-- Encabezado compacto solo visible en pantallas pequeñas -->
         <div
@@ -459,7 +459,7 @@
                   <button
                     type="button"
                     onclick={() => (showSetupPassword = !showSetupPassword)}
-                    class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#0080FF] text-[10px] font-semibold cursor-pointer"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1.5 rounded text-slate-400 hover:text-[#0080FF] text-[10px] font-semibold cursor-pointer"
                     tabindex="-1"
                   >
                     {showSetupPassword ? 'Ocultar' : 'Ver'}
@@ -674,7 +674,7 @@
       </div>
 
       <div
-        class={`pt-6 mt-7 border-t flex items-center justify-between text-[11px] ${
+        class={`pt-6 mt-7 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] ${
           isDarkMode ? 'border-slate-800/80 text-slate-500' : 'border-slate-100 text-slate-400'
         }`}
       >

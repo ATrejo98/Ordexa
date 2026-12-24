@@ -58,23 +58,23 @@
       </div>
 
       <div class="rounded-xl p-3.5 border border-slate-800 bg-[#060a14] space-y-2 text-xs">
-        <div class="flex justify-between items-center text-slate-400">
-          <span>Orden:</span>
-          <span class="font-bold text-white font-mono">#{store.pendingAssignment.order.internal_number} ({store.pendingAssignment.order.customer_code})</span>
+        <div class="flex justify-between items-center gap-2 text-slate-400">
+          <span class="shrink-0">Orden:</span>
+          <span class="font-bold text-white font-mono truncate min-w-0 text-right">#{store.pendingAssignment.order.internal_number} ({store.pendingAssignment.order.customer_code})</span>
         </div>
-        <div class="flex justify-between items-center text-slate-400">
-          <span>Cliente:</span>
-          <span class="font-medium text-slate-200 truncate max-w-[200px]" title={store.pendingAssignment.order.customer_name}>{store.pendingAssignment.order.customer_name}</span>
+        <div class="flex justify-between items-center gap-2 text-slate-400">
+          <span class="shrink-0">Cliente:</span>
+          <span class="font-medium text-slate-200 truncate min-w-0 max-w-[60%] sm:max-w-[200px] text-right" title={store.pendingAssignment.order.customer_name}>{store.pendingAssignment.order.customer_name}</span>
         </div>
-        <div class="flex justify-between items-center text-slate-400">
-          <span>Barrio / Colonia:</span>
-          <span class="text-slate-300 truncate max-w-[200px]">{store.pendingAssignment.order.colonia || store.pendingAssignment.order.sector || 'SPS'}</span>
+        <div class="flex justify-between items-center gap-2 text-slate-400">
+          <span class="shrink-0">Barrio / Colonia:</span>
+          <span class="text-slate-300 truncate min-w-0 max-w-[60%] sm:max-w-[200px] text-right">{store.pendingAssignment.order.colonia || store.pendingAssignment.order.sector || 'SPS'}</span>
         </div>
-        <div class="flex justify-between items-center pt-2 border-t border-slate-800">
-          <span class={`${!store.pendingAssignment.techId ? 'text-amber-400' : 'text-sky-400'} font-semibold`}>
+        <div class="flex justify-between items-center gap-2 pt-2 border-t border-slate-800">
+          <span class={`shrink-0 ${!store.pendingAssignment.techId ? 'text-amber-400' : 'text-sky-400'} font-semibold`}>
             {!store.pendingAssignment.techId ? 'Acción Programada:' : 'Técnico Destino:'}
           </span>
-          <span class={`font-bold text-sm truncate max-w-[220px] ${!store.pendingAssignment.techId ? 'text-amber-300' : 'text-sky-300'}`} title={store.pendingAssignment.techName}>
+          <span class={`font-bold text-sm truncate min-w-0 max-w-[60%] sm:max-w-[220px] text-right ${!store.pendingAssignment.techId ? 'text-amber-300' : 'text-sky-300'}`} title={store.pendingAssignment.techName}>
             {store.pendingAssignment.techName}
           </span>
         </div>
@@ -96,7 +96,7 @@
                   : 'border-slate-700 focus:border-[#0080FF] focus:ring-1 focus:ring-[#0080FF]'
               }`}
             />
-            <div class="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
+            <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400 pt-0.5">
               <span>Fecha detectada en sistema: <strong class="text-slate-200 font-mono">{formatDate(store.pendingAssignment.minDate)}</strong></span>
               {#if store.pendingAssignDate && store.pendingAssignment.minDate && store.pendingAssignDate < store.pendingAssignment.minDate}
                 <span class="text-rose-400 font-bold">No se permiten fechas anteriores</span>
@@ -141,7 +141,7 @@
 
           {#if (store.inlineDispatchPreview.avail.prior_open_orders_count ?? 0) > 0}
             <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-1.5">
-              <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-300">
+              <div class="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-[11px] font-bold text-amber-300">
                 <span>
                   ⚠ Alerta preventiva: arrastra {store.inlineDispatchPreview.avail.prior_open_orders_count} OT(s) abierta(s) de días anteriores sin cierre
                 </span>
@@ -249,7 +249,7 @@
 
       {#if !store.pendingAssignment.techId && store.pendingAssignment.previousTechId}
         <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-3 text-xs">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
             <span class="font-bold text-amber-300 flex items-center gap-1.5">
               <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
               <span>Validación de Ruta MCT <span class="text-rose-400">*</span></span>
@@ -375,12 +375,12 @@
         </div>
       {/if}
 
-      <div class="flex items-center justify-end gap-3 pt-2">
+      <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
         <button
           type="button"
           onclick={store.cancelInlineAssignment}
           disabled={store.isConfirmingAssign}
-          class="px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition"
+          class="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition"
         >
           Cancelar
         </button>
@@ -389,7 +389,7 @@
           type="button"
           onclick={store.confirmInlineAssignment}
           disabled={store.isConfirmingAssign || (!store.pendingAssignment.techId && Boolean(store.pendingAssignment.previousTechId) && store.pendingUnassignWasInRoute === null) || (Boolean(store.pendingAssignment.techId) && (!store.pendingAssignDate || Boolean(store.inlineDispatchPreview?.needsWarrantyChoice) || (Boolean(store.pendingAssignment.minDate) && store.pendingAssignDate < store.pendingAssignment.minDate) || (Boolean(store.inlineDispatchPreview?.hasViolation) && (!store.inlineDispatchPreview?.allowException || !store.inlineAssignAllowException || !store.inlineAssignExceptionReason.trim()))))}
-          class={`px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-lg cursor-pointer active:scale-95 flex items-center gap-2 text-white disabled:opacity-40 disabled:cursor-not-allowed ${
+          class={`w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-lg cursor-pointer active:scale-95 flex items-center gap-2 text-white disabled:opacity-40 disabled:cursor-not-allowed ${
             !store.pendingAssignment.techId
               ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-950/50'
               : 'bg-[#0080FF] hover:bg-[#0070E0] shadow-sky-900/50'
@@ -423,8 +423,8 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
           </div>
-          <div>
-            <h3 id="reschedule-modal-title" class="text-base font-bold text-white tracking-tight flex items-center gap-2">
+          <div class="min-w-0">
+            <h3 id="reschedule-modal-title" class="text-base font-bold text-white tracking-tight flex flex-wrap items-center gap-2">
               <span>Reprogramar Fecha de Orden</span>
               <span class="text-xs px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-mono font-bold">
                 Cita con Cliente
@@ -448,21 +448,21 @@
 
       <!-- DETALLE DE LA ORDEN -->
       <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs space-y-2">
-        <div class="flex justify-between items-center">
-          <span class="text-slate-400 font-medium">Ticket / Cód. Cliente:</span>
-          <span class="font-bold text-white font-mono">#{store.rescheduleOrder.internal_number} ({store.rescheduleOrder.customer_code})</span>
+        <div class="flex justify-between items-center gap-2">
+          <span class="text-slate-400 font-medium shrink-0">Ticket / Cód. Cliente:</span>
+          <span class="font-bold text-white font-mono truncate min-w-0 text-right">#{store.rescheduleOrder.internal_number} ({store.rescheduleOrder.customer_code})</span>
         </div>
-        <div class="flex justify-between items-center">
-          <span class="text-slate-400 font-medium">Abonado / Cliente:</span>
-          <span class="font-semibold text-slate-200 truncate max-w-[260px]">{store.rescheduleOrder.customer_name}</span>
+        <div class="flex justify-between items-center gap-2">
+          <span class="text-slate-400 font-medium shrink-0">Abonado / Cliente:</span>
+          <span class="font-semibold text-slate-200 truncate min-w-0 max-w-[60%] sm:max-w-[260px] text-right">{store.rescheduleOrder.customer_name}</span>
         </div>
-        <div class="flex justify-between items-center">
-          <span class="text-slate-400 font-medium">Ubicación:</span>
-          <span class="text-slate-300">{store.rescheduleOrder.base_name || 'SPS'} • {store.rescheduleOrder.colonia || store.rescheduleOrder.sector || 'SPS'}</span>
+        <div class="flex justify-between items-center gap-2">
+          <span class="text-slate-400 font-medium shrink-0">Ubicación:</span>
+          <span class="text-slate-300 truncate min-w-0 max-w-[65%] sm:max-w-none text-right">{store.rescheduleOrder.base_name || 'SPS'} • {store.rescheduleOrder.colonia || store.rescheduleOrder.sector || 'SPS'}</span>
         </div>
-        <div class="flex justify-between items-center pt-1 border-t border-slate-800">
-          <span class="text-slate-400 font-medium">Fecha Programada Actual:</span>
-          <span class="font-mono text-amber-400 font-semibold">{store.rescheduleOrder.scheduled_date ? formatDate(store.rescheduleOrder.scheduled_date) : 'Sin fecha asignada'}</span>
+        <div class="flex justify-between items-center gap-2 pt-1 border-t border-slate-800">
+          <span class="text-slate-400 font-medium shrink-0">Fecha Programada Actual:</span>
+          <span class="font-mono text-amber-400 font-semibold text-right">{store.rescheduleOrder.scheduled_date ? formatDate(store.rescheduleOrder.scheduled_date) : 'Sin fecha asignada'}</span>
         </div>
       </div>
 
@@ -483,7 +483,7 @@
                 : 'border-purple-500/50 focus:border-purple-400 focus:ring-1 focus:ring-purple-400'
             }`}
           />
-          <div class="flex items-center justify-between text-[10px] text-slate-400 mt-1">
+          <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400 mt-1">
             <span>Fecha detectada en sistema: <strong class="text-slate-300 font-mono">{formatDate(store.getOrderDetectedDate(store.rescheduleOrder))}</strong></span>
             {#if store.rescheduleDate && store.getOrderDetectedDate(store.rescheduleOrder) && store.rescheduleDate < store.getOrderDetectedDate(store.rescheduleOrder)}
               <span class="text-rose-400 font-semibold">No se permiten fechas anteriores</span>
@@ -585,12 +585,12 @@
       <ConflictReviewBanner scope="reschedule" forceDark={true} />
 
       <!-- BOTONES DE ACCIÓN -->
-      <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+      <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-3 border-t border-slate-800">
         <button 
           type="button" 
           onclick={store.closeRescheduleModal}
           disabled={store.isSavingReschedule}
-          class="px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
+          class="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
         >
           Cancelar
         </button>
@@ -599,7 +599,7 @@
           type="button" 
           onclick={store.handleConfirmReschedule}
           disabled={store.isSavingReschedule || !store.rescheduleDate || !store.rescheduleNotes.trim() || appSession.isScopeConflictBlocked('reschedule')}
-          class="px-5 py-2.5 rounded-xl text-xs font-bold transition-all bg-purple-600 hover:bg-purple-500 text-white shadow-lg shadow-purple-900/50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95 flex items-center gap-2"
+          class="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl text-xs font-bold transition-all bg-purple-600 hover:bg-purple-500 text-white shadow-lg shadow-purple-900/50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95 flex items-center gap-2"
         >
           {#if store.isSavingReschedule}
             <span class="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
@@ -661,7 +661,7 @@
                 : 'border-slate-700 focus:border-[#0080FF] focus:ring-1 focus:ring-[#0080FF]'
             }`}
           />
-          <div class="flex items-center justify-between text-[11px] text-slate-400 mt-1">
+          <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400 mt-1">
             <span>Fecha mínima permitida: <strong class="text-slate-200 font-mono">{formatDate(store.batchMinDate)}</strong></span>
             {#if store.batchScheduledDate && store.batchMinDate && store.batchScheduledDate < store.batchMinDate}
               <span class="text-rose-400 font-bold">No se permiten fechas anteriores</span>
@@ -704,7 +704,7 @@
 
             {#if (store.batchDispatchPreview.avail.prior_open_orders_count ?? 0) > 0}
               <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-1.5">
-                <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-300">
+                <div class="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-[11px] font-bold text-amber-300">
                   <span>
                     ⚠ Alerta preventiva: este técnico arrastra {store.batchDispatchPreview.avail.prior_open_orders_count} OT(s) abierta(s) de días anteriores
                   </span>
@@ -843,12 +843,12 @@
 
       <ConflictReviewBanner scope="batch_schedule" forceDark={true} />
 
-      <div class="flex items-center justify-end gap-3 pt-2">
+      <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
         <button
           type="button"
           onclick={store.closeBatchScheduleModal}
           disabled={store.isBatchScheduling}
-          class="px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition"
+          class="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition"
         >
           Cancelar
         </button>
@@ -856,7 +856,7 @@
           type="button"
           onclick={store.handleBatchSchedule}
           disabled={store.isBatchScheduling || !store.batchTechnicianId || !store.batchScheduledDate || Boolean(store.batchDispatchPreview?.needsWarrantyChoice) || (Boolean(store.batchMinDate) && store.batchScheduledDate < store.batchMinDate) || (Boolean(store.batchDispatchPreview?.hasViolation) && (!store.batchDispatchPreview?.allowException || !store.batchAllowException || !store.batchExceptionReason.trim())) || appSession.isScopeConflictBlocked('batch_schedule')}
-          class="px-5 py-2.5 rounded-xl bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg shadow-blue-500/25 flex items-center gap-2 cursor-pointer active:scale-95"
+          class="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg shadow-blue-500/25 flex items-center gap-2 cursor-pointer active:scale-95"
         >
           {#if store.isBatchScheduling}
             <div class="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
@@ -893,7 +893,7 @@
       </div>
 
       <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-3 text-xs">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
           <span class="font-bold text-amber-300">
             Validación de Ruta MCT <span class="text-rose-400">*</span>
           </span>
@@ -978,12 +978,12 @@
 
       <ConflictReviewBanner scope="batch_unassign" forceDark={true} />
 
-      <div class="flex items-center justify-end gap-3 pt-2">
+      <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
         <button
           type="button"
           onclick={store.closeBatchUnassignModal}
           disabled={store.isBatchUnassigning}
-          class="px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
+          class="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
         >
           Cancelar
         </button>
@@ -991,7 +991,7 @@
           type="button"
           onclick={store.handleBatchUnassign}
           disabled={store.isBatchUnassigning || store.batchUnassignWasInRoute === null || appSession.isScopeConflictBlocked('batch_unassign')}
-          class="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg shadow-amber-950/50 flex items-center gap-2 cursor-pointer active:scale-95"
+          class="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg shadow-amber-950/50 flex items-center gap-2 cursor-pointer active:scale-95"
         >
           {#if store.isBatchUnassigning}
             <div class="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
@@ -1099,12 +1099,12 @@
 
       <ConflictReviewBanner scope="exclude" forceDark={true} />
 
-      <div class="flex items-center justify-end gap-3 pt-2">
+      <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
         <button
           type="button"
           onclick={store.closeExcludeModal}
           disabled={store.isExcludingOrders}
-          class="px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
+          class="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
         >
           Cancelar
         </button>
@@ -1112,7 +1112,7 @@
           type="button"
           onclick={store.handleConfirmExclude}
           disabled={store.isExcludingOrders || (!appSession.canMoveOutOfEnse && !store.excludeReason.trim()) || appSession.isScopeConflictBlocked('exclude')}
-          class={`px-5 py-2.5 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 ${
+          class={`w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 ${
             appSession.canMoveOutOfEnse
               ? 'bg-[#0080FF] hover:bg-[#0070E0]'
               : 'bg-amber-600 hover:bg-amber-500'

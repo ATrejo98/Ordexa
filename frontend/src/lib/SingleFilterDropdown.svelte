@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import {
+    computeFloatingMenuLayout,
+    portalToBody,
+    readViewportMetrics,
+  } from './floatingMenu';
 
   export interface SingleFilterOption {
     id: string;
@@ -37,10 +42,58 @@
 
   let isOpen = $state(false);
   let dropdownRef = $state<HTMLDivElement | null>(null);
+  let menuRef = $state<HTMLDivElement | null>(null);
+  let isMobileViewport = $state(false);
+  let mobileMenuStyle = $state('');
   const instanceId = Math.random().toString(36).slice(2);
 
   let selectedItem = $derived(items.find((item) => item.id === value) ?? items[0] ?? null);
   let isActive = $derived(value !== defaultId && value !== '');
+
+  function portalOnMobile(node: HTMLElement, enabled: boolean) {
+    let portalHandle: { destroy: () => void } | null = null;
+    function sync(nextEnabled: boolean) {
+      if (nextEnabled && !portalHandle) {
+        portalHandle = portalToBody(node);
+      } else if (!nextEnabled && portalHandle) {
+        portalHandle.destroy();
+        portalHandle = null;
+      }
+    }
+    sync(enabled);
+    return {
+      update(nextEnabled: boolean) {
+        sync(nextEnabled);
+      },
+      destroy() {
+        portalHandle?.destroy();
+      },
+    };
+  }
+
+  function updateMobilePosition() {
+    if (typeof window === 'undefined') return;
+    const viewport = readViewportMetrics();
+    const mobile = viewport.width < 640;
+    isMobileViewport = mobile;
+    if (!mobile || !dropdownRef) {
+      mobileMenuStyle = '';
+      return;
+    }
+    const triggerEl = dropdownRef.firstElementChild as HTMLElement | null;
+    const rect = (triggerEl ?? dropdownRef).getBoundingClientRect();
+    const layout = computeFloatingMenuLayout(
+      {
+        left: 12,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: Math.max(200, viewport.width - 24),
+      },
+      viewport,
+      { minWidth: 200, maxPanelHeight: 256, hasSearch: false, preferredMinSpaceBelow: 160 }
+    );
+    mobileMenuStyle = layout.style;
+  }
 
   function handleDropdownOpened(e: Event) {
     const custom = e as CustomEvent<string>;
@@ -49,11 +102,14 @@
     }
   }
 
-  function toggleDropdown(e: MouseEvent) {
+  async function toggleDropdown(e: MouseEvent) {
     e.stopPropagation();
     if (!isOpen) {
+      updateMobilePosition();
       isOpen = true;
       window.dispatchEvent(new CustomEvent('smart-filter-opened', { detail: instanceId }));
+      await tick();
+      updateMobilePosition();
     } else {
       isOpen = false;
     }
@@ -75,19 +131,34 @@
   }
 
   function handleClickOutside(e: MouseEvent) {
-    if (isOpen && dropdownRef && !dropdownRef.contains(e.target as Node)) {
+    const target = e.target as Node | null;
+    if (
+      isOpen &&
+      target &&
+      !dropdownRef?.contains(target) &&
+      !menuRef?.contains(target)
+    ) {
       isOpen = false;
     }
+  }
+
+  function handleViewportChange() {
+    if (!isOpen) return;
+    updateMobilePosition();
   }
 
   onMount(() => {
     document.addEventListener('click', handleClickOutside);
     document.addEventListener('keydown', handleKeydown);
     window.addEventListener('smart-filter-opened', handleDropdownOpened);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
     return () => {
       document.removeEventListener('click', handleClickOutside);
       document.removeEventListener('keydown', handleKeydown);
       window.removeEventListener('smart-filter-opened', handleDropdownOpened);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
     };
   });
 </script>
@@ -99,7 +170,7 @@
     aria-expanded={isOpen}
     aria-haspopup="listbox"
     {title}
-    class={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors flex items-center gap-1.5 select-none cursor-pointer ${
+    class={`px-3 py-2 sm:py-1.5 rounded-full text-xs font-medium border transition-colors flex items-center gap-1.5 select-none cursor-pointer ${
       isActive
         ? activeVariant === 'amber'
           ? isDarkMode
@@ -137,8 +208,11 @@
 
   {#if isOpen}
     <div
+      bind:this={menuRef}
+      use:portalOnMobile={isMobileViewport}
       role="listbox"
-      class={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 ${dropdownWidthClass} max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:w-auto max-w-[calc(100vw-1.5rem)] max-h-64 overflow-y-auto rounded-lg shadow-lg border z-50 text-xs py-1 ${
+      style={isMobileViewport ? mobileMenuStyle : undefined}
+      class={`${isMobileViewport ? 'overflow-y-auto rounded-lg shadow-xl border text-xs py-1' : `absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 ${dropdownWidthClass} max-w-[calc(100vw-1.5rem)] max-h-64 overflow-y-auto rounded-lg shadow-lg border z-50 text-xs py-1`} ${
         isDarkMode
           ? 'bg-[#0d1424] border-slate-700 text-slate-200 shadow-black/50'
           : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'
@@ -149,7 +223,7 @@
         <button
           type="button"
           onclick={() => selectOption(item.id)}
-          class={`w-full text-left px-3 py-1.5 text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+          class={`w-full text-left px-3 py-2 sm:py-1.5 text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
             isSelected
               ? activeVariant === 'amber' && item.id !== defaultId
                 ? isDarkMode

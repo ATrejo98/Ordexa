@@ -399,15 +399,15 @@
 {:else if appSession.currentUser.must_change_password}
   <div class={`flex min-h-screen w-full items-center justify-center p-4 ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-100' : 'bg-[#f0f4f9] text-slate-900'}`}>
     <div class={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden ${appSession.isDarkMode ? 'bg-[#0c1324] border-slate-700' : 'bg-white border-slate-200'}`}>
-      <div class={`px-6 py-4 border-b flex items-center justify-between ${appSession.isDarkMode ? 'border-slate-800 bg-[#091020]' : 'border-slate-200 bg-slate-50'}`}>
-        <div class="flex items-center gap-2.5">
-          <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-          <h2 class="text-sm font-bold">Cambio Obligatorio de Contraseña</h2>
+      <div class={`px-4 sm:px-6 py-4 border-b flex items-center justify-between gap-2 ${appSession.isDarkMode ? 'border-slate-800 bg-[#091020]' : 'border-slate-200 bg-slate-50'}`}>
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0"></span>
+          <h2 class="text-sm font-bold truncate">Cambio Obligatorio de Contraseña</h2>
         </div>
-        <span class="text-[11px] font-mono opacity-75">@{appSession.currentUser.username}</span>
+        <span class="text-[11px] font-mono opacity-75 shrink-0">@{appSession.currentUser.username}</span>
       </div>
 
-      <form onsubmit={appSession.handleSubmitChangePassword} class="p-6 space-y-4 text-xs">
+      <form onsubmit={appSession.handleSubmitChangePassword} class="p-4 sm:p-6 space-y-4 text-xs">
         <div class={`px-3.5 py-2.5 rounded-lg border text-[11px] leading-relaxed ${appSession.isDarkMode ? 'bg-amber-500/10 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
           Tu cuenta utiliza una contraseña temporal o requiere actualización obligatoria. Define una nueva contraseña personal de al menos <strong>8 caracteres</strong> antes de acceder al sistema.
         </div>
@@ -461,11 +461,11 @@
           />
         </div>
 
-        <div class="flex items-center justify-between gap-3 pt-2">
+        <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 pt-2">
           <button
             type="button"
             onclick={() => appSession.handleLogout()}
-            class={`px-3.5 py-2 rounded-lg font-semibold border cursor-pointer ${
+            class={`w-full sm:w-auto px-3.5 py-2 rounded-lg font-semibold border cursor-pointer ${
               appSession.isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
             }`}
           >
@@ -474,7 +474,7 @@
           <button
             type="submit"
             disabled={appSession.cpSubmitting}
-            class="px-4 py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-60 text-white font-bold cursor-pointer"
+            class="w-full sm:w-auto px-4 py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-60 text-white font-bold cursor-pointer"
           >
             {appSession.cpSubmitting ? 'Actualizando...' : 'Establecer Nueva Contraseña'}
           </button>

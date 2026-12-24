@@ -173,7 +173,7 @@
           data-mobile-menu-btn="true"
           aria-label="Abrir menú de navegación"
           title="Abrir menú de navegación"
-          class={`lg:hidden p-1.5 -ml-0.5 rounded-lg border transition-colors cursor-pointer flex-shrink-0 ${
+          class={`lg:hidden p-2 sm:p-1.5 -ml-0.5 rounded-lg border transition-colors cursor-pointer flex-shrink-0 ${
             appSession.isDarkMode
               ? 'border-slate-700/80 bg-white/[0.05] text-slate-200 hover:bg-white/[0.12]'
               : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/80'
@@ -262,7 +262,7 @@
             }}
             aria-expanded={appSession.isThemeMenuOpen}
             aria-haspopup="true"
-            class={`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
+            class={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
               appSession.isDarkMode ? 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]' : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
             }`}
             title="Configurar apariencia y temas del sistema"
@@ -481,7 +481,7 @@
           <button
             type="button"
             onclick={() => { appSession.closeMobileSidebar(); appSession.isAlertsBellOpen = !appSession.isAlertsBellOpen; if (appSession.isAlertsBellOpen) void alertsStore.loadMctAlerts(); }}
-            class={`relative flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
+            class={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
               alertsStore.totalBellAlertsCount > 0
                 ? (alertsStore.pendingOutsideEnseCount > 0 || alertsStore.unseenOutsideDecisionsCount > 0) && alertsStore.activeReprogrammedAlertsCount === 0
                   ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
@@ -543,7 +543,7 @@
                   <button
                     type="button"
                     onclick={() => void alertsStore.loadMctAlerts()}
-                    class={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                    class={`p-2 sm:p-1.5 rounded-md border transition-colors cursor-pointer ${
                       appSession.isDarkMode
                         ? 'border-slate-700 hover:bg-slate-800 text-slate-400 hover:text-white'
                         : 'border-slate-300 hover:bg-slate-100 text-slate-600 hover:text-slate-900'

@@ -639,10 +639,10 @@
         <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
           {#each checklistsStore.auditTypes as at (at.id)}
             {@const c = sanitizeHexColor(at.color, '#0080FF')}
-            <div class={`rounded-xl border p-2.5 flex items-center justify-between gap-2 ${
+            <div class={`rounded-xl border p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 ${
               appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
             } ${!at.is_active ? 'opacity-60' : ''}`}>
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5 min-w-0">
                   <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background-color: ${c};`}></span>
                   <span class="text-xs font-bold truncate" title={at.name}>{at.name}</span>
@@ -655,14 +655,14 @@
                 <button
                   type="button"
                   onclick={() => startEditAuditType(at)}
-                  class="px-2 py-1 rounded text-[11px] font-semibold text-sky-400 hover:bg-sky-500/15 cursor-pointer"
+                  class="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded text-[11px] font-semibold text-sky-400 hover:bg-sky-500/15 cursor-pointer"
                 >
                   Editar
                 </button>
                 <button
                   type="button"
                   onclick={() => checklistsStore.requestDeleteAuditType(at)}
-                  class="px-2 py-1 rounded text-[11px] font-semibold text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                  class="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded text-[11px] font-semibold text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                 >
                   Eliminar
                 </button>
@@ -741,7 +741,7 @@
           </button>
         </div>
       {:else}
-        <div class="space-y-2 max-h-[620px] overflow-y-auto pr-0.5">
+        <div class="space-y-2 max-h-64 lg:max-h-[620px] overflow-y-auto pr-0.5">
           {#each filteredTemplates as tpl (tpl.id)}
             {@const isSelected = selectedTpl?.id === tpl.id}
             {@const readyBase100 = isTemplateBase100Complete(tpl)}
@@ -927,7 +927,7 @@
                 appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
               }`}
             >
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                 <span class="text-xs font-bold">Reglas Generales de la Plantilla</span>
                 <div class="flex items-center gap-2">
                   <button
@@ -1069,13 +1069,13 @@
               </p>
             </div>
 
-            <form onsubmit={handleAddCategory} class="flex items-center gap-2 w-full sm:w-auto">
+            <form onsubmit={handleAddCategory} class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
               <input
                 type="text"
                 bind:value={newCatName}
                 maxlength={120}
                 placeholder="Nueva categoría (ej. Herramientas Fibra)"
-                class={`flex-1 sm:w-64 rounded-lg border px-3 py-1.5 text-xs outline-none ${
+                class={`w-full sm:w-64 rounded-lg border px-3 py-2 sm:py-1.5 text-xs outline-none ${
                   appSession.isDarkMode
                     ? 'bg-[#060a14] border-slate-700 text-white placeholder:text-slate-500 focus:border-[#0080FF]'
                     : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-[#0080FF]'
@@ -1084,7 +1084,7 @@
               <button
                 type="submit"
                 disabled={checklistsStore.savingConfig || newCatName.trim().length < 2}
-                class="px-3 py-1.5 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                class="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
               >
                 + Añadir Categoría
               </button>
@@ -1355,14 +1355,14 @@
                   {:else}
                     <div class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800' : 'divide-slate-200'}`}>
                       {#each cat.items as item (item.id)}
-                        <div class="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="px-3.5 py-2.5 sm:py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                           {#if editingItemId === item.id}
-                            <div class="flex-1 flex flex-wrap items-center gap-2 min-w-[200px]">
+                            <div class="flex-1 flex flex-wrap items-center gap-2 min-w-0">
                               <input
                                 type="text"
                                 bind:value={editItemLabel}
                                 maxlength={220}
-                                class={`flex-1 min-w-[180px] rounded border px-2 py-1 text-xs ${
+                                class={`w-full sm:flex-1 sm:min-w-[180px] rounded border px-2.5 py-1.5 sm:px-2 sm:py-1 text-xs ${
                                   appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                                 }`}
                               />
@@ -1395,25 +1395,25 @@
                               <button
                                 type="button"
                                 onclick={() => saveEditItem(item)}
-                                class="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                                class="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 Guardar
                               </button>
                               <button
                                 type="button"
                                 onclick={() => (editingItemId = null)}
-                                class="px-2 py-1 rounded border border-slate-600 text-[11px] cursor-pointer"
+                                class="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded border border-slate-600 text-[11px] cursor-pointer"
                               >
                                 Cancelar
                               </button>
                             </div>
                           {:else}
-                            <div class="flex-1 min-w-[180px]">
+                            <div class="basis-full sm:basis-auto sm:flex-1 min-w-0 sm:min-w-[180px]">
                               <span class={`font-medium ${!item.is_active ? 'line-through opacity-50' : ''}`}>
                                 {item.label}
                               </span>
                             </div>
-                            <div class="flex flex-wrap items-center gap-3">
+                            <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
                               <span class="font-mono font-bold text-[#0080FF] tabular-nums">{item.points} pts</span>
                               {#if selectedTpl.track_quantities}
                                 <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">
@@ -1449,14 +1449,14 @@
                               <button
                                 type="button"
                                 onclick={() => startEditItem(item)}
-                                class="text-[11px] text-sky-400 hover:underline cursor-pointer"
+                                class="px-2 py-1 sm:p-0 text-[11px] text-sky-400 hover:underline cursor-pointer"
                               >
                                 Editar
                               </button>
                               <button
                                 type="button"
                                 onclick={() => checklistsStore.removeItem(item.id)}
-                                class="text-[11px] text-rose-400 hover:underline cursor-pointer"
+                                class="px-2 py-1 sm:p-0 text-[11px] text-rose-400 hover:underline cursor-pointer"
                               >
                                 Quitar
                               </button>
@@ -1671,13 +1671,13 @@
           </label>
         </div>
 
-        <div class={`pt-3 border-t flex items-center justify-end gap-2 ${
+        <div class={`pt-3 border-t flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 ${
           appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'
         }`}>
           <button
             type="button"
             onclick={() => (showCreateTemplateModal = false)}
-            class={`px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+            class={`w-full sm:w-auto px-3.5 py-2.5 sm:py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
               appSession.isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
             }`}
           >
@@ -1686,7 +1686,7 @@
           <button
             type="submit"
             disabled={checklistsStore.savingConfig || newTplName.trim().length < 2}
-            class="px-4 py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
+            class="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
           >
             Crear Plantilla y Configurar Ítems →
           </button>

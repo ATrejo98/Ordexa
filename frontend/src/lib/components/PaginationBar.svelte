@@ -41,12 +41,12 @@
     <div class="text-slate-400 text-xs">
       Página <strong class="text-white font-mono">{currentPage}</strong> de <strong class="text-white font-mono">{totalPages}</strong> ({totalItems} {itemLabel} totales)
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
       <button
         type="button"
         onclick={() => onPageChange(Math.max(1, currentPage - 1))}
         disabled={isFirstPage || isLoading}
-        class="px-3 py-1 rounded-lg border border-slate-700 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed text-xs font-semibold text-slate-300 transition cursor-pointer"
+        class="px-3 py-2 sm:py-1 rounded-lg border border-slate-700 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed text-xs font-semibold text-slate-300 transition cursor-pointer"
       >
         &larr; Anterior
       </button>
@@ -54,7 +54,7 @@
         type="button"
         onclick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
         disabled={isLastPage || isLoading}
-        class="px-3 py-1 rounded-lg border border-slate-700 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed text-xs font-semibold text-slate-300 transition cursor-pointer"
+        class="px-3 py-2 sm:py-1 rounded-lg border border-slate-700 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed text-xs font-semibold text-slate-300 transition cursor-pointer"
       >
         Siguiente &rarr;
       </button>
@@ -85,7 +85,7 @@
                 <button
                   type="button"
                   onclick={() => onPageSizeChange(sizeOpt)}
-                  class={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                  class={`px-2.5 py-1.5 sm:py-0.5 rounded-full text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
                     pageSize === sizeOpt
                       ? 'bg-[#0080FF] text-white'
                       : isDarkMode
@@ -106,7 +106,7 @@
               <button
                 type="button"
                 onclick={() => onPageSizeChange(sizeOpt)}
-                class={`px-2 py-0.5 rounded text-[11px] font-mono font-bold cursor-pointer ${
+                class={`px-2.5 py-1.5 sm:px-2 sm:py-0.5 rounded text-[11px] font-mono font-bold cursor-pointer ${
                   pageSize === sizeOpt
                     ? 'bg-[#0080FF] text-white'
                     : isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -126,7 +126,7 @@
         disabled={isFirstPage || isLoading}
         onclick={() => onPageChange(currentPage - 1)}
         class={variant === 'pill'
-          ? `px-3 py-1 rounded-full font-medium transition-colors flex items-center gap-1 ${
+          ? `px-3 py-2 sm:py-1 rounded-full font-medium transition-colors flex items-center gap-1 ${
               isFirstPage
                 ? isDarkMode
                   ? 'opacity-40 cursor-not-allowed bg-white/[0.04] text-slate-500'
@@ -135,7 +135,7 @@
                   ? 'cursor-pointer bg-white/[0.07] hover:bg-white/[0.13] text-slate-200'
                   : 'cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-800'
             }`
-          : `px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+          : `px-3 py-2 sm:py-1 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
               isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
             }`}
       >
@@ -158,7 +158,7 @@
         disabled={isLastPage || isLoading}
         onclick={() => onPageChange(currentPage + 1)}
         class={variant === 'pill'
-          ? `px-3 py-1 rounded-full font-medium transition-colors flex items-center gap-1 ${
+          ? `px-3 py-2 sm:py-1 rounded-full font-medium transition-colors flex items-center gap-1 ${
               isLastPage
                 ? isDarkMode
                   ? 'opacity-40 cursor-not-allowed bg-white/[0.04] text-slate-500'
@@ -167,7 +167,7 @@
                   ? 'cursor-pointer bg-white/[0.07] hover:bg-white/[0.13] text-slate-200'
                   : 'cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-800'
             }`
-          : `px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+          : `px-3 py-2 sm:py-1 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
               isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
             }`}
       >

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatEtaSeconds, formatSweepDate } from '../dateFormat';
   import LazyView from '../LazyView.svelte';
+  import OrdexaSelect from '../components/OrdexaSelect.svelte';
   import { formatShortName, getSystemBadgeClass } from '../uiHelpers';
   import { appSession } from '../state/appSession.svelte';
   import { catalogsStore } from '../state/catalogsStore.svelte';
@@ -112,17 +113,24 @@
               appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
             }`}>
               <span class="text-xs font-semibold text-slate-300">Sistema / Gestión de Origen:</span>
-              <select
-                bind:value={store.importTargetSystemCode}
-                class={`h-7 px-2.5 rounded-lg text-xs font-bold border transition focus:outline-none w-full sm:w-auto sm:flex-1 sm:min-w-[200px] sm:max-w-xs ${
-                  appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-sky-400' : 'bg-white border-slate-300 text-sky-600'
-                }`}
-              >
-                <option value="AUTO">Auto-detectar sistema por columnas</option>
-                {#each catalogsStore.systems.filter(s => s.is_active) as sys}
-                  <option value={sys.code}>{sys.name} ({sys.code})</option>
-                {/each}
-              </select>
+              <div class="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] sm:max-w-xs">
+                <OrdexaSelect
+                  ariaLabel="Sistema de origen"
+                  options={[
+                    { value: 'AUTO', label: 'Auto-detectar sistema por columnas' },
+                    ...catalogsStore.systems.filter(s => s.is_active).map((sys) => ({
+                      value: sys.code,
+                      label: `${sys.name} (${sys.code})`,
+                    })),
+                  ]}
+                  bind:value={store.importTargetSystemCode}
+                  size="sm"
+                  searchable={catalogsStore.systems.filter(s => s.is_active).length >= 6}
+                  searchPlaceholder="Buscar sistema..."
+                  isDarkMode={appSession.isDarkMode}
+                  triggerClass="min-h-[34px] sm:min-h-[28px] sm:h-7 px-2.5 text-xs font-bold"
+                />
+              </div>
             </div>
 
             <input 
@@ -174,8 +182,8 @@
                         style={store.importAnalyzeProgress.stage === 'uploading' ? `width: ${Math.max(8, store.importAnalyzeProgress.uploadPercent)}%` : 'width: 100%'}
                       ></div>
                     </div>
-                    <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                      <span class="truncate max-w-[230px]">{store.importAnalyzeProgress.fileName} ({store.importAnalyzeProgress.fileSizeMB} MB)</span>
+                    <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono text-slate-400">
+                      <span class="truncate min-w-0 max-w-full sm:max-w-[230px]">{store.importAnalyzeProgress.fileName} ({store.importAnalyzeProgress.fileSizeMB} MB)</span>
                       <span>Transcurrido: {formatEtaSeconds(store.importAnalyzeProgress.elapsedSeconds)}</span>
                     </div>
                   {/if}
@@ -408,16 +416,16 @@
                         {/if}
 
                         <div class="grid grid-cols-3 gap-1.5 pt-1 text-center font-mono text-[10px]">
-                          <div class={`py-1 px-1.5 rounded ${appSession.isDarkMode ? 'bg-slate-800/60' : 'bg-white border border-slate-200'}`}>
-                            <span class="text-[9px] text-slate-400 uppercase mr-1">Leídas:</span>
+                          <div class={`py-1.5 sm:py-1 px-1.5 rounded flex flex-col sm:block ${appSession.isDarkMode ? 'bg-slate-800/60' : 'bg-white border border-slate-200'}`}>
+                            <span class="text-[9px] text-slate-400 uppercase sm:mr-1">Leídas:</span>
                             <span class="font-bold text-white">{sys.total_records ?? 0}</span>
                           </div>
-                          <div class="py-1 px-1.5 rounded bg-emerald-500/10 border border-emerald-500/20">
-                            <span class="text-[9px] text-emerald-400 uppercase mr-1">Nuevas:</span>
+                          <div class="py-1.5 sm:py-1 px-1.5 rounded bg-emerald-500/10 border border-emerald-500/20 flex flex-col sm:block">
+                            <span class="text-[9px] text-emerald-400 uppercase sm:mr-1">Nuevas:</span>
                             <span class="font-bold text-emerald-400">+{sys.new_records ?? 0}</span>
                           </div>
-                          <div class="py-1 px-1.5 rounded bg-sky-500/10 border border-sky-500/20">
-                            <span class="text-[9px] text-sky-400 uppercase mr-1">Act:</span>
+                          <div class="py-1.5 sm:py-1 px-1.5 rounded bg-sky-500/10 border border-sky-500/20 flex flex-col sm:block">
+                            <span class="text-[9px] text-sky-400 uppercase sm:mr-1">Act:</span>
                             <span class="font-bold text-sky-400">{sys.updated_records ?? 0}</span>
                           </div>
                         </div>
@@ -455,7 +463,7 @@
                   </p>
                 </div>
 
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                   {#if unseenOutsideDecisionsCount > 0}
                     <button
                       type="button"
@@ -556,7 +564,7 @@
                     type="text"
                     bind:value={store.outsideEnseSearchQuery}
                     placeholder="Buscar código, cliente, solicitante o motivo..."
-                    class={`h-8 flex-1 px-3 rounded-lg border text-xs focus:outline-none focus:border-[#0080FF] ${
+                    class={`h-8 flex-1 min-w-0 px-3 rounded-lg border text-xs focus:outline-none focus:border-[#0080FF] ${
                       appSession.isDarkMode
                         ? 'bg-[#060a14] border-slate-700 text-slate-200 placeholder-slate-500'
                         : 'bg-white border-slate-300 text-slate-800 placeholder-slate-400'
@@ -584,7 +592,7 @@
                       solicitud(es) pendiente(s) seleccionada(s)
                     </span>
                   </div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onclick={() => store.openOutsideReviewModal('APPROVE', Array.from(store.selectedOutsideRequestIds), `${store.selectedOutsideRequestIds.size} solicitudes seleccionadas`)}
@@ -632,7 +640,126 @@
                 </div>
               {:else}
                 {@const pendingInView = store.outsideEnseRequestsData.requests.filter(r => r.status === 'PENDING')}
-                <div class={`overflow-x-auto rounded-xl border ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+
+                <!-- Tarjetas móviles (< md) -->
+                <div class="md:hidden space-y-2.5">
+                  {#each store.outsideEnseRequestsData.requests as req (req.id)}
+                    {@const isUnseenDecision = req.requested_by_user_id === appSession.currentUser?.id && !req.requester_seen_at && (req.status === 'APPROVED' || req.status === 'REJECTED')}
+                    <div class={`rounded-xl border p-3 space-y-2 text-xs ${
+                      isUnseenDecision
+                        ? (appSession.isDarkMode ? 'border-amber-500/40 bg-amber-500/5' : 'border-amber-300 bg-amber-50/70')
+                        : (appSession.isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-slate-50/60')
+                    }`}>
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0 flex-1">
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            {#if appSession.canMoveOutOfEnse && req.status === 'PENDING'}
+                              <input
+                                type="checkbox"
+                                checked={store.selectedOutsideRequestIds.has(req.id)}
+                                onchange={() => store.toggleOutsideRequestSelection(req.id)}
+                                class="rounded accent-[#0080FF] cursor-pointer"
+                              />
+                            {/if}
+                            <span class="font-mono font-bold text-[#0080FF]">#{req.customer_code}</span>
+                            {#if req.source_system}
+                              <span class={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase whitespace-nowrap ${getSystemBadgeClass(req.source_system, appSession.isDarkMode)}`}>
+                                {req.source_system}
+                              </span>
+                            {/if}
+                            {#if isUnseenDecision}
+                              <span class="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-sky-500 text-white">Nueva</span>
+                            {/if}
+                          </div>
+                          <div class={`font-semibold mt-0.5 ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+                            {req.customer_name || 'Sin nombre'}
+                          </div>
+                          <div class="text-[11px] text-slate-400">
+                            {req.base_name || 'Sin base'} • {req.colonia || req.sector || 'Sin colonia'} • {req.order_type}
+                          </div>
+                        </div>
+
+                        <div class="shrink-0">
+                          {#if req.status === 'PENDING'}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-500 border border-amber-500/35">Pendiente</span>
+                          {:else if req.status === 'APPROVED'}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/35">Aprobada</span>
+                          {:else if req.status === 'REJECTED'}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/35">Rechazada</span>
+                          {:else}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-500/15 text-slate-400 border border-slate-500/30">Cancelada</span>
+                          {/if}
+                        </div>
+                      </div>
+
+                      <div class={`p-2 rounded-lg border text-[11px] leading-snug ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-700'}`}>
+                        <div class="text-[10px] text-slate-400 mb-0.5">
+                          {req.requested_by_name} (@{req.requested_by_username}) · {formatSweepDate(req.created_at, true)}
+                        </div>
+                        <span class="text-slate-400 font-semibold">Motivo:</span> {req.request_reason}
+                      </div>
+
+                      {#if req.review_note}
+                        <div class={`p-2 rounded-lg border text-[11px] leading-snug ${
+                          req.status === 'REJECTED'
+                            ? (appSession.isDarkMode ? 'bg-rose-950/30 border-rose-500/30 text-rose-200' : 'bg-rose-50 border-rose-200 text-rose-800')
+                            : (appSession.isDarkMode ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800')
+                        }`}>
+                          <strong class="opacity-80">Nota Supervisión:</strong> {req.review_note}
+                        </div>
+                      {/if}
+
+                      <div class="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onclick={() => void store.openOutsideRequestOrderDetail(req)}
+                          class={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                            appSession.isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700' : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                          }`}
+                        >
+                          Ver OT
+                        </button>
+                        {#if req.status === 'PENDING' && appSession.canMoveOutOfEnse}
+                          <button
+                            type="button"
+                            onclick={() => store.openOutsideReviewModal('APPROVE', [req.id], `OT #${req.customer_code} (${req.customer_name || 'Sin nombre'})`)}
+                            class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Aprobar
+                          </button>
+                          <button
+                            type="button"
+                            onclick={() => store.openOutsideReviewModal('REJECT', [req.id], `OT #${req.customer_code} (${req.customer_name || 'Sin nombre'})`)}
+                            class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Rechazar
+                          </button>
+                        {:else if req.status === 'PENDING' && req.requested_by_user_id === appSession.currentUser?.id}
+                          <button
+                            type="button"
+                            onclick={() => void store.handleCancelOutsideRequest(req)}
+                            disabled={store.cancellingOutsideRequestId === req.id}
+                            class="px-3 py-1.5 rounded-lg border border-slate-600 text-slate-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {store.cancellingOutsideRequestId === req.id ? 'Cancelando...' : 'Retirar'}
+                          </button>
+                        {/if}
+                        {#if isUnseenDecision}
+                          <button
+                            type="button"
+                            onclick={() => void store.handleAcknowledgeOutsideDecisions([req.id])}
+                            class="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Entendido
+                          </button>
+                        {/if}
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+
+                <!-- Tabla escritorio (>= md) -->
+                <div class={`hidden md:block overflow-x-auto rounded-xl border ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
                   <table class="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr class={`border-b text-[10px] font-bold uppercase tracking-wider ${

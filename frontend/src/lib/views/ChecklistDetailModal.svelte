@@ -165,12 +165,13 @@
     }`}
   >
     <!-- Encabezado del detalle -->
-    <div class={`sticky top-0 z-10 px-4 sm:px-5 py-3.5 border-b flex flex-wrap items-start justify-between gap-3 ${
+    <div class={`sm:sticky sm:top-0 z-10 px-4 sm:px-5 py-3.5 border-b flex flex-wrap items-start justify-between gap-3 ${
       appSession.isDarkMode ? 'bg-[#0b1220]/95 border-slate-800 backdrop-blur-md' : 'bg-white/95 border-slate-200 backdrop-blur-md'
     }`}>
       <div class="min-w-0 flex-1 space-y-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-sm sm:text-base font-bold truncate">{detail.inspection.technician_name}</h3>
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <h3 class="text-sm sm:text-base font-bold truncate">{detail.inspection.technician_name}</h3>
           {#if detail.inspection.technician_crew_role === 'AUXILIAR'}
             <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
               appSession.isDarkMode ? 'bg-violet-500/15 text-violet-300 border-violet-500/35' : 'bg-violet-50 text-violet-700 border-violet-300'
@@ -202,6 +203,21 @@
               {detail.inspection.template_category_tag}
             </span>
           {/if}
+          </div>
+          <button
+            type="button"
+            onclick={() => (checklistsStore.selectedDetail = null)}
+            aria-label="Cerrar detalle de inspección"
+            class={`sm:hidden p-2 rounded-lg border transition cursor-pointer shrink-0 ${
+              appSession.isDarkMode
+                ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
         </div>
         <div class={`text-xs flex flex-wrap items-center gap-x-3 gap-y-1 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
           <span>Plantilla: <strong class={appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}>{detail.inspection.template_name}</strong></span>
@@ -308,7 +324,7 @@
           type="button"
           onclick={() => (checklistsStore.selectedDetail = null)}
           aria-label="Cerrar detalle de inspección"
-          class={`p-1.5 rounded-lg border transition cursor-pointer ${
+          class={`hidden sm:inline-flex p-1.5 rounded-lg border transition cursor-pointer ${
             appSession.isDarkMode
               ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
               : 'border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -323,7 +339,7 @@
 
     <div class="p-4 sm:p-5 space-y-4">
       <!-- Pestañas internas Ficha vs Logs -->
-      <div class={`flex items-center gap-2 border-b pb-2.5 text-xs ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+      <div class={`flex flex-wrap items-center gap-2 border-b pb-2.5 text-xs ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
         <button
           type="button"
           onclick={() => (innerTab = 'summary')}
@@ -376,7 +392,7 @@
                   appSession.isDarkMode ? 'bg-[#060a14] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
-              <div class="flex items-center gap-2 shrink-0">
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   disabled={checklistsStore.reopenActionLoading}

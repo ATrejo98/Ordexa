@@ -74,7 +74,7 @@
               <button
                 type="button"
                 onclick={() => { store.reviewOutsideNote = sug; }}
-                class={`px-2 py-0.5 rounded-lg text-[10px] font-medium border transition cursor-pointer ${
+                class={`px-2.5 py-1.5 sm:px-2 sm:py-0.5 rounded-lg text-[10px] font-medium border transition cursor-pointer ${
                   appSession.isDarkMode
                     ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
                     : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
@@ -89,12 +89,12 @@
 
       <ConflictReviewBanner scope="review_outside" forceDark={false} />
 
-      <div class="flex items-center justify-end gap-3 pt-2">
+      <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
         <button
           type="button"
           onclick={store.closeOutsideReviewModal}
           disabled={store.isSubmittingOutsideReview}
-          class={`px-4 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+          class={`w-full sm:w-auto px-4 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
             appSession.isDarkMode
               ? 'border-slate-700 hover:bg-slate-800 text-slate-300'
               : 'border-slate-300 hover:bg-slate-100 text-slate-700'
@@ -106,7 +106,7 @@
           type="button"
           onclick={store.handleSubmitOutsideReview}
           disabled={store.isSubmittingOutsideReview || (store.reviewOutsideMode === 'REJECT' && !store.reviewOutsideNote.trim()) || appSession.isScopeConflictBlocked('review_outside')}
-          class={`px-5 py-2 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 ${
+          class={`w-full sm:w-auto justify-center px-5 py-2 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 ${
             store.reviewOutsideMode === 'APPROVE'
               ? 'bg-emerald-600 hover:bg-emerald-500'
               : 'bg-rose-600 hover:bg-rose-500'

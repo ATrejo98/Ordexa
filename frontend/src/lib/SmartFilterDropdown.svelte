@@ -1,6 +1,14 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { sanitizeHexColor } from './filterUtils';
+  import {
+    computeFloatingMenuLayout,
+    isCoarsePointerDevice,
+    isWidthStableResize,
+    portalToBody,
+    readViewportMetrics,
+    shouldIgnoreScrollClose,
+  } from './floatingMenu';
 
   export type FilterSublabelTone = 'sky' | 'amber' | 'emerald' | 'muted';
 
@@ -72,6 +80,13 @@
   let isOpen = $state(false);
   let searchTerm = $state('');
   let dropdownRef = $state<HTMLDivElement | null>(null);
+  let menuRef = $state<HTMLDivElement | null>(null);
+  let searchInputRef = $state<HTMLInputElement | null>(null);
+  let isMobileSheet = $state(false);
+  let mobileMenuStyle = $state('');
+  let mobileListMaxHeight = $state(240);
+  let lastViewportWidth = 1024;
+  let openedAt = 0;
   const instanceId = Math.random().toString(36).slice(2);
 
   let filteredItems = $derived(
@@ -84,6 +99,54 @@
     })
   );
 
+  function portalOnMobile(node: HTMLElement, enabled: boolean) {
+    let portalHandle: { destroy: () => void } | null = null;
+    function sync(nextEnabled: boolean) {
+      if (nextEnabled && !portalHandle) {
+        portalHandle = portalToBody(node);
+      } else if (!nextEnabled && portalHandle) {
+        portalHandle.destroy();
+        portalHandle = null;
+      }
+    }
+    sync(enabled);
+    return {
+      update(nextEnabled: boolean) {
+        sync(nextEnabled);
+      },
+      destroy() {
+        portalHandle?.destroy();
+      },
+    };
+  }
+
+  function updateMobilePosition() {
+    if (typeof window === 'undefined') return;
+    const viewport = readViewportMetrics();
+    lastViewportWidth = viewport.width;
+    const useSheet = !isFullWidth && viewport.width < 640;
+    isMobileSheet = useSheet;
+    if (!useSheet || !dropdownRef) {
+      mobileMenuStyle = '';
+      mobileListMaxHeight = 240;
+      return;
+    }
+    const triggerEl = dropdownRef.firstElementChild as HTMLElement | null;
+    const rect = (triggerEl ?? dropdownRef).getBoundingClientRect();
+    const layout = computeFloatingMenuLayout(
+      {
+        left: 12,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: Math.max(200, viewport.width - 24),
+      },
+      viewport,
+      { minWidth: 200, maxPanelHeight: 360, hasSearch: true, preferredMinSpaceBelow: 220 }
+    );
+    mobileMenuStyle = layout.style;
+    mobileListMaxHeight = Math.max(110, Math.min(240, layout.listMaxHeight - 56));
+  }
+
   function handleDropdownOpened(e: Event) {
     const custom = e as CustomEvent<string>;
     if (custom.detail !== instanceId && isOpen) {
@@ -91,12 +154,16 @@
     }
   }
 
-  function toggleDropdown(e: MouseEvent) {
+  async function toggleDropdown(e: MouseEvent) {
     e.stopPropagation();
     if (!isOpen) {
+      openedAt = Date.now();
+      updateMobilePosition();
       isOpen = true;
       searchTerm = '';
       window.dispatchEvent(new CustomEvent('smart-filter-opened', { detail: instanceId }));
+      await tick();
+      updateMobilePosition();
     } else {
       isOpen = false;
     }
@@ -113,19 +180,61 @@
   }
 
   function handleClickOutside(e: MouseEvent) {
-    if (isOpen && dropdownRef && !dropdownRef.contains(e.target as Node)) {
+    const target = e.target as Node | null;
+    if (
+      isOpen &&
+      target &&
+      !dropdownRef?.contains(target) &&
+      !menuRef?.contains(target)
+    ) {
       closeDropdown();
     }
+  }
+
+  function handleViewportResize() {
+    if (!isOpen) return;
+    const viewport = readViewportMetrics();
+    if (isCoarsePointerDevice() && isWidthStableResize(lastViewportWidth, viewport.width)) {
+      updateMobilePosition();
+      return;
+    }
+    updateMobilePosition();
+  }
+
+  function handleWindowScroll(e: Event) {
+    if (!isOpen || !isMobileSheet) return;
+    const target = e.target as Node | null;
+    const isWithinMenu = Boolean(target && menuRef?.contains(target));
+    if (isWithinMenu) return;
+    const searchFocused = Boolean(searchInputRef && document.activeElement === searchInputRef);
+    if (
+      shouldIgnoreScrollClose({
+        isWithinMenu,
+        openedAgoMs: Date.now() - openedAt,
+        searchFocused,
+        isCoarsePointer: isCoarsePointerDevice(),
+      })
+    ) {
+      updateMobilePosition();
+      return;
+    }
+    updateMobilePosition();
   }
 
   onMount(() => {
     document.addEventListener('click', handleClickOutside);
     document.addEventListener('keydown', handleKeydown);
     window.addEventListener('smart-filter-opened', handleDropdownOpened);
+    window.addEventListener('resize', handleViewportResize);
+    window.addEventListener('scroll', handleWindowScroll, true);
+    window.visualViewport?.addEventListener('resize', handleViewportResize);
     return () => {
       document.removeEventListener('click', handleClickOutside);
       document.removeEventListener('keydown', handleKeydown);
       window.removeEventListener('smart-filter-opened', handleDropdownOpened);
+      window.removeEventListener('resize', handleViewportResize);
+      window.removeEventListener('scroll', handleWindowScroll, true);
+      window.visualViewport?.removeEventListener('resize', handleViewportResize);
     };
   });
 
@@ -181,7 +290,7 @@
     type="button"
     onclick={toggleDropdown}
     {title}
-    class={`${triggerClass || 'px-3 py-1.5'} ${isFullWidth ? 'w-full justify-between rounded-lg' : 'gap-1.5 rounded-full'} text-xs font-medium border transition-colors flex items-center select-none cursor-pointer ${
+    class={`${triggerClass || 'px-3 py-2 sm:py-1.5'} ${isFullWidth ? 'w-full justify-between rounded-lg' : 'gap-1.5 rounded-full'} text-xs font-medium border transition-colors flex items-center select-none cursor-pointer ${
       selected.size > 0
         ? mode === 'include'
           ? 'border-[#0080FF]/50 bg-[#0080FF]/12 text-[#0080FF] font-semibold'
@@ -216,7 +325,10 @@
   <!-- PANEL DESPLEGABLE SMART OLT -->
   {#if isOpen}
     <div
-      class={`absolute ${dropdownAlignClass || (align === 'right' ? 'right-0' : 'left-0')} mt-1.5 ${dropdownWidthClass ? dropdownWidthClass : isFullWidth ? 'w-full' : 'w-80'} ${!isFullWidth ? 'max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:w-auto' : ''} max-w-[calc(100vw-1.5rem)] rounded-lg shadow-lg border z-50 text-xs overflow-hidden ${
+      bind:this={menuRef}
+      use:portalOnMobile={isMobileSheet}
+      style={isMobileSheet ? mobileMenuStyle : undefined}
+      class={`${isMobileSheet ? 'flex flex-col rounded-lg shadow-xl border text-xs overflow-hidden' : `absolute ${dropdownAlignClass || (align === 'right' ? 'right-0' : 'left-0')} mt-1.5 ${dropdownWidthClass ? dropdownWidthClass : isFullWidth ? 'w-full' : 'w-80'} max-w-[calc(100vw-1.5rem)] rounded-lg shadow-lg border z-50 text-xs overflow-hidden`} ${
         isDarkMode 
           ? 'bg-[#0d1424] border-slate-700 text-slate-200 divide-slate-800' 
           : 'bg-white border-slate-300 text-slate-800 divide-slate-200'
@@ -231,7 +343,7 @@
           <button
             type="button"
             onclick={() => setMode('include')}
-            class={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+            class={`px-2.5 py-1.5 sm:px-1.5 sm:py-0.5 rounded text-[10px] font-semibold transition-colors ${
               mode === 'include'
                 ? 'bg-[#0080FF] text-white'
                 : isDarkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-black'
@@ -242,7 +354,7 @@
           <button
             type="button"
             onclick={() => setMode('exclude')}
-            class={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+            class={`px-2.5 py-1.5 sm:px-1.5 sm:py-0.5 rounded text-[10px] font-semibold transition-colors ${
               mode === 'exclude'
                 ? 'bg-rose-600 text-white'
                 : isDarkMode ? 'text-slate-400 hover:text-rose-300' : 'text-slate-600 hover:text-rose-600'
@@ -257,7 +369,7 @@
           <button 
             type="button" 
             onclick={selectAll} 
-            class="text-[#0080FF] hover:underline font-medium cursor-pointer"
+            class="px-1.5 py-1 sm:p-0 text-[#0080FF] hover:underline font-medium cursor-pointer"
           >
             Todos
           </button>
@@ -265,7 +377,7 @@
           <button 
             type="button" 
             onclick={clearAll} 
-            class="text-slate-400 hover:underline hover:text-rose-400 font-medium cursor-pointer"
+            class="px-1.5 py-1 sm:p-0 text-slate-400 hover:underline hover:text-rose-400 font-medium cursor-pointer"
           >
             Limpiar
           </button>
@@ -279,6 +391,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
           </svg>
           <input
+            bind:this={searchInputRef}
             type="text"
             bind:value={searchTerm}
             {placeholder}
@@ -292,7 +405,11 @@
       </div>
 
       <!-- LISTA DE OPCIONES CON CHECKBOXES -->
-      <div class="p-1.5 space-y-0.5 max-h-60 overflow-y-auto">
+      <div
+        class="p-1.5 space-y-0.5 overflow-y-auto"
+        style={isMobileSheet ? `max-height:${mobileListMaxHeight}px;` : undefined}
+        class:max-h-60={!isMobileSheet}
+      >
         {#if filteredItems.length === 0}
           <div class="p-3 text-center text-slate-400 text-[11px]">
             No se encontraron resultados
@@ -301,7 +418,7 @@
           {#each filteredItems as item (item.id)}
             {@const isChecked = selected.has(item.id)}
             <label
-              class={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md cursor-pointer transition-colors select-none text-[11px] ${
+              class={`flex items-center justify-between gap-2 px-2.5 py-2 sm:py-1.5 rounded-md cursor-pointer transition-colors select-none text-[11px] ${
                 isChecked
                   ? mode === 'include'
                     ? isDarkMode

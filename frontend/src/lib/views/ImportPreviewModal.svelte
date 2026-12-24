@@ -21,25 +21,25 @@
       
       <!-- ENCABEZADO SUPERIOR DEL MODAL -->
       <div class="px-3.5 sm:px-6 py-3 sm:py-4 border-b border-slate-800 bg-[#060a14] flex items-center justify-between gap-2 flex-shrink-0">
-        <div class="flex items-center gap-3.5">
+        <div class="flex items-center gap-3.5 min-w-0 flex-1">
           <div class="w-10 h-10 rounded-xl bg-[#0080FF]/15 border border-[#0080FF]/30 flex items-center justify-center text-[#0080FF] flex-shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
             </svg>
           </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <h3 id="import-preview-title" class="text-base font-bold text-white tracking-tight">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 id="import-preview-title" class="text-sm sm:text-base font-bold text-white tracking-tight">
                 Revisión y Aprobación de Importación
               </h3>
-              <span class="text-[11px] font-mono text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700">
+              <span class="text-[11px] font-mono text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700 truncate max-w-full">
                 {store.importPreviewData.file_name}
               </span>
               <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800/90 text-slate-300 border border-slate-700 font-mono">
                 {store.importPreviewData.system_name || store.importPreviewData.system_code || 'ORIGEN'}
               </span>
             </div>
-            <div class="flex items-center gap-2 mt-1 text-xs text-slate-400">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-slate-400">
               <span>{store.importPreviewData.total_rows} filas leídas</span>
               <span>•</span>
               <span class="text-slate-400">{store.importPreviewData.unchanged_count} sin cambios</span>
@@ -177,10 +177,10 @@
       </div>
 
       <!-- ÁREA DE CONTENIDO / LISTA SCROLLABLE -->
-      <div class="flex-1 overflow-y-auto p-6 space-y-3.5 bg-[#090d18]">
+      <div class="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3.5 bg-[#090d18]">
 
         <!-- CONTROLES DE PAGINACIÓN SUPERIOR -->
-        <div class="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#060a14] border border-slate-800 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 rounded-xl bg-[#060a14] border border-slate-800 text-xs">
           <div class="text-slate-400">
             Mostrando <strong class="text-white font-mono">{store.currentPreviewList.length === 0 ? 0 : ((store.previewPage - 1) * PREVIEW_PAGE_SIZE) + 1}</strong> - <strong class="text-white font-mono">{Math.min(store.previewPage * PREVIEW_PAGE_SIZE, store.currentPreviewList.length)}</strong> de <strong class="text-white font-mono">{store.currentPreviewList.length}</strong> {store.importPreviewTab === 'updated' ? 'actualizaciones' : store.importPreviewTab === 'new' ? 'órdenes nuevas' : 'órdenes para validar'}
           </div>
@@ -233,8 +233,8 @@
                       onchange={() => store.togglePreviewOrder(key)}
                       class="w-4 h-4 rounded accent-[#0080FF] cursor-pointer"
                     />
-                    <div>
-                      <div class="flex items-center gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
                         <span class="font-mono font-bold text-xs text-[#0080FF]">
                           Cód. Cliente: {order.customer_code}
                         </span>
@@ -247,7 +247,7 @@
                           {order.customer_name}
                         </span>
                       </div>
-                      <div class="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400 mt-0.5">
                         <span class="text-sky-300 font-semibold">{order.order_type}</span>
                         <span>•</span>
                         <span>Sucursal: <strong class="text-slate-300">{order.sucursal}</strong></span>
@@ -304,7 +304,7 @@
                       </div>
                     </div>
                     
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                       <input
                         type="datetime-local"
                         bind:value={order.raw_order.fecha_fin}
@@ -313,12 +313,12 @@
                             order.requires_fecha_fin = false;
                           }
                         }}
-                        class="px-2.5 py-1 text-xs rounded-lg border border-amber-500/40 bg-black/60 text-white font-mono focus:outline-none focus:border-amber-400"
+                        class="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs rounded-lg border border-amber-500/40 bg-black/60 text-white font-mono focus:outline-none focus:border-amber-400"
                       />
                       <button
                         type="button"
                         onclick={() => store.setOrderFechaFinNow(order.raw_order, order)}
-                        class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition cursor-pointer"
+                        class="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition cursor-pointer"
                         title="Asignar fecha y hora actual automáticamente"
                       >
                         Establecer Hoy
@@ -392,8 +392,8 @@
                       onchange={() => store.togglePreviewOrder(key)}
                       class="w-4 h-4 rounded accent-emerald-500 cursor-pointer"
                     />
-                    <div>
-                      <div class="flex items-center gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
                         <span class="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                           NUEVA OT
                         </span>
@@ -409,7 +409,7 @@
                           {order.customer_name}
                         </span>
                       </div>
-                      <div class="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400 mt-0.5">
                         <span class="text-sky-300 font-semibold">{order.order_type}</span>
                         <span>•</span>
                         <span>Sucursal: <strong class="text-slate-300">{order.sucursal}</strong></span>
@@ -468,7 +468,7 @@
                       </div>
                     </div>
                     
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                       <input
                         type="datetime-local"
                         bind:value={order.raw_order.fecha_fin}
@@ -478,12 +478,12 @@
                             store.importPreviewData = store.importPreviewData;
                           }
                         }}
-                        class="px-2.5 py-1 text-xs rounded-lg border border-amber-500/40 bg-black/60 text-white font-mono focus:outline-none focus:border-amber-400"
+                        class="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs rounded-lg border border-amber-500/40 bg-black/60 text-white font-mono focus:outline-none focus:border-amber-400"
                       />
                       <button
                         type="button"
                         onclick={() => store.setOrderFechaFinNow(order.raw_order, order)}
-                        class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition cursor-pointer"
+                        class="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition cursor-pointer"
                         title="Asignar fecha y hora actual automáticamente"
                       >
                         Establecer Hoy
@@ -584,8 +584,8 @@
                       onchange={() => store.togglePreviewOrder(key)}
                       class="w-4 h-4 rounded accent-amber-500 cursor-pointer"
                     />
-                    <div>
-                      <div class="flex items-center gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
                         {#if isUpdate}
                           <span class="px-1.5 py-0.2 rounded text-[10px] font-bold bg-blue-500/20 text-blue-400 border border-blue-500/30">
                             MODIFICACIÓN
@@ -607,7 +607,7 @@
                           {order.customer_name}
                         </span>
                       </div>
-                      <div class="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400 mt-0.5">
                         <span class="text-sky-300 font-semibold">{order.order_type}</span>
                         <span>•</span>
                         <span>Sucursal: <strong class="text-slate-300">{order.sucursal}</strong></span>
@@ -656,8 +656,8 @@
                 </div>
 
                 <!-- SELECTOR DE FECHA FIN INLINE -->
-                <div class="mt-3 p-3 rounded-xl bg-black/40 border border-amber-500/30 text-xs flex flex-wrap items-center justify-between gap-3">
-                  <div class="flex items-center gap-2 text-amber-300">
+                <div class="mt-3 p-3 rounded-xl bg-black/40 border border-amber-500/30 text-xs flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                  <div class="flex flex-wrap items-center gap-2 text-amber-300 w-full sm:w-auto">
                     <span class="font-bold text-amber-200">Fecha Fin Requerida:</span>
                     <input
                       type="datetime-local"
@@ -674,14 +674,14 @@
                           store.importPreviewData = store.importPreviewData;
                         }
                       }}
-                      class="px-2.5 py-1 text-xs rounded-lg border border-amber-500/40 bg-black/80 text-white font-mono focus:outline-none focus:border-amber-400"
+                      class="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs rounded-lg border border-amber-500/40 bg-black/80 text-white font-mono focus:outline-none focus:border-amber-400"
                     />
                   </div>
 
                   <button
                     type="button"
                     onclick={() => store.setOrderFechaFinNow(order.raw_order, order)}
-                    class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition cursor-pointer"
+                    class="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition cursor-pointer"
                     title="Asignar fecha y hora actual automáticamente"
                   >
                     Establecer Hoy
@@ -902,13 +902,13 @@
       {/if}
 
       <!-- PIE INFERIOR CON ACCIONES EN LOTE -->
-      <div class="px-6 py-4 border-t border-slate-800 bg-[#060a14] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+      <div class="px-3.5 sm:px-6 py-3 sm:py-4 border-t border-slate-800 bg-[#060a14] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 flex-shrink-0">
         <div class="flex items-center gap-2 text-xs text-slate-400">
           <span class="font-bold text-white font-mono">{store.selectedPreviewKeys.size}</span>
           <span>órdenes seleccionadas</span>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto justify-end">
           <button
             type="button"
             onclick={store.requestDiscardPreview}

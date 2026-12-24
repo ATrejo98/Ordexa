@@ -104,12 +104,12 @@
       
       <!-- CABECERA -->
       <div class={`flex items-start justify-between gap-2 pb-3 border-b ${appSession.isDarkMode ? 'border-slate-700/80' : 'border-slate-200'}`}>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
           <div class="w-10 h-10 rounded-xl bg-[#0080FF]/20 border border-[#0080FF]/40 text-[#0080FF] flex items-center justify-center flex-shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
           </div>
-          <div>
-            <h3 class={`text-base font-bold tracking-tight flex items-center gap-2 ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+          <div class="min-w-0 flex-1">
+            <h3 class={`text-sm sm:text-base font-bold tracking-tight flex flex-wrap items-center gap-2 ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
               <span>{store.drilldownTitle}</span>
               <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-[#0080FF] font-mono font-bold">
                 {store.drilldownOrders.length} OTs
@@ -416,12 +416,12 @@
     closeOnBackdrop={true}
     closeOnEscape={true}
     onClose={() => store.selectedRecurrenceCustomer = null}
-    panelClass={`border rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 max-h-[88vh] flex flex-col ${
+    panelClass={`border rounded-2xl max-w-3xl w-full p-4 sm:p-6 shadow-2xl space-y-4 max-h-[88vh] flex flex-col ${
       appSession.isDarkMode ? 'bg-[#0f172a] border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
     }`}
   >
-      <div class={`flex items-start justify-between pb-3 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-        <div>
+      <div class={`flex items-start justify-between gap-2 pb-3 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+        <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-mono text-sm font-bold text-[#0080FF]">#{store.selectedRecurrenceCustomer.customer_code}</span>
             <h3 class="text-base font-bold">{store.selectedRecurrenceCustomer.customer_name}</h3>
@@ -518,12 +518,12 @@
                 </div>
 
                 {#if ord.is_catalog_warranty}
-                  <div class="flex items-center gap-1">
+                  <div class="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
                       disabled={store.updatingWarrantyOrderId === ord.id}
                       onclick={() => store.requestWarrantyAuditAction(ord.id, 'CONFIRMADA', store.selectedRecurrenceCustomer!.customer_code, ord.order_type, ord.warranty_audit_notes)}
-                      class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white transition-colors cursor-pointer"
+                      class="px-2.5 py-1 sm:px-2 sm:py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white transition-colors cursor-pointer"
                     >
                       Sí Garantía
                     </button>
@@ -531,18 +531,18 @@
                       type="button"
                       disabled={store.updatingWarrantyOrderId === ord.id}
                       onclick={() => store.requestWarrantyAuditAction(ord.id, 'NO_APLICA', store.selectedRecurrenceCustomer!.customer_code, ord.order_type, ord.warranty_audit_notes)}
-                      class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white transition-colors cursor-pointer"
+                      class="px-2.5 py-1 sm:px-2 sm:py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white transition-colors cursor-pointer"
                     >
                       No Aplica
                     </button>
                   </div>
                 {:else if ord.is_hidden_warranty_suspect || ord.warranty_audit_status !== 'SIN_REVISAR'}
-                  <div class="flex items-center gap-1">
+                  <div class="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
                       disabled={store.updatingWarrantyOrderId === ord.id}
                       onclick={() => store.requestWarrantyAuditAction(ord.id, 'GARANTIA_OCULTA', store.selectedRecurrenceCustomer!.customer_code, ord.order_type, ord.warranty_audit_notes)}
-                      class="px-2 py-0.5 rounded text-[10px] font-semibold bg-fuchsia-500/15 hover:bg-fuchsia-600 text-fuchsia-300 hover:text-white transition-colors cursor-pointer"
+                      class="px-2.5 py-1 sm:px-2 sm:py-0.5 rounded text-[10px] font-semibold bg-fuchsia-500/15 hover:bg-fuchsia-600 text-fuchsia-300 hover:text-white transition-colors cursor-pointer"
                     >
                       Es Garantía Oculta
                     </button>
@@ -550,7 +550,7 @@
                       type="button"
                       disabled={store.updatingWarrantyOrderId === ord.id}
                       onclick={() => store.requestWarrantyAuditAction(ord.id, 'DESCARTADA_SOSPECHA', store.selectedRecurrenceCustomer!.customer_code, ord.order_type, ord.warranty_audit_notes)}
-                      class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-700/70 hover:bg-emerald-600 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                      class="px-2.5 py-1 sm:px-2 sm:py-0.5 rounded text-[10px] font-semibold bg-slate-700/70 hover:bg-emerald-600 text-slate-300 hover:text-white transition-colors cursor-pointer"
                     >
                       No es Garantía
                     </button>
@@ -621,8 +621,8 @@
     panelClass={`relative z-10 w-full max-w-5xl max-h-[92vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${appSession.isDarkMode ? 'bg-slate-900 border-slate-700/80 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}
   >
       <!-- Cabecera fija del caso del cliente -->
-      <div class={`px-5 py-4 border-b flex flex-wrap items-start justify-between gap-3 ${appSession.isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-        <div class="space-y-1.5 min-w-0">
+      <div class={`px-4 sm:px-5 py-3.5 sm:py-4 border-b flex flex-wrap items-start justify-between gap-3 ${appSession.isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+        <div class="space-y-1.5 min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <span class="px-2 py-0.5 rounded-md text-xs font-mono font-bold bg-indigo-500/15 text-indigo-400 border border-indigo-500/30">
               #{store.selectedWarrantyCase.customer_code}
@@ -931,7 +931,7 @@
       </div>
 
       <!-- Pie fijo del modal -->
-      <div class={`px-5 py-3 border-t flex items-center justify-between gap-3 ${appSession.isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+      <div class={`px-4 sm:px-5 py-3 border-t flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${appSession.isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
         <span class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
           Cada aprobación o descarte actualiza de inmediato las métricas netas del proveedor y del técnico.
         </span>
@@ -1015,20 +1015,30 @@
   >
       <!-- Header -->
       <div class="px-4 sm:px-6 py-3 sm:py-4 bg-[#090e1a] border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="flex items-start gap-3">
+        <div class="flex items-start gap-3 min-w-0 flex-1">
           <div class="w-10 h-10 rounded-xl bg-blue-500/15 text-[#0080FF] border border-blue-500/30 flex items-center justify-center flex-shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
           </div>
-          <div>
-            <div class="flex flex-wrap items-center gap-2">
-              <h3 class="text-base font-bold text-white tracking-tight">
-                {store.techDayModalData.full_name}
-              </h3>
-              {#if store.techDayModalData.code}
-                <span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">
-                  {store.techDayModalData.code}
-                </span>
-              {/if}
+          <div class="min-w-0 flex-1">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <h3 class="text-base font-bold text-white tracking-tight">
+                  {store.techDayModalData.full_name}
+                </h3>
+                {#if store.techDayModalData.code}
+                  <span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">
+                    {store.techDayModalData.code}
+                  </span>
+                {/if}
+              </div>
+              <button
+                type="button"
+                onclick={() => { store.techDayModalData = null; store.techDayModalCell = null; store.confirmDiscardRouteId = null; }}
+                class="sm:hidden p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
+                title="Cerrar detalle"
+              >
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+              </button>
             </div>
             <p class="text-xs text-slate-400 mt-0.5">
               {store.techDayModalData.contractor_name} · {store.techDayModalData.base_name} · <strong class="text-slate-200">{store.techDayModalData.title_date}</strong>
@@ -1036,7 +1046,7 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-2 self-end sm:self-center">
+        <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
           <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
             {store.techDayModalData.total_executed} Ejecutadas
           </span>
@@ -1046,7 +1056,7 @@
           <button
             type="button"
             onclick={() => { store.techDayModalData = null; store.techDayModalCell = null; store.confirmDiscardRouteId = null; }}
-            class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            class="hidden sm:inline-flex p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             title="Cerrar detalle"
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -1134,7 +1144,7 @@
       {/if}
 
       <!-- Barra de filtros interna -->
-      <div class="px-6 py-3 bg-[#0b1120] border-b border-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+      <div class="px-4 sm:px-6 py-3 bg-[#0b1120] border-b border-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -1191,7 +1201,7 @@
       </div>
 
       <!-- Contenido -->
-      <div class="flex-1 overflow-y-auto p-5 space-y-2.5">
+      <div class="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-2.5">
         {#if store.techDayOrdersLoading}
           <div class="flex flex-col items-center justify-center py-14 gap-3">
             <div class="w-8 h-8 border-3 border-blue-500/30 border-t-[#0080FF] rounded-full animate-spin"></div>
