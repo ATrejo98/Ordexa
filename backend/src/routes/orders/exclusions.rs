@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tracing::error;
 use uuid::Uuid;
 
-use crate::auth::{require_perm, AuthenticatedUser};
+use crate::auth::{require_any_perm, require_perm, AuthenticatedUser};
 
 use crate::models::{
     AcknowledgeOutsideEnseDecisionsPayload, BatchDeleteOrdersRequest, BatchDeleteOrdersResponse,
@@ -797,6 +797,11 @@ pub async fn create_outside_ense_requests(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Json(payload): Json<CreateOutsideEnseRequestPayload>,
 ) -> Result<Json<CreateOutsideEnseRequestResponse>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &["can_manage_orders", "can_move_out_of_ense", "can_view_import"],
+        "Tu nivel de acceso es de solo lectura y no permite solicitar traslado Fuera de Área.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     if payload.order_ids.is_empty() {

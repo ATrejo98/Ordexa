@@ -468,6 +468,8 @@ impl LoginRateLimiter {
 }
 
 pub const MODULE_PERMISSION_KEYS: &[&str] = &[
+    "can_view_orders",
+    "can_manage_orders",
     "can_view_dashboard",
     "can_export_dashboard_excel",
     "can_view_dashboard_general",
@@ -595,6 +597,7 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
         "can_delete_orders" | "can_view_governance" | "can_manage_governance" => {
             hierarchy_rank >= 100
         }
+        "can_view_orders" | "can_manage_orders" => true,
         "can_view_import" | "can_view_technicians_monitor" | "can_view_coverage_map" => true,
         "can_view_catalogs_masters"
         | "can_view_catalog_technicians"
@@ -675,7 +678,28 @@ pub fn normalized_permissions(
         }
     };
 
+    let raw_orders_view = raw.get("can_view_orders").and_then(|v| v.as_bool());
+    let raw_orders_manage = raw.get("can_manage_orders").and_then(|v| v.as_bool());
+    let (orders_view, orders_manage) = if raw_orders_view == Some(false) {
+        (false, false)
+    } else if let Some(m) = raw_orders_manage {
+        (true, m)
+    } else if let Some(v) = raw_orders_view {
+        // Si solo se especificó explícitamente can_view_orders = true sin can_manage_orders,
+        // respetar el modo Solo vista salvo que falten ambas llaves (perfil heredado).
+        let _ = v;
+        (true, false)
+    } else {
+        (
+            perm_default(hierarchy_rank, "can_view_orders"),
+            perm_default(hierarchy_rank, "can_manage_orders"),
+        )
+    };
+
     for &key in MODULE_PERMISSION_KEYS {
+        if key == "can_view_orders" || key == "can_manage_orders" {
+            continue;
+        }
         let is_catalog_sub = CATALOG_SUB_PAIRS
             .iter()
             .any(|(vk, mk)| *vk == key || *mk == key);
@@ -781,6 +805,14 @@ pub fn normalized_permissions(
         "can_view_catalogs_masters".to_string(),
         serde_json::Value::Bool(cat_master && any_cat_view),
     );
+    map.insert(
+        "can_view_orders".to_string(),
+        serde_json::Value::Bool(orders_view),
+    );
+    map.insert(
+        "can_manage_orders".to_string(),
+        serde_json::Value::Bool(orders_view && orders_manage),
+    );
 
     serde_json::Value::Object(map)
 }
@@ -815,6 +847,31 @@ pub struct AuthenticatedUser {
 
 impl AuthenticatedUser {
     pub fn has_perm(&self, key: &str) -> bool {
+        if key == "can_view_orders" {
+            let rv = self.permissions.get("can_view_orders").and_then(|v| v.as_bool());
+            let rm = self.permissions.get("can_manage_orders").and_then(|v| v.as_bool());
+            if rv == Some(false) {
+                return false;
+            }
+            if rm == Some(true) {
+                return true;
+            }
+            return rv.unwrap_or_else(|| perm_default(self.hierarchy_rank, "can_view_orders"));
+        }
+        if key == "can_manage_orders" {
+            if !self.has_perm("can_view_orders") {
+                return false;
+            }
+            let rv = self.permissions.get("can_view_orders").and_then(|v| v.as_bool());
+            let rm = self.permissions.get("can_manage_orders").and_then(|v| v.as_bool());
+            if let Some(m) = rm {
+                return m;
+            }
+            if rv == Some(true) {
+                return false;
+            }
+            return perm_default(self.hierarchy_rank, "can_manage_orders");
+        }
         if (key == "can_manage_governance" || key == "can_delete_orders")
             && self.hierarchy_rank < 100
         {
@@ -2433,6 +2490,76 @@ mod tests {
         assert_eq!(remembered_cookies.len(), 2);
         assert!(remembered_cookies[0].contains("Max-Age=43200"));
         assert!(remembered_cookies[1].contains("Max-Age=43200"));
+    }
+
+    #[test]
+    fn enforces_three_mode_orders_permissions_and_delegation() {
+        // Perfil heredado sin llaves explícitas mantiene acceso por compatibilidad
+        let legacy_oficial = sample_auth_user(30, false, vec![]);
+        assert!(legacy_oficial.has_perm("can_view_orders"));
+        assert!(legacy_oficial.has_perm("can_manage_orders"));
+
+        // Sin acceso: can_view_orders = false bloquea también can_manage_orders aunque intenten forzarlo
+        let blocked_orders = normalized_permissions(
+            30,
+            &serde_json::json!({
+                "can_view_orders": false,
+                "can_manage_orders": true
+            }),
+        );
+        assert_eq!(blocked_orders["can_view_orders"], false);
+        assert_eq!(blocked_orders["can_manage_orders"], false);
+
+        // Solo vista: puede entrar a Control de Órdenes sin editar ni gestionar
+        let mut readonly_user = sample_auth_user(30, false, vec![]);
+        readonly_user.permissions = normalized_permissions(
+            30,
+            &serde_json::json!({
+                "can_view_orders": true,
+                "can_manage_orders": false
+            }),
+        );
+        assert!(readonly_user.has_perm("can_view_orders"));
+        assert!(!readonly_user.has_perm("can_manage_orders"));
+
+        // Un sub-administrador con Solo vista en Órdenes no puede delegar Ver y gestionar
+        let mut jefe_orders_ro = sample_auth_user(80, false, vec![]);
+        jefe_orders_ro.can_manage_roles = true;
+        jefe_orders_ro.permissions = normalized_permissions(
+            80,
+            &serde_json::json!({
+                "can_view_orders": true,
+                "can_manage_orders": false
+            }),
+        );
+        assert!(jefe_orders_ro
+            .validate_role_grantable(
+                "Consulta OTs",
+                30,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_orders": true,
+                    "can_manage_orders": false
+                }),
+            )
+            .is_ok());
+        assert!(jefe_orders_ro
+            .validate_role_grantable(
+                "Escalación Órdenes",
+                30,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_orders": true,
+                    "can_manage_orders": true
+                }),
+            )
+            .is_err());
     }
 }
 

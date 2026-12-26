@@ -10,9 +10,45 @@
     shouldIgnoreScrollClose,
   } from './floatingMenu';
 
+  export type TechPillTone = 'emerald' | 'violet' | 'sky' | 'amber' | 'slate';
+
+  export interface TechSelectBadge {
+    label: string;
+    tone?: TechPillTone;
+    title?: string;
+  }
+
   export interface TechSelectItem {
     id: string;
     full_name: string;
+    search_text?: string;
+    badges?: TechSelectBadge[];
+  }
+
+  function getBadgeClasses(tone: TechPillTone | undefined, dark: boolean): string {
+    switch (tone) {
+      case 'emerald':
+        return dark
+          ? 'bg-emerald-500/10 text-emerald-300/95 border-emerald-500/25'
+          : 'bg-emerald-50 text-emerald-700 border-emerald-200/90';
+      case 'violet':
+        return dark
+          ? 'bg-violet-500/12 text-violet-300/95 border-violet-500/30'
+          : 'bg-violet-50 text-violet-700 border-violet-200/90';
+      case 'sky':
+        return dark
+          ? 'bg-sky-500/10 text-sky-300/95 border-sky-500/25'
+          : 'bg-sky-50 text-sky-700 border-sky-200/90';
+      case 'amber':
+        return dark
+          ? 'bg-amber-500/10 text-amber-300/95 border-amber-500/25'
+          : 'bg-amber-50 text-amber-700 border-amber-200/90';
+      case 'slate':
+      default:
+        return dark
+          ? 'bg-slate-800/80 text-slate-300 border-slate-700/80'
+          : 'bg-slate-100 text-slate-600 border-slate-200/90';
+    }
   }
 
   let {
@@ -66,15 +102,23 @@
   let filteredItems = $derived.by(() => {
     const term = normalizeText(searchTerm);
     if (!term) return items;
-    return items.filter((t) => normalizeText(t.full_name).includes(term));
+    const tokens = term.split(/\s+/).filter(Boolean);
+    return items.filter((t) => {
+      const haystack = normalizeText(
+        `${t.full_name} ${t.search_text || ''} ${(t.badges || []).map((b) => b.label).join(' ')}`
+      );
+      return tokens.every((tok) => haystack.includes(tok));
+    });
   });
+
+  let hasAnyBadges = $derived(items.some((t) => Boolean(t.badges && t.badges.length > 0)));
 
   function updateMenuPosition() {
     if (!triggerRef) return;
     const rect = triggerRef.getBoundingClientRect();
     const vp = readViewportMetrics();
     const layout = computeFloatingMenuLayout(rect, vp, {
-      minWidth: 250,
+      minWidth: hasAnyBadges ? 360 : 250,
       maxPanelHeight: 300,
       hasSearch: true,
       preferredMinSpaceBelow: 220,
@@ -245,7 +289,9 @@
   {disabled}
   aria-expanded={isOpen}
   aria-haspopup="listbox"
-  title={selectedItem ? selectedItem.full_name : emptyLabel}
+  title={selectedItem
+    ? [selectedItem.full_name, ...(selectedItem.badges?.map((b) => b.title || b.label) ?? [])].join(' · ')
+    : emptyLabel}
   class={variant === 'modal'
     ? `w-full border rounded-md px-3 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer text-left ${
         isDarkMode ? 'bg-slate-900' : 'bg-white'
@@ -268,7 +314,23 @@
               : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
         } disabled:opacity-50 disabled:cursor-not-allowed`}
 >
-  <span class="truncate">{selectedItem ? selectedItem.full_name : emptyLabel}</span>
+  <span class="flex items-center justify-between gap-1.5 min-w-0 flex-1">
+    <span class="truncate">{selectedItem ? selectedItem.full_name : emptyLabel}</span>
+    {#if selectedItem?.badges && selectedItem.badges.length > 0}
+      <span class="inline-flex items-center gap-1 shrink-0 min-w-0">
+        {#each selectedItem.badges as badge, bIdx (badge.label + '::' + bIdx)}
+          <span
+            title={badge.title || badge.label}
+            class={`inline-flex items-center px-1.5 py-[1px] rounded-full text-[9.5px] font-semibold border leading-tight truncate ${
+              badge.tone === 'slate' ? 'max-w-[78px] sm:max-w-[115px]' : 'shrink-0'
+            } ${getBadgeClasses(badge.tone, isDarkMode)}`}
+          >
+            {badge.label}
+          </span>
+        {/each}
+      </span>
+    {/if}
+  </span>
   <svg
     class={`w-3.5 h-3.5 flex-shrink-0 transition-transform duration-150 ${isOpen ? 'rotate-180 text-[#0080FF]' : 'opacity-70'}`}
     fill="none"
@@ -379,7 +441,25 @@
                     : 'text-slate-700 hover:bg-slate-100'
             }`}
           >
-            <span class="truncate">{tech.full_name}</span>
+            {#if tech.badges && tech.badges.length > 0}
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2 min-w-0 flex-1">
+                <span class="truncate">{tech.full_name}</span>
+                <span class="inline-flex flex-wrap sm:flex-nowrap items-center gap-1 shrink-0">
+                  {#each tech.badges as badge, bIdx (badge.label + '::' + bIdx)}
+                    <span
+                      title={badge.title || badge.label}
+                      class={`inline-flex items-center px-1.5 py-[1px] rounded-full text-[9.5px] font-semibold border leading-tight truncate ${
+                        badge.tone === 'slate' ? 'max-w-[130px]' : 'shrink-0'
+                      } ${getBadgeClasses(badge.tone, isDarkMode)}`}
+                    >
+                      {badge.label}
+                    </span>
+                  {/each}
+                </span>
+              </div>
+            {:else}
+              <span class="truncate">{tech.full_name}</span>
+            {/if}
             {#if value === tech.id}
               <svg class="w-3.5 h-3.5 text-[#0080FF] flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />

@@ -33,8 +33,11 @@
   let isDrilldownOpenTab = $derived(
     store.activeDrilldownZoneParams?.statusScope === 'OPEN'
   );
+  let canManageDrilldownOrders = $derived(
+    isDrilldownOpenTab && appSession.canManageOrders
+  );
   let drilldownOpenRows = $derived.by(() =>
-    isDrilldownOpenTab ? store.filteredDrilldownOrders : []
+    canManageDrilldownOrders ? store.filteredDrilldownOrders : []
   );
   let selectedDrilldownWorkOrders = $derived.by(() =>
     drilldownOpenRows
@@ -185,7 +188,7 @@
         </span>
       </div>
 
-      {#if isDrilldownOpenTab && selectedDrilldownWorkOrders.length > 0}
+      {#if canManageDrilldownOrders && selectedDrilldownWorkOrders.length > 0}
         <div class={`px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
           appSession.isDarkMode
             ? 'bg-[#081020] border-[#0080FF]/40 text-slate-100'
@@ -253,7 +256,7 @@
           <table class="w-full text-left text-xs border-collapse">
             <thead class="sticky top-0 z-10">
               <tr class={`border-b font-semibold ${appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-                {#if isDrilldownOpenTab}
+                {#if canManageDrilldownOrders}
                   <th class="p-2.5 w-8 text-center">
                     <input
                       type="checkbox"
@@ -277,7 +280,7 @@
               {#each store.filteredDrilldownOrders as o (o.id)}
                 {@const isCritical = o.antiquity_days >= 4}
                 {@const isWarning = o.antiquity_days >= 2 && o.antiquity_days < 4}
-                {@const isSelected = isDrilldownOpenTab && selectedDrilldownIds.has(o.id)}
+                {@const isSelected = canManageDrilldownOrders && selectedDrilldownIds.has(o.id)}
                 <tr
                   onclick={() => void store.openOrderFromRecurrence(o.id, o.customer_code, o.sequential)}
                   class={`transition-colors cursor-pointer ${
@@ -287,7 +290,7 @@
                   }`}
                   title="Clic para abrir ficha completa de la orden"
                 >
-                  {#if isDrilldownOpenTab}
+                  {#if canManageDrilldownOrders}
                     <td class="p-2.5 text-center" onclick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
@@ -329,7 +332,7 @@
                     <div class="text-[10px] text-slate-500 font-mono">{o.base_name}</div>
                   </td>
                   <td class="p-2.5 min-w-[205px]" onclick={(e) => e.stopPropagation()}>
-                    {#if isDrilldownOpenTab}
+                    {#if canManageDrilldownOrders}
                       <SearchableTechSelect
                         items={catalogsStore.technicians}
                         value={o.scheduled_technician_id || ''}

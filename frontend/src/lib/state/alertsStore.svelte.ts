@@ -32,13 +32,15 @@ export class AlertsStore {
   });
 
   alertDueTodayItems = $derived<MctReprogrammedAlertItem[]>(
-    catalogsStore.slaSettings.reprogram_alert_enabled
+    appSession.canViewOrders && catalogsStore.slaSettings.reprogram_alert_enabled
       ? (this.mctAlerts?.due_or_overdue_today ?? [])
       : []
   );
 
   alertTomorrowItems = $derived<MctReprogrammedAlertItem[]>(
-    catalogsStore.slaSettings.reprogram_alert_enabled && this.isPreventiveTimeWindowActive
+    appSession.canViewOrders &&
+      catalogsStore.slaSettings.reprogram_alert_enabled &&
+      this.isPreventiveTimeWindowActive
       ? (this.mctAlerts?.preventive_tomorrow ?? [])
       : []
   );
@@ -204,6 +206,10 @@ export class AlertsStore {
 
   loadMctAlerts = async (opts?: { isBackgroundPoll?: boolean }): Promise<void> => {
     if (!appSession.health?.database?.connected || !appSession.currentUser) return;
+    if (!appSession.canViewOrders && !appSession.canMoveOutOfEnse && !appSession.canViewImport) {
+      this.mctAlerts = null;
+      return;
+    }
     const basesSorted = Array.from(appSession.selectedBases).sort().join(',');
     const requestKey = `${appSession.sessionGeneration}:${appSession.baseFilterMode}:${basesSorted}`;
     if (this.mctAlertsInFlight && this.mctAlertsInFlightKey === requestKey) {

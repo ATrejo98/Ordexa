@@ -1716,6 +1716,8 @@ export interface BaseSummary {
 }
 
 export interface RolePermissions {
+  can_view_orders?: boolean;
+  can_manage_orders?: boolean;
   can_view_dashboard: boolean;
   can_export_dashboard_excel?: boolean;
   can_view_dashboard_general?: boolean;

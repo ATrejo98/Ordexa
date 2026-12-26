@@ -190,7 +190,7 @@
               <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
               <span>Solicitud pendiente</span>
             </button>
-          {:else}
+          {:else if appSession.canManageOrders || appSession.canViewImport}
             <button
               type="button"
               onclick={() => store.detailedOrder && store.openExcludeModal([store.detailedOrder.id])}
@@ -799,26 +799,36 @@
           <div class={`pt-2.5 border-t space-y-2.5 ${appSession.isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class={`text-[11px] font-medium ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Prioridad operativa</span>
-              <div class={`inline-flex flex-wrap items-center p-0.5 rounded-md border gap-0.5 ${
-                appSession.isDarkMode ? 'bg-[#0b1324]/70 border-slate-800' : 'bg-white border-slate-200'
-              }`}>
-                {#each catalogsStore.priorityConfigs as p (p.level)}
-                  {@const isActive = (store.detailedOrder.priority_level ?? 3) === p.level}
-                  <button
-                    type="button"
-                    disabled={store.updatingOrderPriority}
-                    onclick={() => void store.handleChangeOrderPriority(p.level)}
-                    class="h-6 px-2.5 rounded text-[11px] font-semibold border transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    style={isActive
-                      ? getDynamicBadgeStyle(p.color_hex, true)
-                      : appSession.isDarkMode
-                        ? 'background-color: transparent; color: #94a3b8; border-color: transparent;'
-                        : 'background-color: transparent; color: #475569; border-color: transparent;'}
-                  >
-                    {p.name}
-                  </button>
-                {/each}
-              </div>
+              {#if appSession.canManageOrders}
+                <div class={`inline-flex flex-wrap items-center p-0.5 rounded-md border gap-0.5 ${
+                  appSession.isDarkMode ? 'bg-[#0b1324]/70 border-slate-800' : 'bg-white border-slate-200'
+                }`}>
+                  {#each catalogsStore.priorityConfigs as p (p.level)}
+                    {@const isActive = (store.detailedOrder.priority_level ?? 3) === p.level}
+                    <button
+                      type="button"
+                      disabled={store.updatingOrderPriority}
+                      onclick={() => void store.handleChangeOrderPriority(p.level)}
+                      class="h-6 px-2.5 rounded text-[11px] font-semibold border transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      style={isActive
+                        ? getDynamicBadgeStyle(p.color_hex, true)
+                        : appSession.isDarkMode
+                          ? 'background-color: transparent; color: #94a3b8; border-color: transparent;'
+                          : 'background-color: transparent; color: #475569; border-color: transparent;'}
+                    >
+                      {p.name}
+                    </button>
+                  {/each}
+                </div>
+              {:else}
+                {@const curP = catalogsStore.priorityConfigs.find(p => p.level === (store.detailedOrder!.priority_level ?? 3))}
+                <span
+                  class="px-2.5 py-0.5 rounded text-[11px] font-semibold border"
+                  style={getDynamicBadgeStyle(curP?.color_hex || '#64748b', true)}
+                >
+                  {curP?.name || `Nivel ${store.detailedOrder.priority_level ?? 3}`}
+                </span>
+              {/if}
             </div>
 
             {#if appSession.canViewDashWarranties}
@@ -920,7 +930,8 @@
           </div>
         </div>
 
-        <!-- 4. REGISTRAR NUEVA GESTIÓN DE MCT (FORMULARIO LIMPIO Y HOMOGÉNEO) -->
+        <!-- 4. REGISTRAR NUEVA GESTIÓN DE MCT (SOLO NIVELES CON GESTIÓN DE ÓRDENES) -->
+        {#if appSession.canManageOrders}
         <div id="drawer-mct-form" class={`rounded-lg border px-4 py-3.5 space-y-3 ${
           appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800' : 'bg-white border-slate-200'
         }`}>
@@ -1245,6 +1256,7 @@
             </button>
           </div>
         </div>
+        {/if}
 
         <!-- 5. BITÁCORA RECIENTE COMPACTA -->
         <div class={`space-y-2 pt-2 border-t ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>

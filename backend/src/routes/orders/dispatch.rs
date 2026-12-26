@@ -589,6 +589,11 @@ pub async fn batch_schedule_orders(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Json(payload): Json<BatchScheduleRequest>,
 ) -> Result<Json<BatchScheduleResponse>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_orders",
+        "Tu nivel de acceso es de solo lectura y no permite programar órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     if payload.order_ids.is_empty() {
@@ -806,6 +811,11 @@ pub async fn batch_unassign_orders(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Json(payload): Json<BatchUnassignRequest>,
 ) -> Result<Json<BatchUnassignResponse>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_orders",
+        "Tu nivel de acceso es de solo lectura y no permite desasignar órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     if payload.order_ids.is_empty() {
@@ -967,6 +977,11 @@ pub async fn update_order_mct_status(
     Path(order_id): Path<Uuid>,
     Json(payload): Json<UpdateMctStatusRequest>,
 ) -> Result<Json<WorkOrder>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_orders",
+        "Tu nivel de acceso es de solo lectura y no permite modificar asignación ni situación MCT.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
@@ -1442,6 +1457,11 @@ pub async fn update_order_priority(
     Path(order_id): Path<Uuid>,
     Json(payload): Json<UpdateOrderPriorityRequest>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_orders",
+        "Tu nivel de acceso es de solo lectura y no permite cambiar la prioridad de órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
@@ -1512,6 +1532,11 @@ pub async fn batch_update_priority(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Json(payload): Json<BatchPriorityRequest>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_orders",
+        "Tu nivel de acceso es de solo lectura y no permite cambiar la prioridad en lote.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     if payload.order_ids.is_empty() {

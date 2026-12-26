@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::auth::AuthenticatedUser;
+use crate::auth::{require_any_perm, require_perm, AuthenticatedUser};
 
 use crate::models::{
     MctAlertsQueryParams, MctAlertsResponse, MctReprogrammedAlertItem,
@@ -24,6 +24,16 @@ pub async fn get_order_categories_summary(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Query(params): Query<OrderCategoriesQueryParams>,
 ) -> Result<Json<Vec<OrderCategorySummary>>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &[
+            "can_view_orders",
+            "can_view_dashboard",
+            "can_view_catalog_order_types",
+            "can_view_catalogs_masters",
+        ],
+        "No tienes permiso para consultar el resumen de categorías de órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     let bases_list: Vec<String> = params
@@ -886,6 +896,11 @@ pub async fn list_orders(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Query(params): Query<OrderQueryParams>,
 ) -> Result<Json<PaginatedOrders>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_view_orders",
+        "Tu nivel de acceso no incluye el módulo Control de Órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     let page = params.page.unwrap_or(1).max(1);
@@ -1348,6 +1363,20 @@ pub async fn get_order_by_id(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Path(order_id): Path<Uuid>,
 ) -> Result<Json<WorkOrder>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &[
+            "can_view_orders",
+            "can_view_technicians_monitor",
+            "can_view_field_visibility",
+            "can_view_dashboard",
+            "can_view_coverage_map",
+            "can_view_import",
+            "can_move_out_of_ense",
+            "can_view_activity_logs",
+        ],
+        "No tienes permiso para consultar el detalle de órdenes de trabajo.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
@@ -1364,6 +1393,17 @@ pub async fn lookup_order_versions(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Json(payload): Json<OrderVersionsLookupRequest>,
 ) -> Result<Json<OrderVersionsLookupResponse>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &[
+            "can_view_orders",
+            "can_view_dashboard_warranties",
+            "can_move_out_of_ense",
+            "can_delete_orders",
+            "can_view_import",
+        ],
+        "No tienes permiso para consultar versiones de órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     if payload.order_ids.is_empty() {
@@ -1409,6 +1449,11 @@ pub async fn get_mct_alerts(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Query(params): Query<MctAlertsQueryParams>,
 ) -> Result<Json<MctAlertsResponse>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &["can_view_orders", "can_view_import", "can_move_out_of_ense"],
+        "No tienes permiso para consultar alertas MCT.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     let ref_date: NaiveDate = if let Some(d) = params.reference_date {
@@ -1466,13 +1511,18 @@ pub async fn get_mct_alerts(
         "#,
         base_clause
     );
-    let critical_sla_count = sqlx::query_scalar::<_, i64>(&sla_sql)
-        .bind(ref_date)
-        .bind(red_min)
-        .bind(&bases_list)
-        .fetch_one(pool.as_ref())
-        .await
-        .unwrap_or(0);
+    let can_view_orders = auth_user.has_perm("can_view_orders");
+    let critical_sla_count = if can_view_orders {
+        sqlx::query_scalar::<_, i64>(&sla_sql)
+            .bind(ref_date)
+            .bind(red_min)
+            .bind(&bases_list)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap_or(0)
+    } else {
+        0
+    };
 
     // Órdenes reprogramadas (Opción B + Extra: hoy/atrasadas y preventivas para mañana)
     let alerts_sql = format!(
@@ -1531,13 +1581,17 @@ pub async fn get_mct_alerts(
         base_clause
     );
 
-    let items = sqlx::query_as::<_, MctReprogrammedAlertItem>(&alerts_sql)
-        .bind(ref_date)
-        .bind(tomorrow_date)
-        .bind(&bases_list)
-        .fetch_all(pool.as_ref())
-        .await
-        .map_err(|e| crate::errors::db_err("mct_alerts_query", e))?;
+    let items = if can_view_orders {
+        sqlx::query_as::<_, MctReprogrammedAlertItem>(&alerts_sql)
+            .bind(ref_date)
+            .bind(tomorrow_date)
+            .bind(&bases_list)
+            .fetch_all(pool.as_ref())
+            .await
+            .map_err(|e| crate::errors::db_err("mct_alerts_query", e))?
+    } else {
+        Vec::new()
+    };
 
     let mut due_or_overdue_today = Vec::new();
     let mut preventive_tomorrow = Vec::new();

@@ -1,5 +1,6 @@
 import { formatSweepDate } from './dateFormat';
 import type { FilterOption } from './SmartFilterDropdown.svelte';
+import type { TechSelectBadge, TechSelectItem } from './SearchableTechSelect.svelte';
 import { sanitizeHexColor } from './filterUtils';
 import type { TransferProgressState } from './ThemedTransferProgress.svelte';
 import type {
@@ -657,5 +658,129 @@ export function classifyTechDayCellDisplay(
   return {
     label: `${cell.executed_count}/${cell.route_total_count}`,
     tone: fallbackRouteTone(),
+  };
+}
+
+/**
+ * Resume un nombre largo de empresa/contratista para pastillas minimalistas en selectores,
+ * eliminando sufijos legales o alias tras `/` sin perder el nombre principal.
+ */
+export function formatCompactCompanyLabel(contractorName?: string | null): string | null {
+  const raw = String(contractorName ?? '').replace(/\s+/g, ' ').trim();
+  if (!raw) return null;
+
+  let compact = raw;
+  const slashIdx = compact.indexOf('/');
+  if (slashIdx > 0) {
+    const firstPart = compact.slice(0, slashIdx).trim();
+    if (firstPart.length >= 4) {
+      compact = firstPart;
+    }
+  }
+
+  const strippedPersonal = compact.replace(/^Personal\s+(?=Interno\b)/i, '').trim();
+  if (strippedPersonal.length >= 6) {
+    compact = strippedPersonal;
+  }
+
+  const strippedSuffix = compact
+    .replace(
+      /\s*(?:,?\s*(?:Broadband|Telecomunicaciones|S\.?\s*A\.?(?:\s+de\s+C\.?\s*V\.?)?|S\.?\s*de\s*R\.?\s*L\.?|Ltda\.?))+\s*$/i,
+      ''
+    )
+    .trim();
+  if (strippedSuffix.length >= 4) {
+    compact = strippedSuffix;
+  }
+
+  return compact;
+}
+
+/**
+ * Devuelve etiqueta corta (código de base si existe o abreviatura legible) y tono para pastillas de base.
+ */
+export function formatCompactBaseLabel(
+  baseName?: string | null,
+  baseCode?: string | null
+): { label: string; tone: 'sky' | 'amber'; title: string } {
+  const cleanName = String(baseName ?? '').replace(/\s+/g, ' ').trim();
+  const cleanCode = String(baseCode ?? '').replace(/\s+/g, ' ').trim().toUpperCase();
+
+  if (cleanCode) {
+    return {
+      label: cleanCode,
+      tone: 'sky',
+      title: `Base: ${cleanName || cleanCode}`,
+    };
+  }
+  if (!cleanName) {
+    return {
+      label: 'Sin base',
+      tone: 'amber',
+      title: 'Sin base operativa fija',
+    };
+  }
+
+  const upper = cleanName.toUpperCase();
+  if (upper.includes('SAN PEDRO SULA')) {
+    return { label: 'SPS', tone: 'sky', title: `Base: ${cleanName}` };
+  }
+  if (upper.startsWith('COFRAD')) {
+    return { label: 'COF', tone: 'sky', title: `Base: ${cleanName}` };
+  }
+  return {
+    label: cleanName,
+    tone: 'sky',
+    title: `Base: ${cleanName}`,
+  };
+}
+
+/**
+ * Construye una opción limpia para `SearchableTechSelect` en Checklists con nombre principal
+ * separado de pastillas minimalistas (rol, base y empresa) conservando búsqueda completa.
+ */
+export function buildChecklistTechSelectItem(
+  tech: Technician,
+  baseCodeById?: ReadonlyMap<string, string>
+): TechSelectItem {
+  const isAux = tech.crew_role === 'AUXILIAR';
+  const baseCode = tech.base_id && baseCodeById ? baseCodeById.get(tech.base_id) : null;
+  const baseInfo = formatCompactBaseLabel(tech.base_name, baseCode);
+  const companyLabel = formatCompactCompanyLabel(tech.contractor_name);
+
+  const badges: TechSelectBadge[] = [
+    {
+      label: isAux ? 'Aux.' : 'Líder',
+      tone: isAux ? 'violet' : 'emerald',
+      title: isAux ? 'Rol: Técnico Auxiliar' : 'Rol: Técnico Líder',
+    },
+    {
+      label: baseInfo.label,
+      tone: baseInfo.tone,
+      title: baseInfo.title,
+    },
+  ];
+
+  if (companyLabel) {
+    badges.push({
+      label: companyLabel,
+      tone: 'slate',
+      title: `Empresa: ${tech.contractor_name}`,
+    });
+  }
+
+  return {
+    id: tech.id,
+    full_name: tech.full_name,
+    search_text: [
+      tech.code,
+      isAux ? 'Auxiliar' : 'Lider',
+      baseInfo.label,
+      tech.base_name,
+      tech.contractor_name,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    badges,
   };
 }

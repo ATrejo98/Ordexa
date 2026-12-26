@@ -30,6 +30,7 @@ import {
 import {
   OPERATIONAL_RESET_HOLD_SECONDS,
   buildActiveSweepTooltip,
+  buildChecklistTechSelectItem,
   buildTechnicianFilterOptions,
   canConfirmOperationalReset,
   classifyOrderLogCategory,
@@ -37,6 +38,8 @@ import {
   computeActiveSweepSummary,
   drilldownOrderToWorkOrder,
   formatCleanPhones,
+  formatCompactBaseLabel,
+  formatCompactCompanyLabel,
   formatShortName,
   mergeSelectedOrderVersions,
   parseMinutesHHMM,
@@ -732,4 +735,86 @@ test('classifyTechDayCellDisplay separates Ejec / Meta bolsa compliance from Eje
     ),
     { label: '·', tone: 'empty' }
   );
+});
+
+test('checklist tech selector formatters emit clean minimalist pills while keeping full search_text', () => {
+  assert.equal(formatCompactCompanyLabel('Cable net Broadband / Grupo Multicables'), 'Cable net');
+  assert.equal(formatCompactCompanyLabel('Optical Prescision'), 'Optical Prescision');
+  assert.equal(formatCompactCompanyLabel('Personal Interno Cablenet/Multicables'), 'Interno Cablenet');
+  assert.equal(formatCompactCompanyLabel('Redes Norte S.A. de C.V.'), 'Redes Norte');
+  assert.equal(formatCompactCompanyLabel('  '), null);
+
+  assert.deepEqual(formatCompactBaseLabel('SAN PEDRO SULA', 'sps'), {
+    label: 'SPS',
+    tone: 'sky',
+    title: 'Base: SAN PEDRO SULA',
+  });
+  assert.deepEqual(formatCompactBaseLabel('SAN PEDRO SULA', null), {
+    label: 'SPS',
+    tone: 'sky',
+    title: 'Base: SAN PEDRO SULA',
+  });
+  assert.deepEqual(formatCompactBaseLabel(null, null), {
+    label: 'Sin base',
+    tone: 'amber',
+    title: 'Sin base operativa fija',
+  });
+
+  const baseCodeById = new Map([['b-sps', 'SPS']]);
+  const leaderItem = buildChecklistTechSelectItem(
+    {
+      id: 't-1',
+      code: '0501',
+      full_name: 'ALLAN JOSE NARVAEZ GUARDADO',
+      base_id: 'b-sps',
+      base_name: 'SAN PEDRO SULA',
+      contractor_id: 'c-1',
+      contractor_name: 'Cable net Broadband / Grupo Multicables',
+      phone: null,
+      is_active: true,
+      crew_role: 'LIDER',
+      active_orders_count: 0,
+      completed_orders_count: 0,
+      total_orders_count: 0,
+      created_at: '',
+      updated_at: '',
+    },
+    baseCodeById
+  );
+
+  assert.equal(leaderItem.full_name, 'ALLAN JOSE NARVAEZ GUARDADO');
+  assert.deepEqual(leaderItem.badges, [
+    { label: 'Líder', tone: 'emerald', title: 'Rol: Técnico Líder' },
+    { label: 'SPS', tone: 'sky', title: 'Base: SAN PEDRO SULA' },
+    {
+      label: 'Cable net',
+      tone: 'slate',
+      title: 'Empresa: Cable net Broadband / Grupo Multicables',
+    },
+  ]);
+  assert.match(leaderItem.search_text || '', /SAN PEDRO SULA/);
+  assert.match(leaderItem.search_text || '', /Grupo Multicables/);
+
+  const auxNoBase = buildChecklistTechSelectItem({
+    id: 't-2',
+    code: null,
+    full_name: 'USUARIO DE PRUEBA',
+    base_id: null,
+    base_name: null,
+    contractor_id: null,
+    contractor_name: null,
+    phone: null,
+    is_active: true,
+    crew_role: 'AUXILIAR',
+    active_orders_count: 0,
+    completed_orders_count: 0,
+    total_orders_count: 0,
+    created_at: '',
+    updated_at: '',
+  });
+
+  assert.deepEqual(auxNoBase.badges, [
+    { label: 'Aux.', tone: 'violet', title: 'Rol: Técnico Auxiliar' },
+    { label: 'Sin base', tone: 'amber', title: 'Sin base operativa fija' },
+  ]);
 });

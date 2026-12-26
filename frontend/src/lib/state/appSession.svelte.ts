@@ -319,6 +319,24 @@ export class AppSessionStore {
     return fallback;
   }
 
+  canViewOrders = $derived.by(() => {
+    const raw = this.currentUser?.permissions;
+    if (!this.currentUser) return false;
+    const rv = typeof raw?.can_view_orders === 'boolean' ? Boolean(raw.can_view_orders) : undefined;
+    const rm = typeof raw?.can_manage_orders === 'boolean' ? Boolean(raw.can_manage_orders) : undefined;
+    if (rv === false) return false;
+    if (rm === true) return true;
+    return rv ?? true;
+  });
+  canManageOrders = $derived.by(() => {
+    if (!this.canViewOrders) return false;
+    const raw = this.currentUser?.permissions;
+    const rv = typeof raw?.can_view_orders === 'boolean' ? Boolean(raw.can_view_orders) : undefined;
+    const rm = typeof raw?.can_manage_orders === 'boolean' ? Boolean(raw.can_manage_orders) : undefined;
+    if (rm !== undefined) return rm;
+    if (rv === true) return false;
+    return true;
+  });
   canViewDashboardBase = $derived(
     this.hasModulePerm('can_view_dashboard', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
   );
@@ -380,6 +398,12 @@ export class AppSessionStore {
   canViewCoverageMap = $derived(this.hasModulePerm('can_view_coverage_map', true));
   canEditCoverageMap = $derived(
     this.hasModulePerm('can_edit_coverage_map', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
+  );
+  canViewControlCenterGroup = $derived(
+    this.canViewOrders ||
+      this.canViewTechMonitor ||
+      this.canViewFieldVisibility ||
+      this.canViewCoverageMap
   );
   canMoveOutOfEnse = $derived(
     this.hasModulePerm('can_move_out_of_ense', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
@@ -499,6 +523,29 @@ export class AppSessionStore {
   canViewActivityLogs = $derived(
     this.hasModulePerm('can_view_activity_logs', (this.currentUser?.hierarchy_rank ?? 0) >= 80)
   );
+  hasAnyAllowedView = $derived(
+    this.canViewOrders ||
+      this.canViewTechMonitor ||
+      this.canViewFieldVisibility ||
+      this.canViewCoverageMap ||
+      this.canViewChecklists ||
+      this.canViewDashboard ||
+      this.canViewImport ||
+      this.canMoveOutOfEnse ||
+      this.canViewAnyAdminCatalogs ||
+      this.canViewActivityLogs ||
+      Boolean(this.currentUser?.can_view_security_module)
+  );
+
+  ensureCanManageOrders(actionLabel = 'modificar o programar órdenes de trabajo'): boolean {
+    if (this.canManageOrders) return true;
+    this.showNotification(
+      `Modo solo vista: tu nivel permite consultar órdenes, pero no tiene permiso para ${actionLabel}.`,
+      'warning',
+      'Solo Vista (Control de Órdenes)'
+    );
+    return false;
+  }
 
   ensureCanManageGovernance(
     actionLabel = 'modificar configuraciones globales de Gobernanza'
@@ -571,6 +618,7 @@ export class AppSessionStore {
 
   isViewAllowed(view: ActiveView): boolean {
     if (!this.currentUser) return true;
+    if (view === 'orders') return this.canViewOrders;
     if (view === 'access_control') return Boolean(this.currentUser.can_view_security_module);
     if (view === 'logs') return this.canViewActivityLogs;
     if (view === 'dashboard') return this.canViewDashboard;
@@ -581,6 +629,20 @@ export class AppSessionStore {
     if (view === 'checklists') return this.canViewChecklists;
     if (view === 'catalogs') return this.canViewAnyAdminCatalogs;
     return true;
+  }
+
+  getFirstAllowedView(): ActiveView {
+    if (this.canViewOrders) return 'orders';
+    if (this.canViewTechMonitor) return 'technicians';
+    if (this.canViewFieldVisibility) return 'field_visibility';
+    if (this.canViewCoverageMap) return 'map';
+    if (this.canViewChecklists) return 'checklists';
+    if (this.canViewDashboard) return 'dashboard';
+    if (this.canViewImport || this.canMoveOutOfEnse) return 'import';
+    if (this.canViewAnyAdminCatalogs) return 'catalogs';
+    if (this.canViewActivityLogs) return 'logs';
+    if (this.currentUser?.can_view_security_module) return 'access_control';
+    return 'orders';
   }
 
   isChecklistSubtabAllowed(sub: ChecklistSubtab): boolean {

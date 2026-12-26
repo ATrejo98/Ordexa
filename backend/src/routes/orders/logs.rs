@@ -7,7 +7,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::auth::AuthenticatedUser;
+use crate::auth::{require_any_perm, require_perm, AuthenticatedUser};
 
 use crate::models::{AddLogRequest, WorkOrderLog};
 use super::dispatch::{
@@ -21,6 +21,20 @@ pub async fn list_order_logs(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Path(order_id): Path<Uuid>,
 ) -> Result<Json<Vec<WorkOrderLog>>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &[
+            "can_view_orders",
+            "can_view_technicians_monitor",
+            "can_view_field_visibility",
+            "can_view_dashboard",
+            "can_view_coverage_map",
+            "can_view_import",
+            "can_move_out_of_ense",
+            "can_view_activity_logs",
+        ],
+        "No tienes permiso para consultar la bitácora de órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
@@ -59,6 +73,11 @@ pub async fn add_order_log(
     Path(order_id): Path<Uuid>,
     Json(payload): Json<AddLogRequest>,
 ) -> Result<Json<WorkOrderLog>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_orders",
+        "Tu nivel de acceso es de solo lectura y no permite registrar gestiones en órdenes.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
 
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;

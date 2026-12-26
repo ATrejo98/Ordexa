@@ -13,6 +13,7 @@
   import { formatIsoDate } from '../dateFormat';
   import { sanitizeHexColor } from '../filterUtils';
   import { formatBytesCompact } from '../imageCompression';
+  import { buildChecklistTechSelectItem } from '../uiHelpers';
   import { appSession, type ChecklistSubtab } from '../state/appSession.svelte';
   import { catalogsStore } from '../state/catalogsStore.svelte';
   import { checklistsStore } from '../state/checklistsStore.svelte';
@@ -61,11 +62,16 @@
     });
   });
 
+  let baseCodeById = $derived.by(() => {
+    const map = new Map<string, string>();
+    for (const b of catalogsStore.bases) {
+      if (b.id && b.code) map.set(b.id, b.code);
+    }
+    return map;
+  });
+
   let techSelectItems = $derived(
-    filteredTechs.map((t) => ({
-      id: t.id,
-      full_name: `${t.full_name} · ${t.crew_role === 'AUXILIAR' ? '[Auxiliar]' : '[Líder]'}${t.base_name ? ` · ${t.base_name}` : ' · Sin base'}${t.contractor_name ? ` (${t.contractor_name})` : ''}`,
-    }))
+    filteredTechs.map((t) => buildChecklistTechSelectItem(t, baseCodeById))
   );
 
   let selectedTech = $derived(
@@ -85,10 +91,7 @@
         if (ra !== rb) return ra - rb;
         return a.full_name.localeCompare(b.full_name, 'es', { sensitivity: 'base' });
       });
-    return candidates.map((t) => ({
-      id: t.id,
-      full_name: `${t.full_name} · ${t.crew_role === 'AUXILIAR' ? '[Auxiliar]' : '[Líder]'}${t.base_name ? ` · ${t.base_name}` : ''}`,
-    }));
+    return candidates.map((t) => buildChecklistTechSelectItem(t, baseCodeById));
   });
 
   let selectedAssistantObjects = $derived(

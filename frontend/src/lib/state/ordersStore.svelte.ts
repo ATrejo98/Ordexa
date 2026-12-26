@@ -745,7 +745,9 @@ export class OrdersStore {
 
   // === ORDERS FETCH & NAVIGATION ===
   loadOrders = async (allowPageClampRetry = true): Promise<void> => {
-    if (!appSession.health || !appSession.health.database.connected) return;
+    if (!appSession.health || !appSession.health.database.connected || !appSession.canViewOrders) {
+      return;
+    }
     this.ordersAbortController?.abort();
     const controller = new AbortController();
     this.ordersAbortController = controller;
@@ -912,6 +914,7 @@ export class OrdersStore {
   };
 
   filterReprogrammedInMesa = (): void => {
+    if (!appSession.canViewOrders) return;
     appSession.isAlertsBellOpen = false;
     this.selectedTab = 'todas';
     this.selectedAntiquities = new Set(['reprogramadas']);
@@ -923,6 +926,7 @@ export class OrdersStore {
   };
 
   filterCriticalSlaInMesa = (): void => {
+    if (!appSession.canViewOrders) return;
     appSession.isAlertsBellOpen = false;
     this.selectedTab = 'pendientes';
     this.selectedAntiquities = new Set(['criticas']);
@@ -1032,6 +1036,7 @@ export class OrdersStore {
 
   // === PRIORITY MUTATIONS ===
   handleChangeOrderPriority = async (level: number): Promise<void> => {
+    if (!appSession.ensureCanManageOrders('cambiar la prioridad de órdenes')) return;
     if (
       !this.detailedOrder ||
       this.updatingOrderPriority ||
@@ -1076,6 +1081,7 @@ export class OrdersStore {
   };
 
   handleBatchPriorityChange = async (level: number): Promise<void> => {
+    if (!appSession.ensureCanManageOrders('cambiar prioridad en lote')) return;
     if (this.selectedOrderIds.size === 0 || this.isBatchUpdatingPriority) return;
     this.isBatchUpdatingPriority = true;
     try {
@@ -1099,6 +1105,7 @@ export class OrdersStore {
 
   // === RESCHEDULE MODAL ===
   openRescheduleModal = (order: WorkOrder): void => {
+    if (!appSession.ensureCanManageOrders('reprogramar fechas de órdenes')) return;
     appSession.clearConflictReview('reschedule');
     this.rescheduleOrder = order;
     this.rescheduleDate = order.scheduled_date || new Date().toISOString().split('T')[0];
@@ -1215,6 +1222,7 @@ export class OrdersStore {
   }
 
   promptInlineAssignTechnician = (order: WorkOrder, newTechId: string): void => {
+    if (!appSession.ensureCanManageOrders('asignar o desasignar técnicos')) return;
     const previousTechId = order.scheduled_technician_id || '';
     if (newTechId === previousTechId) return;
 
@@ -1505,6 +1513,7 @@ export class OrdersStore {
   }
 
   private openBatchScheduleWithSelection(customOrders?: WorkOrder[]): void {
+    if (!appSession.ensureCanManageOrders('programar órdenes en lote')) return;
     this.initializeBatchSelection(customOrders);
     if (this.selectedOrderIds.size === 0) return;
     appSession.clearConflictReview('batch_schedule');
@@ -1554,6 +1563,7 @@ export class OrdersStore {
   };
 
   private openBatchUnassignWithSelection(customOrders?: WorkOrder[]): void {
+    if (!appSession.ensureCanManageOrders('desasignar órdenes en lote')) return;
     this.initializeBatchSelection(customOrders);
     if (this.selectedOrderIds.size === 0) return;
     appSession.clearConflictReview('batch_unassign');
@@ -2130,7 +2140,7 @@ export class OrdersStore {
         }
       }
       const term = (sequential || customerCode || '').trim();
-      if (term) {
+      if (term && appSession.canViewOrders) {
         for (const searchTab of ['todas', 'fuera_ense'] as const) {
           const res = await fetchOrders({ search: term, tab: searchTab, limit: 50 });
           const target =
@@ -2159,7 +2169,15 @@ export class OrdersStore {
       ? this.orders.find((o) => o.id === log.work_order_id)
       : undefined;
 
-    if (!target) {
+    if (!target && log.work_order_id) {
+      try {
+        target = await fetchOrderById(log.work_order_id);
+      } catch {
+        // Intentar búsqueda textual si tiene acceso a Control de Órdenes
+      }
+    }
+
+    if (!target && appSession.canViewOrders) {
       const term = (log.customer_code || log.order_sequential || '').trim();
       if (term) {
         for (const searchTab of ['todas', 'fuera_ense'] as const) {
@@ -2227,6 +2245,7 @@ export class OrdersStore {
   };
 
   handleSaveManualLog = async (): Promise<void> => {
+    if (!appSession.ensureCanManageOrders('registrar gestiones en bitácora MCT')) return;
     if (!this.detailedOrder) return;
     const notesTrimmed = this.newLogNotes.trim();
     const originalDate = this.detailedOrder.scheduled_date || '';

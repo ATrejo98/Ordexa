@@ -92,9 +92,12 @@
     if (!appSession.currentUser) return;
 
     if (!appSession.isViewAllowed(view)) {
-      appSession.activeView = 'orders';
-      if (typeof window !== 'undefined') {
-        window.history.replaceState(null, '', '#orders');
+      const fallbackView = appSession.getFirstAllowedView();
+      if (fallbackView !== view) {
+        appSession.activeView = fallbackView;
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', `#${fallbackView}`);
+        }
       }
       return;
     }
@@ -547,7 +550,25 @@
       {/if}
 
 
-      {#if appSession.activeView === 'orders'}
+      {#if appSession.currentUser && !appSession.hasAnyAllowedView}
+        <div class="flex-1 flex items-center justify-center p-6">
+          <div class={`max-w-md w-full rounded-2xl border p-6 text-center space-y-2.5 ${
+            appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-800 shadow-xs'
+          }`}>
+            <div class="w-11 h-11 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+              </svg>
+            </div>
+            <h3 class="text-sm font-bold">Sin módulos operativos asignados</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              Tu nivel de acceso actual no tiene vistas habilitadas. Solicita a Gerencia habilitar al menos un módulo en Seguridad → Niveles de Acceso.
+            </p>
+          </div>
+        </div>
+      {/if}
+
+      {#if appSession.activeView === 'orders' && appSession.canViewOrders}
         <LazyView
           chunkKey="orders-control"
           loader={loadOrdersControlView}
@@ -635,7 +656,7 @@
               if (appSession.canViewGovernance) {
                 catalogsStore.loadJirehColonias();
               }
-              ordersStore.loadOrders();
+              if (appSession.canViewOrders) ordersStore.loadOrders();
               dashboardStore.loadDashboardZonesStats();
             },
             onNotify: (msg: string, type?: 'success' | 'error' | 'info' | 'warning', title?: string) => appSession.showNotification(msg, type, title),

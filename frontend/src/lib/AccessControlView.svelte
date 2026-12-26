@@ -127,6 +127,7 @@
     group: 'ops' | 'admin';
     ownerOnly?: boolean;
   }> = [
+    { key: 'can_view_orders', label: 'Control de Órdenes de Trabajo', short: 'Control Órdenes', desc: 'Consultar órdenes y/o programar técnicos, fechas y prioridades (Sin acceso / Solo vista / Ver y gestionar)', group: 'ops' },
     { key: 'can_view_dashboard', label: 'Dashboard Estadístico', short: 'Dashboard', desc: 'Acceso general y pestañas estadísticas configurables', group: 'ops' },
     { key: 'can_export_dashboard_excel', label: 'Exportar Excel Estadístico', short: 'Excel Estadístico', desc: 'Descargar libro Excel completo del Dashboard según permisos y filtros', group: 'ops' },
     { key: 'can_view_import', label: 'Ingestión de Órdenes', short: 'Ingestión', desc: 'Cargar y previsualizar archivos Excel', group: 'ops' },
@@ -164,6 +165,7 @@
   const OPERATIVE_ONLY_DEFS = MODULAR_PERMISSION_DEFS.filter(
     d =>
       d.group === 'ops' &&
+      d.key !== 'can_view_orders' &&
       d.key !== 'can_view_dashboard' &&
       d.key !== 'can_export_dashboard_excel' &&
       d.key !== 'can_view_checklists' &&
@@ -178,6 +180,8 @@
     const catOn = rank >= 80;
     const isOwner = rank >= 100;
     return {
+      can_view_orders: true,
+      can_manage_orders: rank >= 50,
       can_view_dashboard: dashOn,
       can_export_dashboard_excel: dashOn,
       can_view_dashboard_general: dashOn,
@@ -262,7 +266,21 @@
     }
     const finalCatMaster = catMaster && CATALOG_VIEW_KEYS.some(vk => Boolean(catPerms[vk]));
 
+    const rawOrdersView = typeof raw.can_view_orders === 'boolean' ? Boolean(raw.can_view_orders) : undefined;
+    const rawOrdersManage = typeof raw.can_manage_orders === 'boolean' ? Boolean(raw.can_manage_orders) : undefined;
+    const ordersView =
+      rawOrdersView === false ? false : rawOrdersManage === true ? true : (rawOrdersView ?? true);
+    const ordersManage = !ordersView
+      ? false
+      : rawOrdersManage !== undefined
+        ? rawOrdersManage
+        : rawOrdersView === true
+          ? false
+          : true;
+
     return {
+      can_view_orders: ordersView,
+      can_manage_orders: ordersManage,
       can_view_dashboard: dashMaster,
       can_export_dashboard_excel: dashMaster && boolOr('can_export_dashboard_excel', Boolean(def.can_export_dashboard_excel)),
       can_view_dashboard_general: dashMaster && boolOr('can_view_dashboard_general', dashMaster),
@@ -366,6 +384,36 @@
       return { text: ` (${viewOnly} solo vista)`, title: parts.join(' · ') };
     }
     return { text: ` (${manage}/${CATALOG_SUB_PERM_DEFS.length} crear)`, title: parts.join(' · ') };
+  }
+
+  function getOrdersAccessMode(perms: RolePermissions): CatalogAccessMode {
+    if (perms.can_view_orders === false) return 'none';
+    return perms.can_manage_orders ? 'manage' : 'view';
+  }
+
+  function setOrdersAccessMode(mode: CatalogAccessMode) {
+    levelPerms = {
+      ...levelPerms,
+      can_view_orders: mode !== 'none',
+      can_manage_orders: mode === 'manage',
+    };
+  }
+
+  function formatOrdersLevelSummary(perms: RolePermissions): { text: string; title: string } {
+    const mode = getOrdersAccessMode(perms);
+    if (mode === 'view') {
+      return {
+        text: ' (Solo vista)',
+        title: 'Puede consultar órdenes y fichas sin programar técnicos ni cambiar prioridades o bitácora',
+      };
+    }
+    if (mode === 'manage') {
+      return {
+        text: '',
+        title: 'Acceso completo a Control de Órdenes: consultar, programar, priorizar y registrar gestión',
+      };
+    }
+    return { text: '', title: 'Sin acceso al módulo Control de Órdenes' };
   }
 
   function formatChecklistLevelSummary(perms: RolePermissions): { text: string; title: string } {
@@ -669,6 +717,8 @@
     }
     const sanitizedPerms: RolePermissions = {
       ...levelPerms,
+      can_view_orders: Boolean(levelPerms.can_view_orders),
+      can_manage_orders: Boolean(levelPerms.can_view_orders) && Boolean(levelPerms.can_manage_orders),
       can_view_dashboard: dashMaster,
       can_export_dashboard_excel: dashMaster && Boolean(levelPerms.can_export_dashboard_excel),
       can_view_dashboard_general: dashMaster && Boolean(levelPerms.can_view_dashboard_general),
@@ -1697,6 +1747,7 @@
                 {@const enabled = extracted[def.key]}
                 {@const catSum = def.key === 'can_view_catalogs_masters' && enabled ? formatCatalogLevelSummary(extracted) : null}
                 {@const chkSum = def.key === 'can_view_checklists' && enabled ? formatChecklistLevelSummary(extracted) : null}
+                {@const ordSum = def.key === 'can_view_orders' && enabled ? formatOrdersLevelSummary(extracted) : null}
                 {@const subCountText =
                   def.key === 'can_view_dashboard' && enabled
                     ? (() => {
@@ -1707,9 +1758,11 @@
                       ? catSum.text
                       : chkSum
                         ? chkSum.text
-                        : ''}
+                        : ordSum
+                          ? ordSum.text
+                          : ''}
                 <span
-                  title={catSum ? `${def.desc} · ${catSum.title}` : chkSum ? `${def.desc} · ${chkSum.title}` : def.desc}
+                  title={catSum ? `${def.desc} · ${catSum.title}` : chkSum ? `${def.desc} · ${chkSum.title}` : ordSum ? `${def.desc} · ${ordSum.title}` : def.desc}
                   class={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                     enabled
                       ? def.group === 'admin'
@@ -1981,6 +2034,109 @@
             <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               1. Módulos Operativos
             </div>
+
+            <!-- Control de Órdenes (3 modos: Sin acceso / Solo vista / Ver y gestionar) -->
+            {#if levelPerms}
+            {@const ordersMode = getOrdersAccessMode(levelPerms)}
+            {@const callerCanViewOrders = Boolean(currentUser.permissions?.can_view_orders ?? true)}
+            {@const callerCanManageOrders = callerCanViewOrders && Boolean(currentUser.permissions?.can_manage_orders ?? true)}
+            {@const isOrdersLocked = Boolean(editingLevel?.is_system)}
+            <div
+              class={`p-2.5 rounded-lg border space-y-2 transition-colors ${
+                ordersMode === 'manage'
+                  ? isDarkMode
+                    ? 'bg-[#0c1324] border-emerald-500/40 text-slate-100'
+                    : 'bg-emerald-50/60 border-emerald-300 text-slate-900'
+                  : ordersMode === 'view'
+                    ? isDarkMode
+                      ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
+                      : 'bg-sky-50/70 border-sky-300 text-slate-900'
+                    : isDarkMode
+                      ? 'bg-[#080d1a] border-slate-800 text-slate-400'
+                      : 'bg-slate-100 border-slate-200 text-slate-500'
+              }`}
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-semibold text-[11px]">Control de Órdenes de Trabajo</span>
+                    <span
+                      class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
+                        ordersMode === 'manage'
+                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                          : ordersMode === 'view'
+                            ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
+                            : isDarkMode
+                              ? 'bg-slate-800 text-slate-500 border border-slate-700'
+                              : 'bg-slate-200 text-slate-500 border border-slate-300'
+                      }`}
+                    >
+                      {ordersMode === 'manage' ? 'Ver y gestionar' : ordersMode === 'view' ? 'Solo vista' : 'Sin acceso'}
+                    </span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">
+                    Controla si este nivel entra a Control de Órdenes (<strong class="text-slate-300">Sin acceso</strong>), consulta en <strong class="text-sky-400">Solo vista</strong> o puede <strong class="text-emerald-400">programar, priorizar y registrar gestiones</strong>.
+                  </div>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Modo de acceso a Control de Órdenes"
+                  class={`grid grid-cols-3 gap-1 p-0.5 rounded-md border shrink-0 w-full sm:w-auto sm:min-w-[270px] ${
+                    isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={isOrdersLocked}
+                    onclick={() => setOrdersAccessMode('none')}
+                    class={`py-1.5 sm:py-1 px-2 rounded text-[10px] font-semibold transition-colors ${
+                      isOrdersLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                    } ${
+                      ordersMode === 'none'
+                        ? isDarkMode
+                          ? 'bg-slate-700 text-white'
+                          : 'bg-white text-slate-800 shadow-xs'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Sin acceso
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!callerCanViewOrders || isOrdersLocked}
+                    onclick={() => setOrdersAccessMode('view')}
+                    title={!callerCanViewOrders ? 'Tu nivel no tiene acceso a Control de Órdenes' : 'Permitir consultar órdenes sin editar programación'}
+                    class={`py-1.5 sm:py-1 px-2 rounded text-[10px] font-semibold transition-colors ${
+                      !callerCanViewOrders || isOrdersLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                    } ${
+                      ordersMode === 'view'
+                        ? 'bg-[#0080FF] text-white shadow-xs'
+                        : 'text-slate-400 hover:text-sky-300'
+                    }`}
+                  >
+                    Solo vista
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!callerCanManageOrders || isOrdersLocked}
+                    onclick={() => setOrdersAccessMode('manage')}
+                    title={!callerCanManageOrders ? 'Tu nivel solo tiene vista en Control de Órdenes' : 'Permitir programar técnicos, cambiar fechas, prioridad y bitácora'}
+                    class={`py-1.5 sm:py-1 px-2 rounded text-[10px] font-semibold transition-colors ${
+                      !callerCanManageOrders || isOrdersLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                    } ${
+                      ordersMode === 'manage'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:text-emerald-300'
+                    }`}
+                  >
+                    Ver y gestionar
+                  </button>
+                </div>
+              </div>
+            </div>
+            {/if}
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               {#each OPERATIVE_ONLY_DEFS as def (def.key)}
                 {@const ownerBlocked = Boolean(def.ownerOnly) && Number(levelRank) < 100}

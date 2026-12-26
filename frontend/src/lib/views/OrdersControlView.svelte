@@ -45,6 +45,11 @@
     )
   );
   let activeSweepTooltip = $derived(buildActiveSweepTooltip(activeSweepSummary));
+  let showSelectionCol = $derived(
+    store.selectedTab === 'fuera_ense'
+      ? appSession.canMoveOutOfEnse || appSession.canDeleteOrders
+      : appSession.canManageOrders || appSession.canMoveOutOfEnse || appSession.canViewImport
+  );
 </script>
 
 {#snippet mismatchTabBadge(count: number, tooltip: string)}
@@ -84,13 +89,16 @@
     {#if (order.days_elapsed ?? 0) < 0}
       <button 
         type="button"
-        class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+        disabled={!appSession.canManageOrders}
+        class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums transition-colors ${
+          appSession.canManageOrders ? 'cursor-pointer' : 'cursor-default'
+        } ${
           appSession.isDarkMode
-            ? 'bg-purple-500/14 text-purple-300 hover:bg-purple-500/24'
-            : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
+            ? `bg-purple-500/14 text-purple-300 ${appSession.canManageOrders ? 'hover:bg-purple-500/24' : ''}`
+            : `bg-purple-50 text-purple-700 ${appSession.canManageOrders ? 'hover:bg-purple-100' : ''}`
         }`} 
         title={`OT reprogramada a solicitud del cliente para el ${formatDate(order.scheduled_date)}. Faltan ${Math.abs(order.days_elapsed ?? 0)} días para la cita.`}
-        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+        onclick={(e) => { if (!appSession.canManageOrders) return; e.stopPropagation(); store.openRescheduleModal(order); }}
       >
         <svg class="w-3 h-3 text-purple-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
         <span>Reprog. ({order.days_elapsed}d)</span>
@@ -98,13 +106,16 @@
     {:else if (order.days_elapsed ?? 0) === 0}
       <button 
         type="button"
-        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+        disabled={!appSession.canManageOrders}
+        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums transition-colors ${
+          appSession.canManageOrders ? 'cursor-pointer' : 'cursor-default'
+        } ${
           appSession.isDarkMode
-            ? 'bg-purple-500/16 text-purple-300 hover:bg-purple-500/26'
-            : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
+            ? `bg-purple-500/16 text-purple-300 ${appSession.canManageOrders ? 'hover:bg-purple-500/26' : ''}`
+            : `bg-purple-50 text-purple-700 ${appSession.canManageOrders ? 'hover:bg-purple-100' : ''}`
         }`} 
         title={`OT reprogramada para atención HOY (${formatDate(order.scheduled_date)}).`}
-        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+        onclick={(e) => { if (!appSession.canManageOrders) return; e.stopPropagation(); store.openRescheduleModal(order); }}
       >
         <span class="w-1.5 h-1.5 rounded-full bg-purple-400 flex-shrink-0"></span>
         <span>Reprog. (Hoy)</span>
@@ -112,14 +123,17 @@
     {:else if (order.days_elapsed ?? 0) >= catalogsStore.slaSettings.red_min_days}
       <button 
         type="button"
+        disabled={!appSession.canManageOrders}
         data-sla-critical="true"
-        class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer transition-colors animate-pulse ${
+        class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums transition-colors animate-pulse ${
+          appSession.canManageOrders ? 'cursor-pointer' : 'cursor-default'
+        } ${
           appSession.isDarkMode
-            ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
-            : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+            ? `bg-rose-500/15 text-rose-300 ${appSession.canManageOrders ? 'hover:bg-rose-500/25' : ''}`
+            : `bg-rose-50 text-rose-700 ${appSession.canManageOrders ? 'hover:bg-rose-100' : ''}`
         }`} 
         title={`OT reprogramada vencida: ${order.days_elapsed} días de retraso respecto a la cita pactada (${formatDate(order.scheduled_date)}).`}
-        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+        onclick={(e) => { if (!appSession.canManageOrders) return; e.stopPropagation(); store.openRescheduleModal(order); }}
       >
         <svg class="w-3 h-3 text-rose-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
         <span>Reprog. (+{order.days_elapsed}d)</span>
@@ -127,13 +141,16 @@
     {:else if (order.days_elapsed ?? 0) > catalogsStore.slaSettings.green_max_days}
       <button 
         type="button"
-        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+        disabled={!appSession.canManageOrders}
+        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums transition-colors ${
+          appSession.canManageOrders ? 'cursor-pointer' : 'cursor-default'
+        } ${
           appSession.isDarkMode
-            ? 'bg-amber-500/14 text-amber-300 hover:bg-amber-500/24'
-            : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+            ? `bg-amber-500/14 text-amber-300 ${appSession.canManageOrders ? 'hover:bg-amber-500/24' : ''}`
+            : `bg-amber-50 text-amber-700 ${appSession.canManageOrders ? 'hover:bg-amber-100' : ''}`
         }`} 
         title={`OT reprogramada en atención: ${order.days_elapsed} días de retraso respecto a la cita pactada.`}
-        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+        onclick={(e) => { if (!appSession.canManageOrders) return; e.stopPropagation(); store.openRescheduleModal(order); }}
       >
         <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0"></span>
         <span>Reprog. (+{order.days_elapsed}d)</span>
@@ -141,13 +158,16 @@
     {:else}
       <button 
         type="button"
-        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+        disabled={!appSession.canManageOrders}
+        class={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums transition-colors ${
+          appSession.canManageOrders ? 'cursor-pointer' : 'cursor-default'
+        } ${
           appSession.isDarkMode
-            ? 'bg-emerald-500/14 text-emerald-300 hover:bg-emerald-500/24'
-            : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+            ? `bg-emerald-500/14 text-emerald-300 ${appSession.canManageOrders ? 'hover:bg-emerald-500/24' : ''}`
+            : `bg-emerald-50 text-emerald-700 ${appSession.canManageOrders ? 'hover:bg-emerald-100' : ''}`
         }`} 
         title={`OT reprogramada: 1 día transcurrido desde la fecha pactada.`}
-        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+        onclick={(e) => { if (!appSession.canManageOrders) return; e.stopPropagation(); store.openRescheduleModal(order); }}
       >
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
         <span>Reprog. (+{order.days_elapsed}d)</span>
@@ -250,16 +270,24 @@
 
 {#snippet orderAssignmentBlock(order: WorkOrder, isCard = false)}
   {#if store.selectedTab === 'pendientes' || store.selectedTab === 'programadas'}
-    <SearchableTechSelect
-      items={catalogsStore.technicians}
-      value={order.scheduled_technician_id || ''}
-      emptyLabel="-- Sin Asignar --"
-      allowClear={true}
-      variant="table"
-      commitOnSelect={false}
-      isDarkMode={appSession.isDarkMode}
-      onchange={(newTechId) => store.promptInlineAssignTechnician(order, newTechId)}
-    />
+    {#if appSession.canManageOrders}
+      <SearchableTechSelect
+        items={catalogsStore.technicians}
+        value={order.scheduled_technician_id || ''}
+        emptyLabel="-- Sin Asignar --"
+        allowClear={true}
+        variant="table"
+        commitOnSelect={false}
+        isDarkMode={appSession.isDarkMode}
+        onchange={(newTechId) => store.promptInlineAssignTechnician(order, newTechId)}
+      />
+    {:else if order.scheduled_technician_name}
+      <div class={`font-semibold text-xs text-[#0080FF] truncate ${isCard ? 'max-w-full' : 'max-w-[200px]'}`}>
+        {order.scheduled_technician_name}
+      </div>
+    {:else}
+      <div class="text-xs text-slate-500">-- Sin Asignar --</div>
+    {/if}
 
     {#if order.jireh_official_tech}
       <div class={`text-[10px] text-slate-500 mt-1 truncate ${isCard ? 'max-w-full' : 'max-w-[170px]'}`} title={`${order.source_system || 'ORIGEN'}: ${order.jireh_official_tech}`}>
@@ -298,19 +326,21 @@
         <span class="text-[10px] text-slate-500">Sin fecha</span>
       {/if}
 
-      <button 
-        type="button"
-        onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
-        class={`text-[10px] px-2.5 py-0.5 rounded-full transition-colors font-medium flex items-center gap-1 cursor-pointer flex-shrink-0 ${
-          appSession.isDarkMode
-            ? 'bg-purple-500/14 hover:bg-purple-600 text-purple-300 hover:text-white'
-            : 'bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white'
-        }`}
-        title="Reprogramar fecha solicitada por el cliente"
-      >
-        <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-        <span>Reprogramar</span>
-      </button>
+      {#if appSession.canManageOrders}
+        <button 
+          type="button"
+          onclick={(e) => { e.stopPropagation(); store.openRescheduleModal(order); }}
+          class={`text-[10px] px-2.5 py-0.5 rounded-full transition-colors font-medium flex items-center gap-1 cursor-pointer flex-shrink-0 ${
+            appSession.isDarkMode
+              ? 'bg-purple-500/14 hover:bg-purple-600 text-purple-300 hover:text-white'
+              : 'bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white'
+          }`}
+          title="Reprogramar fecha solicitada por el cliente"
+        >
+          <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+          <span>Reprogramar</span>
+        </button>
+      {/if}
     </div>
 
   {:else if store.selectedTab === 'finalizadas'}
@@ -670,9 +700,21 @@
             {/each}
             </div>
 
+            {#if !appSession.canManageOrders}
+              <span
+                class={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex-shrink-0 mb-1 border ${
+                  appSession.isDarkMode
+                    ? 'bg-sky-500/12 border-sky-500/30 text-sky-300'
+                    : 'bg-sky-50 border-sky-200 text-sky-700'
+                }`}
+                title="Tu nivel de acceso permite consultar órdenes sin modificar programación ni prioridades"
+              >
+                Solo vista
+              </span>
+            {/if}
             {#if activeSweepSummary}
               <div
-                class={`ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap flex-shrink-0 tabular-nums mb-1 ${
+                class={`${appSession.canManageOrders ? 'ml-auto' : ''} flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap flex-shrink-0 tabular-nums mb-1 ${
                   appSession.isDarkMode
                     ? 'bg-white/[0.05] text-slate-300'
                     : 'bg-slate-100 text-slate-700'
@@ -1092,15 +1134,19 @@
                   <div class={`px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] ${
                     appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'
                   }`}>
-                    <label class="inline-flex items-center gap-2 font-medium cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        onchange={store.toggleSelectAllOnPage}
-                        checked={store.orders.length > 0 && store.orders.every(o => store.selectedOrderIds.has(o.id))}
-                        class="rounded accent-[#0080FF] cursor-pointer"
-                      />
-                      <span>Seleccionar página ({store.orders.length})</span>
-                    </label>
+                    {#if showSelectionCol}
+                      <label class="inline-flex items-center gap-2 font-medium cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          onchange={store.toggleSelectAllOnPage}
+                          checked={store.orders.length > 0 && store.orders.every(o => store.selectedOrderIds.has(o.id))}
+                          class="rounded accent-[#0080FF] cursor-pointer"
+                        />
+                        <span>Seleccionar página ({store.orders.length})</span>
+                      </label>
+                    {:else}
+                      <span class="font-medium">Modo solo vista ({store.orders.length} OTs)</span>
+                    {/if}
                     <div class="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -1143,15 +1189,17 @@
                         <!-- Cabecera tarjeta: Checkbox + Código + Ticket + Fecha/SLA -->
                         <div class="flex items-start justify-between gap-2">
                           <div class="flex items-start gap-2 min-w-0">
-                            <div class="pt-0.5" onclick={(e) => e.stopPropagation()} role="none">
-                              <input
-                                type="checkbox"
-                                checked={store.selectedOrderIds.has(order.id)}
-                                onchange={(e) => store.toggleSelectOrder(order.id, e)}
-                                class="rounded accent-[#0080FF] cursor-pointer"
-                                aria-label={`Seleccionar orden ${order.customer_code}`}
-                              />
-                            </div>
+                            {#if showSelectionCol}
+                              <div class="pt-0.5" onclick={(e) => e.stopPropagation()} role="none">
+                                <input
+                                  type="checkbox"
+                                  checked={store.selectedOrderIds.has(order.id)}
+                                  onchange={(e) => store.toggleSelectOrder(order.id, e)}
+                                  class="rounded accent-[#0080FF] cursor-pointer"
+                                  aria-label={`Seleccionar orden ${order.customer_code}`}
+                                />
+                              </div>
+                            {/if}
                             <div class="min-w-0">
                               <div class="flex flex-wrap items-center gap-1.5">
                                 <span class="font-bold tabular-nums text-[#0080FF] text-xs">{order.customer_code}</span>
@@ -1264,19 +1312,21 @@
                     appSession.isDarkMode ? 'bg-[#060a14] text-slate-400 border-slate-800' : 'bg-slate-50 text-slate-600 border-slate-200'
                   }`}>
                     <!-- Checkbox de selección masiva (fijo a la izquierda al hacer scroll horizontal) -->
-                    <th class={`sticky left-0 z-30 py-2.5 px-3 w-9 text-center ${
-                      appSession.isDarkMode
-                        ? 'bg-[#060a14] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
-                        : 'bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
-                    }`}>
-                      <input 
-                        type="checkbox" 
-                        onchange={store.toggleSelectAllOnPage}
-                        checked={store.orders.length > 0 && store.orders.every(o => store.selectedOrderIds.has(o.id))}
-                        class="rounded accent-[#0080FF] cursor-pointer"
-                        title="Seleccionar todo en esta página"
-                      />
-                    </th>
+                    {#if showSelectionCol}
+                      <th class={`sticky left-0 z-30 py-2.5 px-3 w-9 text-center ${
+                        appSession.isDarkMode
+                          ? 'bg-[#060a14] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
+                          : 'bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
+                      }`}>
+                        <input 
+                          type="checkbox" 
+                          onchange={store.toggleSelectAllOnPage}
+                          checked={store.orders.length > 0 && store.orders.every(o => store.selectedOrderIds.has(o.id))}
+                          class="rounded accent-[#0080FF] cursor-pointer"
+                          title="Seleccionar todo en esta página"
+                        />
+                      </th>
+                    {/if}
                     <th 
                       class={`py-2.5 px-3 cursor-pointer select-none transition-colors group ${appSession.isDarkMode ? 'hover:text-white' : 'hover:text-slate-900'}`}
                       onclick={() => store.toggleSortColumn('date')}
@@ -1317,14 +1367,14 @@
                 <tbody class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800/70 text-slate-300' : 'divide-slate-200/80 text-slate-700'}`}>
                   {#if store.ordersLoading}
                     <tr>
-                      <td colspan={10} class="p-8 text-center text-slate-400">
+                      <td colspan={showSelectionCol ? 10 : 9} class="p-8 text-center text-slate-400">
                         <div class="inline-block animate-spin rounded-full h-5 w-5 border-2 border-[#0080FF] border-t-transparent mb-2"></div>
                         <div class="text-xs">Cargando órdenes de trabajo...</div>
                       </td>
                     </tr>
                   {:else if store.orders.length === 0}
                     <tr>
-                      <td colspan={10} class="p-12 text-center">
+                      <td colspan={showSelectionCol ? 10 : 9} class="p-12 text-center">
                         <div class="flex flex-col items-center justify-center space-y-2">
                           <div class={`w-9 h-9 rounded-md border flex items-center justify-center mx-auto mb-1 font-mono font-semibold text-xs ${
                             appSession.isDarkMode ? 'bg-slate-800/80 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-600'
@@ -1351,25 +1401,27 @@
                         }`}
                       >
                         <!-- Checkbox individual fijo al hacer scroll horizontal (fondo opaco para evitar superposición) -->
-                        <td
-                          class={`sticky left-0 z-10 w-9 py-2.5 px-3 text-center transition-colors ${
-                            store.selectedOrderIds.has(order.id)
-                              ? appSession.isDarkMode
-                                ? 'bg-[#0c2444] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
-                                : 'bg-blue-50 shadow-[inset_-1px_0_0_rgba(203,213,225,0.9)]'
-                              : appSession.isDarkMode
-                                ? 'bg-[#0d1424] group-hover/row:bg-slate-800 shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
-                                : 'bg-white group-hover/row:bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
-                          }`}
-                          onclick={(e) => e.stopPropagation()}
-                        >
-                          <input 
-                            type="checkbox" 
-                            checked={store.selectedOrderIds.has(order.id)}
-                            onchange={(e) => store.toggleSelectOrder(order.id, e)}
-                            class="rounded accent-[#0080FF] cursor-pointer"
-                          />
-                        </td>
+                        {#if showSelectionCol}
+                          <td
+                            class={`sticky left-0 z-10 w-9 py-2.5 px-3 text-center transition-colors ${
+                              store.selectedOrderIds.has(order.id)
+                                ? appSession.isDarkMode
+                                  ? 'bg-[#0c2444] shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
+                                  : 'bg-blue-50 shadow-[inset_-1px_0_0_rgba(203,213,225,0.9)]'
+                                : appSession.isDarkMode
+                                  ? 'bg-[#0d1424] group-hover/row:bg-slate-800 shadow-[inset_-1px_0_0_rgba(255,255,255,0.09)]'
+                                  : 'bg-white group-hover/row:bg-slate-50 shadow-[inset_-1px_0_0_rgba(226,232,240,0.95)]'
+                            }`}
+                            onclick={(e) => e.stopPropagation()}
+                          >
+                            <input 
+                              type="checkbox" 
+                              checked={store.selectedOrderIds.has(order.id)}
+                              onchange={(e) => store.toggleSelectOrder(order.id, e)}
+                              class="rounded accent-[#0080FF] cursor-pointer"
+                            />
+                          </td>
+                        {/if}
 
                         <!-- 1. Fecha Orden (Registro en sistema origen) y Fecha Fin si aplica -->
                         <td class={`py-2.5 px-3 text-[11px] tabular-nums ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
@@ -1693,7 +1745,7 @@
                     {/if}
                   {:else}
                     {@const isClosedArchiveTab = store.selectedTab === 'finalizadas' || store.selectedTab === 'anuladas'}
-                    {#if !isClosedArchiveTab}
+                    {#if !isClosedArchiveTab && appSession.canManageOrders}
                       <button
                         type="button"
                         onclick={store.openBatchScheduleModal}
@@ -1758,7 +1810,7 @@
                         <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>
                         <span>Fuera de Área ({store.selectedOrderIds.size})</span>
                       </button>
-                    {:else}
+                    {:else if appSession.canManageOrders || appSession.canViewImport}
                       <button
                         type="button"
                         onclick={() => store.openExcludeModal(Array.from(store.selectedOrderIds))}

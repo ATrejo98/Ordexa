@@ -477,6 +477,7 @@
         </div>
 
         <!-- CAMPANA PREVENTIVA MCT (REPROGRAMACIONES + SOLICITUDES FUERA ENSE + RESUMEN SLA) -->
+        {#if appSession.canViewOrders || appSession.canMoveOutOfEnse || appSession.canViewImport}
         <div class="relative" bind:this={alertsBellRef}>
           <button
             type="button"
@@ -684,13 +685,15 @@
                       <div class="text-[11px] text-slate-400 leading-relaxed">
                         Tienes <strong class="text-purple-400 font-mono">{alertsStore.mctAlerts?.preventive_tomorrow.length}</strong> reprogramada(s) para mañana ({formatDate(alertsStore.mctAlerts?.tomorrow_date)}). Su recordatorio se activará desde las <strong class={`font-mono ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{catalogsStore.slaSettings.reprogram_alert_time || '14:30'}</strong>.
                       </div>
-                      <button
-                        type="button"
-                        onclick={ordersStore.filterReprogrammedInMesa}
-                        class="mt-1 px-2.5 py-1 rounded-md bg-purple-500/15 border border-purple-500/35 text-purple-400 text-[11px] font-semibold hover:bg-purple-500/25 cursor-pointer"
-                      >
-                        Ver reprogramadas en Mesa
-                      </button>
+                      {#if appSession.canViewOrders}
+                        <button
+                          type="button"
+                          onclick={ordersStore.filterReprogrammedInMesa}
+                          class="mt-1 px-2.5 py-1 rounded-md bg-purple-500/15 border border-purple-500/35 text-purple-400 text-[11px] font-semibold hover:bg-purple-500/25 cursor-pointer"
+                        >
+                          Ver reprogramadas en Mesa
+                        </button>
+                      {/if}
                     {:else}
                       <div class="text-[11px] text-slate-500">
                         No hay órdenes reprogramadas ni solicitudes Fuera de Área pendientes.
@@ -775,13 +778,17 @@
               <div class={`px-4 py-2.5 border-t flex items-center justify-between gap-2 text-[11px] ${
                 appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
               }`}>
-                <button
-                  type="button"
-                  onclick={ordersStore.filterReprogrammedInMesa}
-                  class="font-semibold text-[#0080FF] hover:underline cursor-pointer"
-                >
-                  Filtrar reprogramadas en Mesa
-                </button>
+                {#if appSession.canViewOrders}
+                  <button
+                    type="button"
+                    onclick={ordersStore.filterReprogrammedInMesa}
+                    class="font-semibold text-[#0080FF] hover:underline cursor-pointer"
+                  >
+                    Filtrar reprogramadas en Mesa
+                  </button>
+                {:else}
+                  <span class="text-slate-400">Alertas de solicitudes</span>
+                {/if}
                 {#if alertsStore.activeReprogrammedAlertsCount > 0}
                   <button
                     type="button"
@@ -800,6 +807,7 @@
             </div>
           {/if}
         </div>
+        {/if}
 
         <!-- AVATAR DE PERFIL (CAMBIAR CLAVE / CERRAR SESIÓN) -->
         <div class="relative" bind:this={accountMenuRef}>

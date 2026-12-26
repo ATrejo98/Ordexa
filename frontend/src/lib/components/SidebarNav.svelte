@@ -63,8 +63,11 @@
               appSession.activeView = 'dashboard';
               dashboardStore.loadAllDashboardData();
             } else {
-              appSession.activeView = 'orders';
-              if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
+              const fallback = appSession.getFirstAllowedView();
+              appSession.activeView = fallback;
+              if (fallback === 'orders' && (ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) {
+                ordersStore.loadOrders();
+              }
             }
             appSession.closeMobileSidebar();
           }}
@@ -73,8 +76,8 @@
               ? appSession.isDarkMode ? 'p-1.5 hover:bg-slate-800/60' : 'p-1.5 hover:bg-slate-100'
               : 'pr-3 py-1 -ml-1 pl-1 hover:opacity-90'
           }`}
-          title={appSession.canViewDashboard ? "Ir a la página principal (Dashboard Estadístico)" : "Ir a Centro de Control de Trabajo"}
-          aria-label={appSession.canViewDashboard ? "Ir a la página principal (Dashboard Estadístico)" : "Ir a Centro de Control de Trabajo"}
+          title={appSession.canViewDashboard ? "Ir a la página principal (Dashboard Estadístico)" : "Ir al módulo principal disponible"}
+          aria-label={appSession.canViewDashboard ? "Ir a la página principal (Dashboard Estadístico)" : "Ir al módulo principal disponible"}
         >
           <div class={`relative flex-shrink-0 ${appSession.activeThemeId === 'christmas' ? 'mt-1' : ''}`}>
             <img
@@ -300,25 +303,37 @@
         {/if}
 
         <!-- 2. CENTRO DE CONTROL DE TRABAJO -->
+        {#if appSession.canViewControlCenterGroup}
         <div class="space-y-1.5">
           <button
             type="button"
             onclick={() => {
+              const firstCcView = appSession.canViewOrders
+                ? 'orders'
+                : appSession.canViewTechMonitor
+                  ? 'technicians'
+                  : appSession.canViewFieldVisibility
+                    ? 'field_visibility'
+                    : 'map';
               if (isCompactSidebar) {
-                appSession.activeView = 'orders';
-                if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
+                appSession.activeView = firstCcView;
+                if (firstCcView === 'orders' && (ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
+                if (firstCcView === 'technicians') catalogsStore.loadTechnicians();
+                if (firstCcView === 'map') catalogsStore.loadSectors();
                 appSession.closeMobileSidebar();
               } else if (appSession.activeView !== 'orders' && appSession.activeView !== 'technicians' && appSession.activeView !== 'field_visibility' && appSession.activeView !== 'map') {
-                appSession.activeView = 'orders';
+                appSession.activeView = firstCcView;
                 appSession.isControlCenterExpanded = true;
-                if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
+                if (firstCcView === 'orders' && (ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders();
+                if (firstCcView === 'technicians') catalogsStore.loadTechnicians();
+                if (firstCcView === 'map') catalogsStore.loadSectors();
               } else {
                 appSession.isControlCenterExpanded = !appSession.isControlCenterExpanded;
               }
             }}
             title="Centro de Control de Trabajo"
             class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
-              isCompactSidebar && appSession.activeView === 'orders'
+              isCompactSidebar && (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')
                 ? 'bg-[#0080FF] text-white font-semibold'
                 : (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')
                   ? appSession.isDarkMode
@@ -344,31 +359,33 @@
 
           {#if !isCompactSidebar && appSession.isControlCenterExpanded}
             <div class={`ml-4 pl-3 border-l space-y-1.5 py-1 ${appSession.isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
-              <button
-                type="button"
-                onclick={() => { appSession.activeView = 'orders'; if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders(); appSession.closeMobileSidebar(); }}
-                title="Órdenes de Trabajo (OT)"
-                class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
-                  appSession.activeView === 'orders'
-                    ? 'bg-[#0080FF] text-white font-semibold'
-                    : appSession.isDarkMode
-                      ? 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-                  <span class="truncate">Control de Órdenes</span>
-                </div>
-                {#if ordersStore.totalOrders > 0}
-                  <span
-                    data-sidebar-active-badge={appSession.activeView === 'orders' ? 'true' : undefined}
-                    class={`text-[10px] px-2 py-0.5 rounded-full font-semibold tabular-nums leading-none ${appSession.activeView === 'orders' ? 'bg-white/20 text-white' : 'bg-[#0080FF]/15 text-[#0080FF]'}`}
-                  >
-                    {ordersStore.totalOrders}
-                  </span>
-                {/if}
-              </button>
+              {#if appSession.canViewOrders}
+                <button
+                  type="button"
+                  onclick={() => { appSession.activeView = 'orders'; if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders(); appSession.closeMobileSidebar(); }}
+                  title="Órdenes de Trabajo (OT)"
+                  class={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                    appSession.activeView === 'orders'
+                      ? 'bg-[#0080FF] text-white font-semibold'
+                      : appSession.isDarkMode
+                        ? 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    <span class="truncate">Control de Órdenes</span>
+                  </div>
+                  {#if ordersStore.totalOrders > 0}
+                    <span
+                      data-sidebar-active-badge={appSession.activeView === 'orders' ? 'true' : undefined}
+                      class={`text-[10px] px-2 py-0.5 rounded-full font-semibold tabular-nums leading-none ${appSession.activeView === 'orders' ? 'bg-white/20 text-white' : 'bg-[#0080FF]/15 text-[#0080FF]'}`}
+                    >
+                      {ordersStore.totalOrders}
+                    </span>
+                  {/if}
+                </button>
+              {/if}
 
               {#if appSession.canViewTechMonitor}
                 <button
@@ -467,6 +484,20 @@
               {/if}
             </div>
           {:else if isCompactSidebar && (appSession.activeView === 'orders' || appSession.activeView === 'technicians' || appSession.activeView === 'field_visibility' || appSession.activeView === 'map')}
+            {#if appSession.canViewOrders}
+              <button
+                type="button"
+                onclick={() => { appSession.activeView = 'orders'; if ((ordersStore.orders.length === 0 || appSession.ordersStale) && !ordersStore.ordersLoading) ordersStore.loadOrders(); appSession.closeMobileSidebar(); }}
+                title="Control de Órdenes"
+                class={`w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-colors cursor-pointer ${
+                  appSession.activeView === 'orders'
+                    ? 'bg-[#0080FF] text-white font-semibold'
+                    : appSession.isDarkMode ? 'text-slate-300 hover:bg-white/[0.06] hover:text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+              </button>
+            {/if}
             {#if appSession.canViewTechMonitor}
               <button
                 type="button"
@@ -522,6 +553,7 @@
             {/if}
           {/if}
         </div>
+        {/if}
 
         <!-- 2B. CHECKLISTS E INSPECCIONES DE TÉCNICOS -->
         {#if appSession.canViewChecklists}

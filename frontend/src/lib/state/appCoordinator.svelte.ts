@@ -147,10 +147,12 @@ export class AppCoordinator {
       let refreshedBatchVersions: Record<string, number> = {};
 
       const tasks: Promise<any>[] = [
-        ordersStore.loadOrders(),
+        ...(appSession.canViewOrders ? [ordersStore.loadOrders()] : []),
         catalogsStore.loadTechnicians(),
         catalogsStore.loadStatuses(),
-        alertsStore.loadMctAlerts(),
+        ...(appSession.canViewOrders || appSession.canMoveOutOfEnse || appSession.canViewImport
+          ? [alertsStore.loadMctAlerts()]
+          : []),
       ];
       if (batchWatchIds.length > 0) {
         tasks.push(
@@ -469,12 +471,13 @@ export class AppCoordinator {
     const viewFromHash = parseHashView();
     if (viewFromHash && viewFromHash !== appSession.activeView) {
       if (!appSession.isViewAllowed(viewFromHash)) {
-        appSession.activeView = 'orders';
-        window.history.replaceState(null, '', '#orders');
+        const fallbackView = appSession.getFirstAllowedView();
+        appSession.activeView = fallbackView;
+        window.history.replaceState(null, '', `#${fallbackView}`);
         return;
       }
       appSession.activeView = viewFromHash;
-      if (viewFromHash === 'orders' && (ordersStore.orders.length === 0 || appSession.ordersStale)) {
+      if (viewFromHash === 'orders' && appSession.canViewOrders && (ordersStore.orders.length === 0 || appSession.ordersStale)) {
         void ordersStore.loadOrders();
       } else if (
         viewFromHash === 'dashboard' &&
@@ -528,7 +531,7 @@ export class AppCoordinator {
           appSession.applyUserThemePreferences(appSession.currentUser);
           importStore.reset();
           if (!appSession.isViewAllowed(appSession.activeView)) {
-            appSession.activeView = 'orders';
+            appSession.activeView = appSession.getFirstAllowedView();
           }
           if (!appSession.currentUser.must_change_password) {
             await this.loadSystemHealth();
@@ -561,6 +564,7 @@ export class AppCoordinator {
         const isCatalogsGovInitial =
           appSession.activeView === 'catalogs' && appSession.canViewGovernance;
         const loadsOrdersInPhase1 =
+          appSession.canViewOrders &&
           !(appSession.activeView === 'dashboard' && appSession.canViewDashboard) &&
           !(appSession.activeView === 'import' && (appSession.canViewImport || appSession.canMoveOutOfEnse)) &&
           !isCatalogsGovInitial;
@@ -579,7 +583,9 @@ export class AppCoordinator {
                     catalogsStore.loadSystems(),
                     catalogsStore.ensureGovernanceLoaded(),
                   ])
-                : ordersStore.loadOrders();
+                : appSession.canViewOrders
+                  ? ordersStore.loadOrders()
+                  : Promise.resolve();
 
         await Promise.allSettled([
           viewLoader,
@@ -591,12 +597,14 @@ export class AppCoordinator {
         ]);
 
         void Promise.allSettled([
-          ...(isCatalogsGovInitial ? [ordersStore.loadOrders()] : []),
+          ...(isCatalogsGovInitial && appSession.canViewOrders ? [ordersStore.loadOrders()] : []),
           catalogsStore.loadCompanies(),
           catalogsStore.loadMctDailyAvailability(catalogsStore.mctAvailabilityDate, 'strip'),
           catalogsStore.loadSlaSettings(),
           catalogsStore.loadPriorities(),
-          ...(loadsOrdersInPhase1 ? [] : [alertsStore.loadMctAlerts()]),
+          ...(!loadsOrdersInPhase1 && (appSession.canViewOrders || appSession.canMoveOutOfEnse || appSession.canViewImport)
+            ? [alertsStore.loadMctAlerts()]
+            : []),
           ...(isCatalogsGovInitial ? [] : [catalogsStore.loadSystems()]),
           catalogsStore.loadSubcategories(),
           ...(appSession.activeView === 'catalogs'
