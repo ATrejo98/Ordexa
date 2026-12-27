@@ -3,17 +3,34 @@ import assert from 'node:assert/strict';
 
 import {
   buildAnswerPayloadList,
+  buildChecklistDraftStorageKey,
   buildDefaultAnswersForTemplate,
+  clearChecklistDraftFromStorage,
   computeLiveChecklistScore,
+  getChecklistResultBadgeClasses,
+  getChecklistResultLabel,
+  isConcurrencyConflictStatus,
   isTemplateBase100Complete,
+  loadChecklistDraftFromStorage,
+  mergeDraftWithServerDetail,
+  saveChecklistDraftToStorage,
 } from '../src/lib/checklistScoring.ts';
+import { ApiHttpError, isIgnorableSessionOrAbortError } from '../src/lib/api.ts';
 import {
+  compressFieldImage,
   computeScaledDimensions,
   encodeWithQualityLadder,
   formatBytesCompact,
+  isImageProcessingAbortError,
+  revokeCompressedPreviewUrls,
   WEBP_COMPRESSION_SPEC,
 } from '../src/lib/imageCompression.ts';
-import type { ChecklistTemplateView } from '../src/lib/types.ts';
+import {
+  generateFieldVisibilityPngFiles,
+  isPngGenerationAbortError,
+  MAX_FIELD_VISIBILITY_PNG_PAGES,
+} from '../src/lib/fieldVisibilityPng.ts';
+import type { ChecklistInspectionDetail, ChecklistTemplateView } from '../src/lib/types.ts';
 
 function sampleTemplate(trackQuantities = false): ChecklistTemplateView {
   const now = '2026-12-23T00:00:00Z';
@@ -256,4 +273,251 @@ test('encodeWithQualityLadder prioritizes WebP, stops when within targetBytes, a
     fallbackCalls.map((c) => c.mime),
     ['image/webp', 'image/jpeg']
   );
+});
+
+test('imageCompression enforces input limits, cancellation signals, and URL cleanup', async () => {
+  const aborted = new AbortController();
+  aborted.abort('session_reset');
+
+  await assert.rejects(
+    () =>
+      encodeWithQualityLadder(
+        async () => new Blob([new Uint8Array(1024)], { type: 'image/webp' }),
+        { signal: aborted.signal }
+      ),
+    (err) => isImageProcessingAbortError(err)
+  );
+
+  // Aborta exactamente tras el primer intento sin continuar la escalera
+  const midCtrl = new AbortController();
+  let midCalls = 0;
+  await assert.rejects(
+    () =>
+      encodeWithQualityLadder(
+        async (mime) => {
+          midCalls += 1;
+          midCtrl.abort('cancelled');
+          return new Blob([new Uint8Array(500 * 1024)], { type: mime });
+        },
+        { signal: midCtrl.signal }
+      ),
+    (err) => isImageProcessingAbortError(err)
+  );
+  assert.equal(midCalls, 1);
+
+  const emptyFile = new File([], 'vacia.jpg', { type: 'image/jpeg' });
+  await assert.rejects(() => compressFieldImage(emptyFile), /está vacío/i);
+
+  const hugeMockFile = new File([new Uint8Array(1024)], 'giant.jpg', { type: 'image/jpeg' });
+  Object.defineProperty(hugeMockFile, 'size', { value: 30 * 1024 * 1024 });
+  await assert.rejects(() => compressFieldImage(hugeMockFile), /excede el máximo/i);
+
+  revokeCompressedPreviewUrls([{ previewUrl: null }, { previewUrl: '' }]);
+});
+
+test('fieldVisibilityPng respects AbortSignal cleanly before allocating canvases', async () => {
+  assert.equal(MAX_FIELD_VISIBILITY_PNG_PAGES, 25);
+  const ctrl = new AbortController();
+  ctrl.abort('logout');
+  await assert.rejects(
+    () =>
+      generateFieldVisibilityPngFiles({
+        appName: 'ORDEXA',
+        brandSubtitle: 'Test',
+        filtersLabel: 'Todas',
+        generatedAtLabel: '2026-12-26',
+        mode: 'flat',
+        orders: [],
+        totalOrders: 0,
+        totalTechnicians: 0,
+        totalCompanies: 0,
+        signal: ctrl.signal,
+      }),
+    (err) => isPngGenerationAbortError(err)
+  );
+});
+
+test('checklist draft storage isolates users, recovers unsaved edits across 409/428 conflicts, and clears after restore/logout', () => {
+  assert.equal(isConcurrencyConflictStatus(409), true);
+  assert.equal(isConcurrencyConflictStatus(428), true);
+  assert.equal(isConcurrencyConflictStatus(400), false);
+  assert.equal(isIgnorableSessionOrAbortError(new ApiHttpError(0, 'aborted', { isAborted: true })), true);
+  assert.equal(isIgnorableSessionOrAbortError(new ApiHttpError(409, 'conflict')), false);
+
+  const mem = new Map<string, string>();
+  const mockStorage: Storage = {
+    get length() {
+      return mem.size;
+    },
+    clear() {
+      mem.clear();
+    },
+    getItem(k: string) {
+      return mem.get(k) ?? null;
+    },
+    key(i: number) {
+      return Array.from(mem.keys())[i] ?? null;
+    },
+    removeItem(k: string) {
+      mem.delete(k);
+    },
+    setItem(k: string, v: string) {
+      mem.set(k, v);
+    },
+  };
+  mockStorage.setItem('unrelated_ui_pref', 'preserve-me');
+
+  const tpl = sampleTemplate(true);
+  saveChecklistDraftToStorage(mockStorage, {
+    version: 1,
+    userId: 'user-a',
+    inspectionId: 'insp-1',
+    savedAt: 1000,
+    vehiclePlate: 'HAA-9090',
+    generalNotes: 'Nota local no guardada aún',
+    selectedAssistantIds: ['aux-1'],
+    removedAttachmentIds: ['att-keep', 'att-deleted-remotely'],
+    existingAttachmentItemOverrides: {
+      'att-keep': 'item-1',
+      'att-deleted-remotely': 'item-2',
+    },
+    answersByItem: {
+      'item-1': { state: 'fail', note: 'Casco rajado', actualQuantity: 0 },
+      'item-2': { state: 'minor', note: 'Leve desgaste', actualQuantity: 2 },
+      'item-3': { state: 'pass', note: '', actualQuantity: 1 },
+    },
+  });
+
+  // User B must never read User A's draft
+  assert.equal(loadChecklistDraftFromStorage(mockStorage, 'user-b', 'insp-1'), null);
+  const loadedA = loadChecklistDraftFromStorage(mockStorage, 'user-a', 'insp-1');
+  assert.ok(loadedA);
+  assert.equal(loadedA?.vehiclePlate, 'HAA-9090');
+
+  // Simulate 409 server detail update: att-deleted-remotely already deleted on server
+  const serverDetail: ChecklistInspectionDetail = {
+    inspection: {
+      id: 'insp-1',
+      version: 3,
+      template_id: tpl.id,
+      audit_type_id: tpl.audit_type_id,
+      template_name: tpl.name,
+      template_category_tag: tpl.category_tag,
+      audit_type_color: tpl.audit_type_color,
+      technician_id: 'tech-1',
+      technician_name: 'Técnico Demo',
+      technician_crew_role: 'LIDER',
+      contractor_name: null,
+      base_id: 'base-1',
+      base_name: 'SPS',
+      inspector_id: 'user-a',
+      inspector_name: 'Auditor A',
+      inspection_date: '2026-12-26',
+      vehicle_plate: 'OLD-PLATE',
+      general_notes: 'Vieja nota',
+      score_pct: 100,
+      earned_points: 200,
+      max_points: 200,
+      pass_score_snapshot: 85,
+      track_quantities: true,
+      allow_assistants: true,
+      result_status: 'APROBADO',
+      workflow_status: 'REABIERTA',
+      started_at: '2026-12-26T10:00:00Z',
+      concluded_at: null,
+      critical_failures_count: 0,
+      attachments_count: 1,
+      required_photos_count: 1,
+      covered_required_photos_count: 1,
+      reopen_request_status: null,
+      reopen_requested_by_name: null,
+      reopen_requested_at: null,
+      reopen_request_reason: null,
+      reopen_reviewed_by_name: null,
+      reopen_reviewed_at: null,
+      reopen_review_note: null,
+      assistants_count: 0,
+      created_at: '2026-12-26T10:00:00Z',
+      updated_at: '2026-12-26T10:05:00Z',
+    },
+    answers: [
+      {
+        id: 'ans-1',
+        inspection_id: 'insp-1',
+        item_id: 'item-1',
+        category_name: 'EPP',
+        item_label: 'Casco dieléctrico',
+        points_possible: 60,
+        expected_quantity: 1,
+        actual_quantity: 1,
+        is_critical: true,
+        require_photo: true,
+        state: 'pass',
+        points_earned: 60,
+        note: null,
+        sort_order: 10,
+      },
+      {
+        id: 'ans-2',
+        inspection_id: 'insp-1',
+        item_id: 'item-2',
+        category_name: 'EPP',
+        item_label: 'Guantes',
+        points_possible: 40,
+        expected_quantity: 2,
+        actual_quantity: 2,
+        is_critical: false,
+        require_photo: false,
+        state: 'pass',
+        points_earned: 40,
+        note: null,
+        sort_order: 20,
+      },
+    ],
+    attachments: [
+      {
+        id: 'att-keep',
+        inspection_id: 'insp-1',
+        item_id: 'item-1',
+        caption: null,
+        mime_type: 'image/webp',
+        file_size_bytes: 1200,
+        original_size_bytes: 9000,
+        width: 800,
+        height: 600,
+        created_at: '2026-12-26T10:01:00Z',
+        preview_url: '/api/checklists/attachments/att-keep',
+      },
+    ],
+    assistants: [],
+    category_scores: [],
+    logs: [],
+  };
+
+  const merged = mergeDraftWithServerDetail(loadedA!, serverDetail);
+  assert.equal(merged.vehiclePlate, 'HAA-9090');
+  assert.equal(merged.generalNotes, 'Nota local no guardada aún');
+  assert.deepEqual(merged.selectedAssistantIds, ['aux-1']);
+  assert.deepEqual(merged.removedAttachmentIds, ['att-keep']);
+  assert.deepEqual(merged.existingAttachmentItemOverrides, { 'att-keep': 'item-1' });
+  assert.equal(merged.answersByItem['item-1'].state, 'fail');
+  assert.equal(merged.answersByItem['item-2'].state, 'minor');
+
+  // Targeted clear removes one inspection, full clear wipes all drafts post-restore
+  saveChecklistDraftToStorage(mockStorage, {
+    ...loadedA!,
+    inspectionId: 'insp-2',
+  });
+  clearChecklistDraftFromStorage(mockStorage, 'user-a', 'insp-1');
+  assert.equal(mockStorage.getItem(buildChecklistDraftStorageKey('user-a', 'insp-1')), null);
+  assert.ok(loadChecklistDraftFromStorage(mockStorage, 'user-a', 'insp-2'));
+
+  clearChecklistDraftFromStorage(mockStorage);
+  assert.equal(loadChecklistDraftFromStorage(mockStorage, 'user-a', 'insp-2'), null);
+  assert.equal(mockStorage.getItem('unrelated_ui_pref'), 'preserve-me');
+
+  assert.equal(getChecklistResultLabel('APROBADO_OBS'), 'APROBADO C/ OBS.');
+  assert.equal(getChecklistResultLabel('REPROBADO_CRITICO'), 'REPROBADO · CRÍTICO');
+  assert.match(getChecklistResultBadgeClasses('APROBADO', true), /emerald-300/);
+  assert.match(getChecklistResultBadgeClasses('BAJO_META', false), /amber-800/);
 });

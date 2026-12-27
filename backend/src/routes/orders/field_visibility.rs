@@ -11,7 +11,9 @@ use rust_xlsxwriter::{
 };
 use sqlx::PgPool;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{atomic::AtomicBool, Arc, LazyLock};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::{require_perm, AuthenticatedUser};
@@ -22,10 +24,24 @@ use crate::models::{
 use crate::routes::filters::{
     build_base_clause, build_upper_text_list_clause, normalize_filter_mode, parse_csv_items,
 };
-use crate::services::export_security::sanitize_spreadsheet_cell;
+use crate::services::export_security::{
+    acquire_export_permit, check_export_not_cancelled, check_export_not_cancelled_http,
+    map_blocking_export_result, sanitize_spreadsheet_cell, ExportCancelGuard,
+};
 
 const MAX_FIELD_VISIBILITY_ROWS: i64 = 2500;
+const FIELD_VISIBILITY_EXPORT_BATCH_SIZE: i64 = 2500;
+const MAX_FIELD_VISIBILITY_EXPORT_ROWS: usize = 50_000;
 const PROP_COMPANY_TOKEN: &str = "PROPIA";
+
+static FIELD_VIS_EXCEL_EXPORT_SEMAPHORE: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(3)));
+
+#[derive(Clone, Copy)]
+enum FieldVisibilityLoadMode<'a> {
+    UiPreview,
+    ExcelExport { cancel_flag: &'a AtomicBool },
+}
 
 #[derive(sqlx::FromRow, Clone, Debug)]
 struct OrderTypeMetaSqlRow {
@@ -129,12 +145,17 @@ async fn load_field_visibility_dataset(
     pool: &PgPool,
     auth_user: &AuthenticatedUser,
     params: &FieldVisibilityQueryParams,
+    mode: FieldVisibilityLoadMode<'_>,
 ) -> Result<FieldVisibilityResponse, (StatusCode, String)> {
     require_perm(
         auth_user,
         "can_view_field_visibility",
         "No tienes permiso para acceder al submódulo de Visibilidad en Campo.",
     )?;
+
+    if let FieldVisibilityLoadMode::ExcelExport { cancel_flag } = mode {
+        check_export_not_cancelled_http(cancel_flag)?;
+    }
 
     let mut tx = pool
         .begin()
@@ -307,9 +328,7 @@ async fn load_field_visibility_dataset(
         String::new()
     };
 
-    let limit_ph = binds.push_i64(MAX_FIELD_VISIBILITY_ROWS);
-
-    let query_str = format!(
+    let query_prefix = format!(
         r#"
         SELECT
             wo.id,
@@ -372,23 +391,111 @@ async fn load_field_visibility_dataset(
           {system_clause}
           {sched_clause}
           {search_clause}
-        ORDER BY
-            COALESCE(c.name, 'Empresa Propia') ASC,
-            t.full_name ASC,
-            wo.scheduled_date ASC NULLS LAST,
-            wo.order_date ASC,
-            wo.sequential ASC
-        LIMIT {limit_ph}
         "#
     );
 
-    let mut rows: Vec<FieldVisibilityOrderRow> = crate::db::apply_dyn_binds_as(
-        sqlx::query_as::<_, FieldVisibilityOrderRow>(&query_str),
-        binds.values(),
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| crate::errors::db_err("field_visibility query", e))?;
+    let mut rows: Vec<FieldVisibilityOrderRow> = match mode {
+        FieldVisibilityLoadMode::UiPreview => {
+            let mut ui_binds = binds;
+            let limit_ph = ui_binds.push_i64(MAX_FIELD_VISIBILITY_ROWS);
+            let query_str = format!(
+                r#"
+                {query_prefix}
+                ORDER BY
+                    COALESCE(c.name, 'Empresa Propia') ASC,
+                    t.full_name ASC,
+                    wo.scheduled_date ASC NULLS LAST,
+                    wo.order_date ASC,
+                    wo.sequential ASC,
+                    wo.id ASC
+                LIMIT {limit_ph}
+                "#
+            );
+            crate::db::apply_dyn_binds_as(
+                sqlx::query_as::<_, FieldVisibilityOrderRow>(&query_str),
+                ui_binds.values(),
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| crate::errors::db_err("field_visibility query", e))?
+        }
+        FieldVisibilityLoadMode::ExcelExport { cancel_flag } => {
+            let infinity_date = chrono::NaiveDate::from_ymd_opt(9999, 12, 31)
+                .unwrap_or(chrono::NaiveDate::MAX);
+            type FvCursor = (String, String, chrono::NaiveDate, chrono::NaiveDate, String, Uuid);
+            let mut cursor: Option<FvCursor> = None;
+            let mut acc_rows: Vec<FieldVisibilityOrderRow> = Vec::new();
+
+            loop {
+                check_export_not_cancelled_http(cancel_flag)?;
+                let mut batch_binds = binds.clone();
+                let keyset_clause = if let Some((k_comp, k_tech, k_sdate, k_odate, k_seq, k_id)) = cursor {
+                    let p1 = batch_binds.push_text(k_comp);
+                    let p2 = batch_binds.push_text(k_tech);
+                    let p3 = batch_binds.push_date(k_sdate);
+                    let p4 = batch_binds.push_date(k_odate);
+                    let p5 = batch_binds.push_text(k_seq);
+                    let p6 = batch_binds.push_uuid(k_id);
+                    format!(
+                        "AND (COALESCE(c.name, 'Empresa Propia')::text, t.full_name::text, COALESCE(wo.scheduled_date, DATE '9999-12-31'), wo.order_date, COALESCE(wo.sequential, '')::text, wo.id) > ({p1}::text, {p2}::text, {p3}::date, {p4}::date, {p5}::text, {p6}::uuid)"
+                    )
+                } else {
+                    String::new()
+                };
+                let limit_ph = batch_binds.push_i64(FIELD_VISIBILITY_EXPORT_BATCH_SIZE);
+                let batch_sql = format!(
+                    r#"
+                    {query_prefix}
+                    {keyset_clause}
+                    ORDER BY
+                        COALESCE(c.name, 'Empresa Propia')::text ASC,
+                        t.full_name::text ASC,
+                        COALESCE(wo.scheduled_date, DATE '9999-12-31') ASC,
+                        wo.order_date ASC,
+                        COALESCE(wo.sequential, '')::text ASC,
+                        wo.id ASC
+                    LIMIT {limit_ph}
+                    "#
+                );
+                let batch: Vec<FieldVisibilityOrderRow> = crate::db::apply_dyn_binds_as(
+                    sqlx::query_as::<_, FieldVisibilityOrderRow>(&batch_sql),
+                    batch_binds.values(),
+                )
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(|e| crate::errors::db_err("field_visibility export batch", e))?;
+
+                let batch_len = batch.len();
+                if batch_len == 0 {
+                    break;
+                }
+                if acc_rows.len() + batch_len > MAX_FIELD_VISIBILITY_EXPORT_ROWS {
+                    return Err((
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        format!(
+                            "La exportación de Visibilidad en Campo supera el máximo permitido de {} órdenes por libro Excel. Filtra por empresa, base o técnico.",
+                            MAX_FIELD_VISIBILITY_EXPORT_ROWS
+                        ),
+                    ));
+                }
+                cursor = batch.last().map(|r| {
+                    (
+                        r.contractor_name.clone(),
+                        r.scheduled_technician_name.clone(),
+                        r.scheduled_date.unwrap_or(infinity_date),
+                        r.order_date,
+                        r.sequential.clone().unwrap_or_default(),
+                        r.id,
+                    )
+                });
+                acc_rows.extend(batch);
+                if (batch_len as i64) < FIELD_VISIBILITY_EXPORT_BATCH_SIZE {
+                    break;
+                }
+            }
+            acc_rows
+        }
+    };
 
     tx.commit()
         .await
@@ -532,7 +639,13 @@ pub async fn get_field_visibility(
     Query(params): Query<FieldVisibilityQueryParams>,
 ) -> Result<Json<FieldVisibilityResponse>, (StatusCode, String)> {
     let pool = crate::db::require_pool(&pool)?;
-    let resp = load_field_visibility_dataset(pool.as_ref(), &auth_user, &params).await?;
+    let resp = load_field_visibility_dataset(
+        pool.as_ref(),
+        &auth_user,
+        &params,
+        FieldVisibilityLoadMode::UiPreview,
+    )
+    .await?;
     Ok(Json(resp))
 }
 
@@ -643,11 +756,22 @@ fn format_generation_timestamp(
     )
 }
 
+#[cfg(test)]
 fn render_field_visibility_workbook(
     data: &FieldVisibilityResponse,
     filters_label: &str,
     tz_offset_minutes: Option<i32>,
 ) -> Result<Vec<u8>, String> {
+    render_field_visibility_workbook_owned(data.clone(), filters_label, tz_offset_minutes, &AtomicBool::new(false))
+}
+
+fn render_field_visibility_workbook_owned(
+    mut data: FieldVisibilityResponse,
+    filters_label: &str,
+    tz_offset_minutes: Option<i32>,
+    cancel_flag: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    check_export_not_cancelled(cancel_flag)?;
     let mut wb = Workbook::new();
 
     let font = "Calibri";
@@ -780,6 +904,9 @@ fn render_field_visibility_workbook(
             cur += 1;
         } else {
             for (idx, r) in data.orders.iter().enumerate() {
+                if idx & 255 == 0 {
+                    check_export_not_cancelled(cancel_flag)?;
+                }
                 let _ = sheet.set_row_height(cur, 17);
                 sheet
                     .write_number_with_format(cur, 0, (idx + 1) as f64, &cell_center)
@@ -919,6 +1046,17 @@ fn render_field_visibility_workbook(
         }
     }
 
+    // Calcular tipos por técnico antes de liberar el vector completo de órdenes
+    let mut tech_types: HashMap<Uuid, BTreeSet<String>> = HashMap::new();
+    for o in &data.orders {
+        tech_types
+            .entry(o.scheduled_technician_id)
+            .or_default()
+            .insert(o.order_type.clone());
+    }
+    data.orders = Vec::new();
+    check_export_not_cancelled(cancel_flag)?;
+
     // HOJA 2: RESUMEN POR EMPRESA Y TÉCNICO
     {
         let sheet = wb.add_worksheet();
@@ -1036,14 +1174,6 @@ fn render_field_visibility_workbook(
             }
             cur_t += 1;
         } else {
-            // Calcular tipos por técnico para facilitar lectura rápida
-            let mut tech_types: HashMap<Uuid, BTreeSet<String>> = HashMap::new();
-            for o in &data.orders {
-                tech_types
-                    .entry(o.scheduled_technician_id)
-                    .or_default()
-                    .insert(o.order_type.clone());
-            }
             for tech in &data.technicians_summary {
                 let _ = sheet.set_row_height(cur_t, 17);
                 let types_str = tech_types
@@ -1151,6 +1281,12 @@ fn render_field_visibility_workbook(
         let _ = sheet.set_column_width(4, 34.0);
     }
 
+    data.companies_summary = Vec::new();
+    data.technicians_summary = Vec::new();
+    data.order_types_summary = Vec::new();
+    drop(tech_types);
+
+    check_export_not_cancelled(cancel_flag)?;
     wb.save_to_buffer()
         .map_err(|e| format!("excel save_to_buffer: {e}"))
 }
@@ -1171,27 +1307,36 @@ pub async fn export_field_visibility_excel(
         "La descarga de Visibilidad en Campo requiere autorización desde los niveles de Gobernanza.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
-    let data = load_field_visibility_dataset(pool.as_ref(), &auth_user, &params).await?;
+    let _permit = acquire_export_permit(
+        &FIELD_VIS_EXCEL_EXPORT_SEMAPHORE,
+        Duration::from_secs(4),
+        "Visibilidad en Campo",
+    )
+    .await?;
+    let (mut cancel_guard, cancel_flag) = ExportCancelGuard::new();
+
+    let data = load_field_visibility_dataset(
+        pool.as_ref(),
+        &auth_user,
+        &params,
+        FieldVisibilityLoadMode::ExcelExport {
+            cancel_flag: &cancel_flag,
+        },
+    )
+    .await?;
     let filters_label = describe_visibility_filters(&params);
     let tz_offset = params.tz_offset_minutes;
     let (_, date_slug) = format_generation_timestamp(data.generated_at, tz_offset);
 
-    let bytes = tokio::task::spawn_blocking(move || {
-        render_field_visibility_workbook(&data, &filters_label, tz_offset)
-    })
-    .await
-    .map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error interno al preparar hilo Excel: {e}"),
-        )
-    })?
-    .map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("No fue posible generar el Excel de Visibilidad en Campo: {e}"),
-        )
-    })?;
+    let cancel_blocking = cancel_flag.clone();
+    let bytes = map_blocking_export_result(
+        tokio::task::spawn_blocking(move || {
+            render_field_visibility_workbook_owned(data, &filters_label, tz_offset, &cancel_blocking)
+        })
+        .await,
+        "No fue posible generar el Excel de Visibilidad en Campo",
+    )?;
+    cancel_guard.mark_completed();
 
     let filename = format!("ordexa_visibilidad_campo_{date_slug}.xlsx");
     let content_disp = format!("attachment; filename=\"{filename}\"");
@@ -1254,6 +1399,7 @@ mod tests {
             allowed_system_codes: vec![],
             must_change_password: false,
             permissions: crate::auth::normalized_permissions(rank, &override_json),
+            resolved_flags: None,
         }
     }
 

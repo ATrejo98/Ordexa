@@ -97,6 +97,9 @@ REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.system_activity_logs FROM jantra
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.work_order_logs FROM jantrar_app;
 DO $$
 BEGIN
+    IF to_regclass('public.checklist_inspection_logs') IS NOT NULL THEN
+        REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.checklist_inspection_logs FROM jantrar_app;
+    END IF;
     IF to_regclass('public._sqlx_migrations') IS NOT NULL THEN
         REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public._sqlx_migrations FROM jantrar_app;
     END IF;

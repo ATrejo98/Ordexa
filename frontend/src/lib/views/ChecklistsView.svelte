@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import LazyView from '../LazyView.svelte';
   import SearchableTechSelect from '../SearchableTechSelect.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
@@ -7,6 +8,8 @@
   import PaginationBar from '../components/PaginationBar.svelte';
   import SingleFilterDropdown, { type SingleFilterOption } from '../SingleFilterDropdown.svelte';
   import {
+    getChecklistResultBadgeClasses,
+    getChecklistResultLabel,
     isTemplateBase100Complete,
     type LiveAnswerDraft,
   } from '../checklistScoring';
@@ -18,8 +21,9 @@
   import { catalogsStore } from '../state/catalogsStore.svelte';
   import { checklistsStore } from '../state/checklistsStore.svelte';
   import type { ChecklistAnswerState } from '../types';
-  import ChecklistConfigTab from './ChecklistConfigTab.svelte';
-  import ChecklistDetailModal from './ChecklistDetailModal.svelte';
+
+  const loadChecklistConfigTab = () => import('./ChecklistConfigTab.svelte');
+  const loadChecklistDetailModal = () => import('./ChecklistDetailModal.svelte');
 
   type HistoryInnerTab = 'list' | 'ranking';
   let historyInnerTab = $state<HistoryInnerTab>('list');
@@ -30,6 +34,19 @@
   let collapsedCats = $state<Record<string, boolean>>({});
   let showCategoryBreakdown = $state<boolean>(false);
   let showSidebarFullGallery = $state<boolean>(false);
+  let lastSessionGen = appSession.sessionGeneration;
+
+  $effect(() => {
+    const gen = appSession.sessionGeneration;
+    if (gen !== lastSessionGen) {
+      lastSessionGen = gen;
+      collapsedCats = {};
+      showCategoryBreakdown = false;
+      showSidebarFullGallery = false;
+      activePhotoTargetItemId = '';
+      historyInnerTab = 'list';
+    }
+  });
 
   function toggleCategoryCollapse(catId: string) {
     collapsedCats = { ...collapsedCats, [catId]: !collapsedCats[catId] };
@@ -212,6 +229,7 @@
   });
 
   $effect(() => {
+    if (checklistsStore.isSessionUnlocked) return;
     if (
       filteredTechs.length > 0 &&
       !filteredTechs.some((t) => t.id === checklistsStore.selectedTechId)
@@ -221,6 +239,7 @@
   });
 
   $effect(() => {
+    if (checklistsStore.isSessionUnlocked) return;
     if (selectedTech && selectedTech.base_id) {
       checklistsStore.selectedBaseId = selectedTech.base_id;
     } else if (scopedBases.length === 1) {
@@ -264,51 +283,14 @@
 
   async function handleFileSelection(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
-    if (input.files && input.files.length > 0) {
-      const targetId = activePhotoTargetItemId;
-      activePhotoTargetItemId = '';
-      await checklistsStore.addFieldPhotos(input.files, targetId);
+    if (!input.files || input.files.length === 0) return;
+    const files = Array.from(input.files);
+    const targetId = activePhotoTargetItemId;
+    activePhotoTargetItemId = '';
+    try {
+      await checklistsStore.addFieldPhotos(files, targetId);
+    } finally {
       input.value = '';
-    }
-  }
-
-  function statusBadgeClasses(status: string): string {
-    switch (status) {
-      case 'APROBADO':
-        return appSession.isDarkMode
-          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-          : 'bg-emerald-50 text-emerald-700 border-emerald-300';
-      case 'APROBADO_OBS':
-        return appSession.isDarkMode
-          ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
-          : 'bg-sky-50 text-sky-700 border-sky-300';
-      case 'BAJO_META':
-        return appSession.isDarkMode
-          ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-          : 'bg-amber-50 text-amber-800 border-amber-300';
-      case 'REPROBADO_CRITICO':
-        return appSession.isDarkMode
-          ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-          : 'bg-rose-50 text-rose-700 border-rose-300';
-      default:
-        return appSession.isDarkMode
-          ? 'bg-slate-800 text-slate-300 border-slate-700'
-          : 'bg-slate-100 text-slate-700 border-slate-300';
-    }
-  }
-
-  function statusLabel(status: string): string {
-    switch (status) {
-      case 'APROBADO':
-        return 'APROBADO';
-      case 'APROBADO_OBS':
-        return 'APROBADO C/ OBS.';
-      case 'BAJO_META':
-        return 'BAJO META';
-      case 'REPROBADO_CRITICO':
-        return 'REPROBADO · CRÍTICO';
-      default:
-        return status;
     }
   }
 
@@ -560,6 +542,7 @@
                 type="text"
                 maxlength={80}
                 bind:value={checklistsStore.vehiclePlate}
+                oninput={() => checklistsStore.persistActiveDraft()}
                 placeholder="Opcional"
                 class={`w-full sm:w-36 rounded-lg border px-2 py-1 text-xs ${
                   appSession.isDarkMode
@@ -689,8 +672,8 @@
             <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Global (Prom. Categorías)
             </span>
-            <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadgeClasses(liveScore.status)}`}>
-              {statusLabel(liveScore.status)}
+            <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getChecklistResultBadgeClasses(liveScore.status, appSession.isDarkMode)}`}>
+              {getChecklistResultLabel(liveScore.status)}
             </span>
           </div>
 
@@ -1343,6 +1326,7 @@
               disabled={!unlocked}
               maxlength={1500}
               bind:value={checklistsStore.generalNotes}
+              oninput={() => checklistsStore.persistActiveDraft()}
               placeholder="Ej. Supervisión en campo; técnico con maletín y EPP en orden..."
               class={`w-full rounded-lg border p-2.5 sm:p-2 text-xs ${
                 appSession.isDarkMode
@@ -1862,8 +1846,8 @@
                 </div>
                 <div class="flex flex-row sm:flex-col flex-wrap items-center sm:items-end gap-1.5 sm:gap-1 shrink-0">
                   {#if row.workflow_status === 'FINALIZADA'}
-                    <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadgeClasses(row.result_status)}`}>
-                      {row.score_pct}% · {statusLabel(row.result_status)}
+                    <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getChecklistResultBadgeClasses(row.result_status, appSession.isDarkMode)}`}>
+                      {row.score_pct}% · {getChecklistResultLabel(row.result_status)}
                     </span>
                   {/if}
                   {#if wfChip}
@@ -1966,8 +1950,8 @@
                     <td class="py-1.5 px-2.5 whitespace-nowrap">
                       <div class="inline-flex items-center gap-1">
                         {#if row.workflow_status === 'FINALIZADA'}
-                          <span class={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusBadgeClasses(row.result_status)}`}>
-                            {statusLabel(row.result_status)}
+                          <span class={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${getChecklistResultBadgeClasses(row.result_status, appSession.isDarkMode)}`}>
+                            {getChecklistResultLabel(row.result_status)}
                           </span>
                         {/if}
                         {#if wfChip}
@@ -2100,8 +2084,24 @@
 
   <!-- SUBMÓDULO 3: CONFIGURACIÓN DE PLANTILLAS Y PUNTAJES -->
   {#if appSession.checklistSubtab === 'config' && appSession.canManageChecklistTemplates}
-    <ChecklistConfigTab />
+    <LazyView
+      chunkKey="checklist-config"
+      loader={loadChecklistConfigTab}
+      label="Configuración de Plantillas"
+      isDarkMode={appSession.isDarkMode}
+      sessionGeneration={appSession.sessionGeneration}
+      compact={true}
+    />
   {/if}
 </div>
 
-<ChecklistDetailModal />
+{#if checklistsStore.selectedDetail || checklistsStore.lightboxAttachment}
+  <LazyView
+    chunkKey="checklist-detail-modal"
+    loader={loadChecklistDetailModal}
+    label="Detalle de Inspección"
+    isDarkMode={appSession.isDarkMode}
+    sessionGeneration={appSession.sessionGeneration}
+    compact={true}
+  />
+{/if}

@@ -10,6 +10,7 @@ import {
   deleteOrder,
   fetchOrderById,
   fetchOrderLogs,
+  fetchOrderLogsSummary,
   fetchOrders,
   fetchOrderVersions,
   isIgnorableSessionOrAbortError,
@@ -29,6 +30,7 @@ import {
 import type {
   ContractorQuotaGroup,
   MctTrackingStatus,
+  OrderLogsSummary,
   OrderTab,
   SystemActivityLogItem,
   TechnicianDailyAvailability,
@@ -253,6 +255,7 @@ export class OrdersStore {
   detailDrawerTab = $state<'overview' | 'history'>('overview');
   orderHistoryFilter = $state<'ALL' | 'TECH' | 'IMPORT' | 'NOTES' | 'OUTSIDE'>('ALL');
   orderLogs = $state<WorkOrderLog[]>([]);
+  orderLogsSummary = $state<OrderLogsSummary | null>(null);
   logsLoading = $state<boolean>(false);
   isClientDetailsOpen = $state<boolean>(false);
   isServiceDetailsOpen = $state<boolean>(false);
@@ -457,6 +460,7 @@ export class OrdersStore {
     this.batchSourceOrders = null;
     this.detailedOrder = null;
     this.orderLogs = [];
+    this.orderLogsSummary = null;
     this.resetDrawerDispatchFields();
     this.pendingAssignment = null;
     this.rescheduleOrder = null;
@@ -1059,7 +1063,12 @@ export class OrdersStore {
           ? { ...o, priority_level: level, version: nextVer }
           : o
       );
-      this.orderLogs = await fetchOrderLogs(this.detailedOrder.id);
+      if (appSession.canViewOrders) {
+        this.orderLogs = await fetchOrderLogs(this.detailedOrder.id);
+        this.orderLogsSummary = null;
+      } else {
+        this.orderLogs = [];
+      }
       emitDomainEvent('mctAlerts:reload');
       void this.loadOrders().then(() => {
         if (this.detailedOrder) {
@@ -2096,7 +2105,7 @@ export class OrdersStore {
   ): Promise<void> => {
     appSession.clearConflictReview('drawer');
     this.detailedOrder = order;
-    this.detailDrawerTab = initialTab;
+    this.detailDrawerTab = appSession.canViewOrders ? initialTab : 'overview';
     this.orderHistoryFilter = 'ALL';
     this.isClientDetailsOpen = false;
     this.isServiceDetailsOpen = false;
@@ -2108,12 +2117,19 @@ export class OrdersStore {
     this.drawerRouteMctStatusId = '';
     this.resetDrawerDispatchFields();
     catalogsStore.drawerModalAvailability = [];
+    this.orderLogs = [];
+    this.orderLogsSummary = null;
     this.logsLoading = true;
     try {
-      this.orderLogs = await fetchOrderLogs(order.id);
+      if (appSession.canViewOrders) {
+        this.orderLogs = await fetchOrderLogs(order.id);
+      } else {
+        this.orderLogsSummary = await fetchOrderLogsSummary(order.id);
+      }
     } catch (e) {
       console.error(e);
       this.orderLogs = [];
+      this.orderLogsSummary = null;
     } finally {
       this.logsLoading = false;
     }
@@ -2198,7 +2214,7 @@ export class OrdersStore {
     }
 
     if (target) {
-      await this.openOrderDetail(target, 'history');
+      await this.openOrderDetail(target, appSession.canViewOrders ? 'history' : 'overview');
     } else {
       appSession.showNotification(
         'Esta orden fue eliminada o no pertenece a tus bases y sistemas asignados.',
@@ -2240,6 +2256,7 @@ export class OrdersStore {
     this.detailDrawerTab = 'overview';
     this.orderHistoryFilter = 'ALL';
     this.orderLogs = [];
+    this.orderLogsSummary = null;
     this.resetDrawerDispatchFields();
     catalogsStore.drawerModalAvailability = [];
   };
@@ -2352,7 +2369,10 @@ export class OrdersStore {
       this.drawerRouteMctStatusId = '';
       this.resetDrawerDispatchFields();
       appSession.clearConflictReview('drawer');
-      this.orderLogs = await fetchOrderLogs(this.detailedOrder.id);
+      if (appSession.canViewOrders) {
+        this.orderLogs = await fetchOrderLogs(this.detailedOrder.id);
+        this.orderLogsSummary = null;
+      }
       await catalogsStore.loadTechnicians();
       await this.loadOrders();
       await catalogsStore.loadStatuses();

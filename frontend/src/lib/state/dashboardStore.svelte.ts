@@ -931,6 +931,14 @@ export class DashboardStore {
     orderType: string,
     existingNotes?: string | null
   ): void => {
+    if (!appSession.canAuditWarranties) {
+      appSession.showNotification(
+        'Modo solo lectura: se requiere Control de Órdenes en "Ver y gestionar" y permiso para clasificar garantías.',
+        'warning',
+        'Permiso requerido'
+      );
+      return;
+    }
     if (auditStatus === 'SIN_REVISAR' || auditStatus === 'DESCARTADA_SOSPECHA') {
       void this.commitWarrantyAudit(orderId, auditStatus, null);
       return;
@@ -969,6 +977,14 @@ export class DashboardStore {
     auditStatus: WarrantyAuditStatus,
     notes?: string | null
   ): Promise<void> => {
+    if (!appSession.canAuditWarranties) {
+      appSession.showNotification(
+        'Modo solo lectura: no tienes autorización para modificar auditorías de garantías.',
+        'warning',
+        'Permiso requerido'
+      );
+      return;
+    }
     this.updatingWarrantyOrderId = orderId;
     try {
       const expectedVer = appSession.findOrderVersion(orderId);

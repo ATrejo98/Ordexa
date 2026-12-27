@@ -347,3 +347,203 @@ export function buildTemplateViewFromDetail(detail: ChecklistInspectionDetail): 
     updated_at: insp.created_at,
   };
 }
+
+export const CHECKLIST_DRAFT_STORAGE_PREFIX = 'ordexa_chk_draft_';
+
+export interface ChecklistLocalDraftSnapshot {
+  version: 1;
+  userId: string;
+  inspectionId: string;
+  savedAt: number;
+  vehiclePlate: string;
+  generalNotes: string;
+  selectedAssistantIds: string[];
+  removedAttachmentIds: string[];
+  existingAttachmentItemOverrides: Record<string, string>;
+  answersByItem: Record<string, LiveAnswerDraft>;
+}
+
+export function isConcurrencyConflictStatus(status: number | undefined | null): boolean {
+  return status === 409 || status === 428;
+}
+
+export function buildChecklistDraftStorageKey(userId: string, inspectionId: string): string {
+  return `${CHECKLIST_DRAFT_STORAGE_PREFIX}${userId}_${inspectionId}`;
+}
+
+export function saveChecklistDraftToStorage(
+  storage: Pick<Storage, 'setItem'> | null | undefined,
+  snapshot: ChecklistLocalDraftSnapshot
+): void {
+  if (!storage || !snapshot.userId || !snapshot.inspectionId) return;
+  try {
+    storage.setItem(
+      buildChecklistDraftStorageKey(snapshot.userId, snapshot.inspectionId),
+      JSON.stringify(snapshot)
+    );
+  } catch {
+    // ignorar errores de cuota/almacenamiento
+  }
+}
+
+export function loadChecklistDraftFromStorage(
+  storage: Pick<Storage, 'getItem'> | null | undefined,
+  userId: string,
+  inspectionId: string
+): ChecklistLocalDraftSnapshot | null {
+  if (!storage || !userId || !inspectionId) return null;
+  try {
+    const raw = storage.getItem(buildChecklistDraftStorageKey(userId, inspectionId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ChecklistLocalDraftSnapshot>;
+    if (
+      parsed?.version !== 1 ||
+      parsed.userId !== userId ||
+      parsed.inspectionId !== inspectionId ||
+      typeof parsed.answersByItem !== 'object' ||
+      parsed.answersByItem === null
+    ) {
+      return null;
+    }
+    return {
+      version: 1,
+      userId,
+      inspectionId,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
+      vehiclePlate: typeof parsed.vehiclePlate === 'string' ? parsed.vehiclePlate : '',
+      generalNotes: typeof parsed.generalNotes === 'string' ? parsed.generalNotes : '',
+      selectedAssistantIds: Array.isArray(parsed.selectedAssistantIds)
+        ? parsed.selectedAssistantIds.filter((x): x is string => typeof x === 'string')
+        : [],
+      removedAttachmentIds: Array.isArray(parsed.removedAttachmentIds)
+        ? parsed.removedAttachmentIds.filter((x): x is string => typeof x === 'string')
+        : [],
+      existingAttachmentItemOverrides:
+        parsed.existingAttachmentItemOverrides &&
+        typeof parsed.existingAttachmentItemOverrides === 'object'
+          ? { ...parsed.existingAttachmentItemOverrides }
+          : {},
+      answersByItem: { ...parsed.answersByItem },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearChecklistDraftFromStorage(
+  storage: { length: number; key: (index: number) => string | null; removeItem: (k: string) => void } | null | undefined,
+  userId?: string,
+  inspectionId?: string
+): void {
+  if (!storage) return;
+  try {
+    if (userId && inspectionId) {
+      storage.removeItem(buildChecklistDraftStorageKey(userId, inspectionId));
+      return;
+    }
+    const prefix = userId
+      ? `${CHECKLIST_DRAFT_STORAGE_PREFIX}${userId}_`
+      : CHECKLIST_DRAFT_STORAGE_PREFIX;
+    const toRemove: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k && k.startsWith(prefix)) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      storage.removeItem(k);
+    }
+  } catch {
+    // ignorar errores de almacenamiento
+  }
+}
+
+export function mergeDraftWithServerDetail(
+  draft: ChecklistLocalDraftSnapshot,
+  serverDetail: ChecklistInspectionDetail
+): {
+  vehiclePlate: string;
+  generalNotes: string;
+  selectedAssistantIds: string[];
+  removedAttachmentIds: string[];
+  existingAttachmentItemOverrides: Record<string, string>;
+  answersByItem: Record<string, LiveAnswerDraft>;
+} {
+  const validAttachmentIds = new Set(serverDetail.attachments.map((a) => a.id));
+  const mergedAnswers: Record<string, LiveAnswerDraft> = {};
+  for (const ans of serverDetail.answers) {
+    const key = ans.item_id || ans.id;
+    const localAns = draft.answersByItem[key];
+    mergedAnswers[key] = localAns
+      ? {
+          state: localAns.state,
+          note: typeof localAns.note === 'string' ? localAns.note : '',
+          actualQuantity:
+            localAns.actualQuantity === null || Number.isFinite(localAns.actualQuantity)
+              ? localAns.actualQuantity
+              : null,
+        }
+      : {
+          state: ans.state,
+          note: ans.note || '',
+          actualQuantity: ans.actual_quantity ?? null,
+        };
+  }
+
+  const cleanOverrides: Record<string, string> = {};
+  for (const [attId, itemId] of Object.entries(draft.existingAttachmentItemOverrides)) {
+    if (validAttachmentIds.has(attId) && typeof itemId === 'string') {
+      cleanOverrides[attId] = itemId;
+    }
+  }
+
+  return {
+    vehiclePlate: draft.vehiclePlate,
+    generalNotes: draft.generalNotes,
+    selectedAssistantIds: [...draft.selectedAssistantIds],
+    removedAttachmentIds: draft.removedAttachmentIds.filter((id) => validAttachmentIds.has(id)),
+    existingAttachmentItemOverrides: cleanOverrides,
+    answersByItem: mergedAnswers,
+  };
+}
+
+export function getChecklistResultBadgeClasses(status: string, isDarkMode: boolean): string {
+  switch (status) {
+    case 'APROBADO':
+      return isDarkMode
+        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+        : 'bg-emerald-50 text-emerald-700 border-emerald-300';
+    case 'APROBADO_OBS':
+      return isDarkMode
+        ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+        : 'bg-sky-50 text-sky-700 border-sky-300';
+    case 'BAJO_META':
+      return isDarkMode
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+        : 'bg-amber-50 text-amber-800 border-amber-300';
+    case 'REPROBADO_CRITICO':
+      return isDarkMode
+        ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+        : 'bg-rose-50 text-rose-700 border-rose-300';
+    default:
+      return isDarkMode
+        ? 'bg-slate-800 text-slate-300 border-slate-700'
+        : 'bg-slate-100 text-slate-700 border-slate-300';
+  }
+}
+
+export function getChecklistResultLabel(status: string): string {
+  switch (status) {
+    case 'APROBADO':
+      return 'APROBADO';
+    case 'APROBADO_OBS':
+      return 'APROBADO C/ OBS.';
+    case 'BAJO_META':
+      return 'BAJO META';
+    case 'REPROBADO_CRITICO':
+      return 'REPROBADO · CRÍTICO';
+    default:
+      return status;
+  }
+}

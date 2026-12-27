@@ -199,43 +199,96 @@ pub struct ExportStateBackupRequest {
     pub include_users: bool,
     #[serde(default)]
     pub include_orders: bool,
+    #[serde(default)]
+    pub include_checklists: bool,
     pub confirm_password: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct BackupEntityCounts {
+    #[serde(default)]
     pub bases: usize,
+    #[serde(default)]
     pub external_systems: usize,
+    #[serde(default)]
     pub system_column_mappings: usize,
+    #[serde(default)]
     pub jireh_base_mappings: usize,
+    #[serde(default)]
     pub contractors: usize,
+    #[serde(default)]
     pub contractor_category_limits: usize,
+    #[serde(default)]
     pub contractor_quota_groups: usize,
+    #[serde(default)]
     pub technicians: usize,
+    #[serde(default)]
     pub jireh_technician_mappings: usize,
+    #[serde(default)]
     pub sectors: usize,
+    #[serde(default)]
     pub jireh_colonia_sectors: usize,
+    #[serde(default)]
     pub colonia_locations: usize,
+    #[serde(default)]
     pub geocode_cache: usize,
+    #[serde(default)]
     pub operation_subcategories: usize,
+    #[serde(default)]
     pub order_type_configs: usize,
+    #[serde(default)]
     pub mct_tracking_statuses: usize,
+    #[serde(default)]
     pub jantrar_order_statuses: usize,
+    #[serde(default)]
     pub external_status_mappings: usize,
+    #[serde(default)]
     pub origin_admin_queue_patterns: usize,
+    #[serde(default)]
     pub priority_configs: usize,
+    #[serde(default)]
     pub warranty_scheme_rules: usize,
+    #[serde(default)]
     pub brand_logos: usize,
+    #[serde(default)]
+    pub checklist_audit_types: usize,
+    #[serde(default)]
+    pub checklist_templates: usize,
+    #[serde(default)]
+    pub checklist_categories: usize,
+    #[serde(default)]
+    pub checklist_items: usize,
+    #[serde(default)]
+    pub checklist_inspections: usize,
+    #[serde(default)]
+    pub checklist_inspection_answers: usize,
+    #[serde(default)]
+    pub checklist_inspection_assistants: usize,
+    #[serde(default)]
+    pub checklist_attachments: usize,
+    #[serde(default)]
+    pub checklist_inspection_logs: usize,
+    #[serde(default)]
     pub roles: usize,
+    #[serde(default)]
     pub users: usize,
+    #[serde(default)]
     pub user_bases: usize,
+    #[serde(default)]
     pub user_systems: usize,
+    #[serde(default)]
     pub import_batches: usize,
+    #[serde(default)]
     pub work_orders: usize,
+    #[serde(default)]
     pub external_order_references: usize,
+    #[serde(default)]
     pub work_order_logs: usize,
+    #[serde(default)]
     pub outside_ense_requests: usize,
+    #[serde(default)]
     pub technician_route_history: usize,
+    #[serde(default)]
     pub technician_daily_assignments: usize,
 }
 
@@ -250,6 +303,8 @@ pub struct BackupManifest {
     pub includes_config_catalogs: bool,
     pub includes_users_roles: bool,
     pub includes_work_orders: bool,
+    #[serde(default)]
+    pub includes_checklists: bool,
     pub payload_sha256: String,
     #[serde(default)]
     pub assets_sha256: std::collections::BTreeMap<String, String>,
@@ -263,6 +318,14 @@ pub struct BackupTargetCounts {
     pub technicians: i64,
     pub sectors: i64,
     pub users: i64,
+    #[serde(default)]
+    pub checklist_templates: i64,
+    #[serde(default)]
+    pub checklist_inspections: i64,
+    #[serde(default)]
+    pub existing_aux_orders_count: i64,
+    #[serde(default)]
+    pub existing_aux_checklists_count: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -282,7 +345,11 @@ pub struct BackupRestoreResponse {
     pub restored_config: bool,
     pub restored_users: bool,
     pub restored_orders: bool,
+    #[serde(default)]
+    pub restored_checklists: bool,
     pub replaced_existing_orders: bool,
+    #[serde(default)]
+    pub replaced_existing_checklists: bool,
     pub counts: BackupEntityCounts,
 }
 

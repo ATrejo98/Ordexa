@@ -1166,6 +1166,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: normalized_permissions(50, &serde_json::json!({ "can_view_dashboard": true })),
+            resolved_flags: None,
         };
         let res = update_dashboard_settings(
             State(None),
@@ -1211,6 +1212,7 @@ mod tests {
                     "can_manage_governance": false
                 }),
             ),
+            resolved_flags: None,
         };
         let read_res = get_warranty_rules_config(State(None), Extension(view_only_global.clone())).await;
         assert!(
@@ -1261,6 +1263,7 @@ mod tests {
                     "can_manage_governance": true
                 }),
             ),
+            resolved_flags: None,
         };
         let partial_denied = update_dashboard_settings(
             State(None),
@@ -1300,6 +1303,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: normalized_permissions(50, &serde_json::json!({})),
+            resolved_flags: None,
         };
         let denied = execute_operational_reset(
             State(None),
@@ -1342,6 +1346,7 @@ mod tests {
                     "can_manage_governance": true
                 }),
             ),
+            resolved_flags: None,
         };
         let empty_pw = execute_operational_reset(
             State(None),

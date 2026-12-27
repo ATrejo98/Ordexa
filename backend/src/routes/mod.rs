@@ -181,6 +181,7 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/orders/{id}/mct-status", put(orders::update_order_mct_status))
         .route("/api/orders/{id}/priority", put(orders::update_order_priority))
         .route("/api/orders/{id}/warranty-audit", put(orders::update_order_warranty_audit))
+        .route("/api/orders/{id}/summary", get(orders::get_order_logs_summary))
         .route("/api/orders/{id}/logs", get(orders::list_order_logs).post(orders::add_order_log))
         .route("/api/logs", get(logs::list_system_logs))
         .route("/api/dashboard/kpis", get(dashboard::get_dashboard_kpis))

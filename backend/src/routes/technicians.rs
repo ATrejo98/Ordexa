@@ -412,6 +412,21 @@ pub async fn delete_technician(
         ));
     }
 
+    let checklist_history_count: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM checklist_inspections WHERE technician_id = $1) + (SELECT COUNT(*) FROM checklist_inspection_assistants WHERE technician_id = $1)"
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("delete_technician check checklists", e))?;
+
+    if checklist_history_count > 0 {
+        return Err((
+            StatusCode::CONFLICT,
+            "No se puede eliminar este técnico porque registra auditorías o checklists en su historial. Para preservar la trazabilidad, desactívalo en lugar de eliminarlo.".to_string(),
+        ));
+    }
+
     // Desvincular órdenes de trabajo programadas con este técnico
     sqlx::query!("UPDATE work_orders SET scheduled_technician_id = NULL WHERE scheduled_technician_id = $1", id)
         .execute(&mut *tx)

@@ -40,6 +40,7 @@ import type {
   BatchUnassignResponse,
   BatchDeleteOrdersResponse,
   WorkOrderLog,
+  OrderLogsSummary,
   AddLogRequest,
   SlaThresholdSettings,
   UpdateSlaSettingsRequest,
@@ -469,8 +470,12 @@ export async function checkHealth(): Promise<HealthResponse> {
 
 
 
-export async function fetchBases(): Promise<Base[]> {
-  const res = await fetch(`${BASE_URL}/bases`, undefined, 'Error al obtener bases operativas');
+export async function fetchBases(opts?: { signal?: AbortSignal }): Promise<Base[]> {
+  const res = await fetch(
+    `${BASE_URL}/bases`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+    'Error al obtener bases operativas'
+  );
   return res.json();
 }
 
@@ -1586,12 +1591,13 @@ export async function fetchFieldVisibility(
 }
 
 export async function exportFieldVisibilityExcelFile(
-  params: FieldVisibilityFilterParams = {}
+  params: FieldVisibilityFilterParams = {},
+  options?: { signal?: AbortSignal }
 ): Promise<{ blob: Blob; filename: string }> {
   const q = buildFieldVisibilityQuery(params);
   const res = await executeResilientFetch(
     `${BASE_URL}/orders/field-visibility/export-excel${q ? `?${q}` : ''}`,
-    { method: 'GET' },
+    { method: 'GET', signal: options?.signal },
     { errorFallback: 'Error al exportar Visibilidad en Campo a Excel' }
   );
   const disp = res.headers.get('content-disposition') || '';
@@ -1745,6 +1751,11 @@ export async function fetchOrderById(orderId: string): Promise<WorkOrder> {
 
 export async function fetchOrderLogs(orderId: string): Promise<WorkOrderLog[]> {
   const res = await fetch(`${BASE_URL}/orders/${orderId}/logs`, undefined, 'Error al consultar historial de la orden');
+  return res.json();
+}
+
+export async function fetchOrderLogsSummary(orderId: string): Promise<OrderLogsSummary> {
+  const res = await fetch(`${BASE_URL}/orders/${orderId}/summary`, undefined, 'Error al consultar resumen operativo de la orden');
   return res.json();
 }
 
@@ -2561,8 +2572,12 @@ export async function batchUpdateOrdersPriority(
 // SISTEMAS EXTERNOS Y MAPEO DINÁMICO DE COLUMNAS
 // ==========================================
 
-export async function fetchSystems(): Promise<ExternalSystem[]> {
-  const res = await fetch(`${BASE_URL}/systems`, undefined, 'Error al obtener sistemas de origen');
+export async function fetchSystems(opts?: { signal?: AbortSignal }): Promise<ExternalSystem[]> {
+  const res = await fetch(
+    `${BASE_URL}/systems`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+    'Error al obtener sistemas de origen'
+  );
   return res.json();
 }
 
@@ -2891,8 +2906,12 @@ export async function updateMyThemePreferences(
   return res.json();
 }
 
-export async function fetchAccessLevels(): Promise<AccessLevel[]> {
-  const res = await fetch(`${BASE_URL}/roles`, undefined, 'Error cargando niveles de acceso');
+export async function fetchAccessLevels(opts?: { signal?: AbortSignal }): Promise<AccessLevel[]> {
+  const res = await fetch(
+    `${BASE_URL}/roles`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+    'Error cargando niveles de acceso'
+  );
   return res.json();
 }
 
@@ -2929,8 +2948,12 @@ export async function deleteAccessLevel(id: string): Promise<void> {
   );
 }
 
-export async function fetchUsers(): Promise<UserAccountView[]> {
-  const res = await fetch(`${BASE_URL}/users`, undefined, 'Error cargando usuarios');
+export async function fetchUsers(opts?: { signal?: AbortSignal }): Promise<UserAccountView[]> {
+  const res = await fetch(
+    `${BASE_URL}/users`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+    'Error cargando usuarios'
+  );
   return res.json();
 }
 
@@ -3120,19 +3143,25 @@ export async function executeOperationalReset(
   return res.json();
 }
 
-export async function exportStateBackupFile(payload: {
-  includeUsers: boolean;
-  includeOrders: boolean;
-  confirmPassword: string;
-}): Promise<{ blob: Blob; filename: string }> {
+export async function exportStateBackupFile(
+  payload: {
+    includeUsers: boolean;
+    includeOrders: boolean;
+    includeChecklists?: boolean;
+    confirmPassword: string;
+  },
+  opts?: { signal?: AbortSignal }
+): Promise<{ blob: Blob; filename: string }> {
   const res = await executeResilientFetch(
     `${BASE_URL}/settings/backup/export`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: opts?.signal,
       body: JSON.stringify({
         include_users: payload.includeUsers,
         include_orders: payload.includeOrders,
+        include_checklists: payload.includeChecklists ?? false,
         confirm_password: payload.confirmPassword,
       }),
     },
@@ -3149,13 +3178,17 @@ export async function exportStateBackupFile(payload: {
   return { blob, filename };
 }
 
-export async function inspectStateBackupFile(file: File): Promise<BackupInspectResponse> {
+export async function inspectStateBackupFile(
+  file: File,
+  opts?: { signal?: AbortSignal }
+): Promise<BackupInspectResponse> {
   const formData = new FormData();
   formData.append('file', file);
   const res = await executeResilientFetch(
     `${BASE_URL}/settings/backup/inspect`,
     {
       method: 'POST',
+      signal: opts?.signal,
       body: formData,
     },
     {
@@ -3165,22 +3198,32 @@ export async function inspectStateBackupFile(file: File): Promise<BackupInspectR
   return res.json();
 }
 
-export async function restoreStateBackupFile(payload: {
-  file: File;
-  restoreConfig: boolean;
-  restoreUsers: boolean;
-  restoreOrders: boolean;
-  replaceExistingOrders: boolean;
-  confirmPassword: string;
-}): Promise<BackupRestoreResponse> {
+export async function restoreStateBackupFile(
+  payload: {
+    file: File;
+    restoreConfig: boolean;
+    restoreUsers: boolean;
+    restoreOrders: boolean;
+    restoreChecklists?: boolean;
+    replaceExistingOrders: boolean;
+    replaceExistingChecklists?: boolean;
+    confirmPassword: string;
+  },
+  opts?: { signal?: AbortSignal }
+): Promise<BackupRestoreResponse> {
   const formData = new FormData();
   formData.append('file', payload.file);
   formData.append('restore_config', payload.restoreConfig ? 'true' : 'false');
   formData.append('restore_users', payload.restoreUsers ? 'true' : 'false');
   formData.append('restore_orders', payload.restoreOrders ? 'true' : 'false');
+  formData.append('restore_checklists', payload.restoreChecklists ? 'true' : 'false');
   formData.append(
     'replace_existing_orders',
     payload.replaceExistingOrders ? 'true' : 'false'
+  );
+  formData.append(
+    'replace_existing_checklists',
+    payload.replaceExistingChecklists ? 'true' : 'false'
   );
   formData.append('confirm_password', payload.confirmPassword);
 
@@ -3188,6 +3231,7 @@ export async function restoreStateBackupFile(payload: {
     `${BASE_URL}/settings/backup/restore`,
     {
       method: 'POST',
+      signal: opts?.signal,
       body: formData,
     },
     {
@@ -3201,12 +3245,13 @@ export async function restoreStateBackupFile(payload: {
 // === MÓDULO DE CHECKLISTS E INSPECCIONES DE TÉCNICOS ===
 
 export async function fetchChecklistAuditTypes(
-  includeInactive = false
+  includeInactive = false,
+  opts?: { signal?: AbortSignal }
 ): Promise<import('./types').ChecklistAuditType[]> {
   const qs = includeInactive ? '?include_inactive=true' : '';
   const res = await fetch(
     `${BASE_URL}/checklists/audit-types${qs}`,
-    undefined,
+    opts?.signal ? { signal: opts.signal } : undefined,
     'Error cargando tipos de auditoría de checklists'
   );
   return res.json();
@@ -3254,11 +3299,14 @@ export async function deleteChecklistAuditType(
   return res.json();
 }
 
-export async function fetchChecklistTemplates(includeInactive = false): Promise<ChecklistTemplateView[]> {
+export async function fetchChecklistTemplates(
+  includeInactive = false,
+  opts?: { signal?: AbortSignal }
+): Promise<ChecklistTemplateView[]> {
   const qs = includeInactive ? '?include_inactive=true' : '';
   const res = await fetch(
     `${BASE_URL}/checklists/templates${qs}`,
-    undefined,
+    opts?.signal ? { signal: opts.signal } : undefined,
     'Error cargando plantillas de checklists'
   );
   return res.json();
@@ -3425,29 +3473,33 @@ function buildChecklistQueryString(params?: ChecklistInspectionsFilterParams): s
 }
 
 export async function fetchChecklistInspections(
-  params?: ChecklistInspectionsFilterParams
+  params?: ChecklistInspectionsFilterParams,
+  opts?: { signal?: AbortSignal }
 ): Promise<ChecklistInspectionsListResponse> {
   const qs = buildChecklistQueryString(params);
   const res = await fetch(
     `${BASE_URL}/checklists/inspections${qs}`,
-    undefined,
+    opts?.signal ? { signal: opts.signal } : undefined,
     'Error cargando historial de checklists'
   );
   return res.json();
 }
 
-export async function checkExistingChecklistInspection(params: {
-  template_id: string;
-  technician_id: string;
-  inspection_date?: string;
-}): Promise<import('./types').CheckExistingInspectionResponse> {
+export async function checkExistingChecklistInspection(
+  params: {
+    template_id: string;
+    technician_id: string;
+    inspection_date?: string;
+  },
+  opts?: { signal?: AbortSignal }
+): Promise<import('./types').CheckExistingInspectionResponse> {
   const q = new URLSearchParams();
   q.set('template_id', params.template_id);
   q.set('technician_id', params.technician_id);
   if (params.inspection_date) q.set('inspection_date', params.inspection_date);
   const res = await fetch(
     `${BASE_URL}/checklists/inspections/check-existing?${q.toString()}`,
-    undefined,
+    opts?.signal ? { signal: opts.signal } : undefined,
     'Error verificando auditoría existente'
   );
   return res.json();
@@ -3479,6 +3531,7 @@ export async function saveChecklistInspection(
     removed_attachment_ids?: string[];
     attachment_item_updates?: Array<{ attachment_id: string; item_id: string | null }>;
     conclude: boolean;
+    expected_version: number;
   }
 ): Promise<ChecklistInspectionDetail> {
   const formData = new FormData();
@@ -3493,6 +3546,7 @@ export async function saveChecklistInspection(
       removed_attachment_ids: payload.removed_attachment_ids || [],
       attachment_item_updates: payload.attachment_item_updates || [],
       conclude: payload.conclude,
+      expected_version: payload.expected_version,
     })
   );
   for (const p of payload.photos) {
@@ -3511,14 +3565,15 @@ export async function saveChecklistInspection(
 
 export async function requestChecklistReopen(
   id: string,
-  reason: string
+  reason: string,
+  expectedVersion: number
 ): Promise<ChecklistInspectionDetail> {
   const res = await fetch(
     `${BASE_URL}/checklists/inspections/${id}/request-reopen`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, expected_version: expectedVersion }),
     },
     'Error enviando solicitud de reapertura'
   );
@@ -3527,7 +3582,7 @@ export async function requestChecklistReopen(
 
 export async function reviewChecklistReopen(
   id: string,
-  payload: { decision: 'APPROVE' | 'REJECT'; note?: string }
+  payload: { decision: 'APPROVE' | 'REJECT'; note?: string; expected_version: number }
 ): Promise<ChecklistInspectionDetail> {
   const res = await fetch(
     `${BASE_URL}/checklists/inspections/${id}/review-reopen`,
@@ -3577,20 +3632,25 @@ export async function createChecklistInspection(payload: {
   return res.json();
 }
 
-export async function fetchChecklistInspectionDetail(id: string): Promise<ChecklistInspectionDetail> {
+export async function fetchChecklistInspectionDetail(
+  id: string,
+  opts?: { signal?: AbortSignal }
+): Promise<ChecklistInspectionDetail> {
   const res = await fetch(
     `${BASE_URL}/checklists/inspections/${id}`,
-    undefined,
+    opts?.signal ? { signal: opts.signal } : undefined,
     'Error cargando detalle de inspección'
   );
   return res.json();
 }
 
 export async function deleteChecklistInspection(
-  id: string
+  id: string,
+  expectedVersion: number
 ): Promise<{ deleted: boolean; id: string }> {
+  const q = new URLSearchParams({ expected_version: String(expectedVersion) });
   const res = await fetch(
-    `${BASE_URL}/checklists/inspections/${id}`,
+    `${BASE_URL}/checklists/inspections/${id}?${q.toString()}`,
     { method: 'DELETE' },
     'Error eliminando inspección de checklist'
   );
@@ -3600,9 +3660,14 @@ export async function deleteChecklistInspection(
 async function downloadChecklistExcelUrl(
   url: string,
   fallbackFilename: string,
-  errorFallback: string
+  errorFallback: string,
+  opts?: { signal?: AbortSignal }
 ): Promise<{ blob: Blob; filename: string }> {
-  const res = await executeResilientFetch(url, { method: 'GET' }, { errorFallback });
+  const res = await executeResilientFetch(
+    url,
+    opts?.signal ? { method: 'GET', signal: opts.signal } : { method: 'GET' },
+    { errorFallback }
+  );
   const disp = res.headers.get('content-disposition') || '';
   const match = disp.match(/filename="([^"]+)"/i);
   const filename = match?.[1] || fallbackFilename;
@@ -3611,23 +3676,27 @@ async function downloadChecklistExcelUrl(
 }
 
 export async function exportChecklistsExcel(
-  params?: ChecklistInspectionsFilterParams
+  params?: ChecklistInspectionsFilterParams,
+  opts?: { signal?: AbortSignal }
 ): Promise<{ blob: Blob; filename: string }> {
   const qs = buildChecklistQueryString(params);
   return downloadChecklistExcelUrl(
     `${BASE_URL}/checklists/export-excel${qs}`,
     `ORDEXA_Checklists_${new Date().toISOString().slice(0, 10)}.xlsx`,
-    'Error generando reporte Excel de Checklists'
+    'Error generando reporte Excel de Checklists',
+    opts
   );
 }
 
 export async function exportIndividualChecklistExcel(
-  id: string
+  id: string,
+  opts?: { signal?: AbortSignal }
 ): Promise<{ blob: Blob; filename: string }> {
   return downloadChecklistExcelUrl(
     `${BASE_URL}/checklists/inspections/${id}/export-excel`,
     `ORDEXA_Ficha_${new Date().toISOString().slice(0, 10)}.xlsx`,
-    'Error generando Ficha Excel de Auditoría'
+    'Error generando Ficha Excel de Auditoría',
+    opts
   );
 }
 

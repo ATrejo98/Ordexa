@@ -94,6 +94,26 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
     Ok(())
 }
 
+#[cfg(test)]
+pub async fn run_migrations_up_to(
+    pool: &PgPool,
+    max_version: i64,
+) -> Result<(), sqlx::migrate::MigrateError> {
+    let filtered = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            EMBEDDED_MIGRATOR
+                .iter()
+                .filter(|m| m.version <= max_version)
+                .cloned()
+                .collect(),
+        ),
+        ignore_missing: EMBEDDED_MIGRATOR.ignore_missing,
+        locking: EMBEDDED_MIGRATOR.locking,
+        no_tx: EMBEDDED_MIGRATOR.no_tx,
+    };
+    filtered.run(pool).await
+}
+
 /// Verifica en modo solo lectura que el esquema contenga exactamente las migraciones
 /// esperadas cuando `RUN_MIGRATIONS_ON_STARTUP=false`, evitando arrancar silenciosamente
 /// con migraciones pendientes, incompletas o incompatibles.
@@ -268,6 +288,128 @@ where
     Ok(())
 }
 
+/// Sincroniza `resolved_category` en todas las órdenes desde `order_type_configs`.
+pub async fn sync_resolved_categories_all<'e, E>(executor: E) -> Result<(), (StatusCode, String)>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    sqlx::query(
+        r#"
+        UPDATE work_orders wo
+        SET resolved_category = sub.new_cat
+        FROM (
+            SELECT
+                w.id,
+                (
+                    SELECT NULLIF(UPPER(TRIM(otc.operation_category)), '')
+                    FROM order_type_configs otc
+                    WHERE UPPER(TRIM(otc.name)) = UPPER(TRIM(w.order_type))
+                    LIMIT 1
+                ) AS new_cat
+            FROM work_orders w
+        ) sub
+        WHERE wo.id = sub.id
+          AND wo.resolved_category IS DISTINCT FROM sub.new_cat
+        "#,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "Error sincronizando resolved_category global en work_orders");
+        crate::errors::db_err("sync_resolved_categories_all", e)
+    })?;
+    Ok(())
+}
+
+/// Sincroniza `resolved_jireh_tech_id` en todas las órdenes desde `jireh_technician_mappings`.
+pub async fn sync_resolved_jireh_techs_all<'e, E>(executor: E) -> Result<(), (StatusCode, String)>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    sqlx::query(
+        r#"
+        UPDATE work_orders wo
+        SET resolved_jireh_tech_id = sub.new_tid
+        FROM (
+            SELECT
+                w.id,
+                (
+                    SELECT jtm.technician_id
+                    FROM jireh_technician_mappings jtm
+                    WHERE UPPER(TRIM(jtm.jireh_tech_name)) = UPPER(TRIM(w.jireh_official_tech))
+                    LIMIT 1
+                ) AS new_tid
+            FROM work_orders w
+        ) sub
+        WHERE wo.id = sub.id
+          AND wo.resolved_jireh_tech_id IS DISTINCT FROM sub.new_tid
+        "#,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "Error sincronizando resolved_jireh_tech_id global en work_orders");
+        crate::errors::db_err("sync_resolved_jireh_techs_all", e)
+    })?;
+    Ok(())
+}
+
+/// Sincroniza `resolved_sector_id` y `sectorization` en todas las órdenes desde `jireh_colonia_sectors` y `sectors`.
+pub async fn sync_resolved_sectors_all<'e, E>(executor: E) -> Result<(), (StatusCode, String)>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    sqlx::query(
+        r#"
+        UPDATE work_orders wo
+        SET
+            resolved_sector_id = sub.new_sector_id,
+            sectorization = COALESCE(sub.new_sector_name, wo.sectorization)
+        FROM (
+            SELECT
+                w.id,
+                COALESCE(
+                    (
+                        SELECT jcs.sector_id
+                        FROM jireh_colonia_sectors jcs
+                        WHERE NULLIF(TRIM(w.colonia), '') IS NOT NULL
+                          AND UPPER(TRIM(jcs.colonia_name)) = UPPER(TRIM(w.colonia))
+                        LIMIT 1
+                    ),
+                    (
+                        SELECT s.id
+                        FROM sectors s
+                        WHERE NULLIF(TRIM(w.sectorization), '') IS NOT NULL
+                          AND UPPER(TRIM(s.name)) = UPPER(TRIM(w.sectorization))
+                        LIMIT 1
+                    )
+                ) AS new_sector_id,
+                (
+                    SELECT s2.name
+                    FROM jireh_colonia_sectors jcs
+                    JOIN sectors s2 ON s2.id = jcs.sector_id
+                    WHERE NULLIF(TRIM(w.colonia), '') IS NOT NULL
+                      AND UPPER(TRIM(jcs.colonia_name)) = UPPER(TRIM(w.colonia))
+                    LIMIT 1
+                ) AS new_sector_name
+            FROM work_orders w
+        ) sub
+        WHERE wo.id = sub.id
+          AND (
+              wo.resolved_sector_id IS DISTINCT FROM sub.new_sector_id
+              OR (sub.new_sector_name IS NOT NULL AND wo.sectorization IS DISTINCT FROM sub.new_sector_name)
+          )
+        "#,
+    )
+    .execute(executor)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "Error sincronizando resolved_sector_id global en work_orders");
+        crate::errors::db_err("sync_resolved_sectors_all", e)
+    })?;
+    Ok(())
+}
+
 /// Escapa caracteres comodín de PostgreSQL `LIKE`/`ILIKE` (`\`, `%`, `_`) para búsquedas literales seguras.
 pub fn escape_ilike_pattern(raw: &str) -> String {
     raw.replace('\\', "\\\\")
@@ -306,6 +448,7 @@ pub enum DynBindVal {
     I32Vec(Vec<i32>),
     I64(i64),
     Date(chrono::NaiveDate),
+    DateTimeUtc(chrono::DateTime<chrono::Utc>),
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +514,13 @@ impl DynBindList {
         ph
     }
 
+    pub fn push_timestamptz(&mut self, val: chrono::DateTime<chrono::Utc>) -> String {
+        let ph = format!("${}", self.next_idx);
+        self.next_idx += 1;
+        self.values.push(DynBindVal::DateTimeUtc(val));
+        ph
+    }
+
     pub fn values(&self) -> &[DynBindVal] {
         &self.values
     }
@@ -389,6 +539,7 @@ pub fn apply_dyn_binds_scalar<'q, O>(
             DynBindVal::I32Vec(v) => q.bind(v.as_slice()),
             DynBindVal::I64(n) => q.bind(*n),
             DynBindVal::Date(d) => q.bind(*d),
+            DynBindVal::DateTimeUtc(dt) => q.bind(*dt),
         };
     }
     q
@@ -407,6 +558,7 @@ pub fn apply_dyn_binds_as<'q, O>(
             DynBindVal::I32Vec(v) => q.bind(v.as_slice()),
             DynBindVal::I64(n) => q.bind(*n),
             DynBindVal::Date(d) => q.bind(*d),
+            DynBindVal::DateTimeUtc(dt) => q.bind(*dt),
         };
     }
     q
@@ -426,8 +578,14 @@ impl AdminOriginPatterns {
     }
 }
 
-/// Carga los nombres normalizados (`UPPER(TRIM(name))`) de tipos de orden marcados con `is_ense_applicable = FALSE`.
-pub async fn load_non_ense_order_types(pool: &PgPool) -> Result<Vec<String>, (StatusCode, String)> {
+/// Carga los nombres normalizados (`UPPER(TRIM(name))`) de tipos de orden marcados con
+/// `is_ense_applicable = FALSE` reutilizando cualquier ejecutor o transacción PostgreSQL abierta.
+pub async fn load_non_ense_order_types_on<'e, E>(
+    executor: E,
+) -> Result<Vec<String>, (StatusCode, String)>
+where
+    E: Executor<'e, Database = Postgres>,
+{
     sqlx::query_scalar::<_, String>(
         r#"
         SELECT DISTINCT UPPER(TRIM(name))
@@ -435,9 +593,14 @@ pub async fn load_non_ense_order_types(pool: &PgPool) -> Result<Vec<String>, (St
         WHERE is_ense_applicable = FALSE
         "#,
     )
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
     .map_err(|e| crate::errors::db_err("load_non_ense_order_types", e))
+}
+
+/// Carga los nombres normalizados (`UPPER(TRIM(name))`) de tipos de orden marcados con `is_ense_applicable = FALSE`.
+pub async fn load_non_ense_order_types(pool: &PgPool) -> Result<Vec<String>, (StatusCode, String)> {
+    load_non_ense_order_types_on(pool).await
 }
 
 /// Construye un filtro SQL NULL-safe equivalente a `NOT EXISTS (SELECT 1 FROM order_type_configs ... WHERE is_ense_applicable = FALSE)`.

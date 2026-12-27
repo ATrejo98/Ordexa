@@ -1,6 +1,10 @@
 <script lang="ts">
   import ModalShell from '../components/ModalShell.svelte';
   import { formatDateTimeExact, formatIsoDate } from '../dateFormat';
+  import {
+    getChecklistResultBadgeClasses,
+    getChecklistResultLabel,
+  } from '../checklistScoring';
   import { sanitizeHexColor } from '../filterUtils';
   import { formatBytesCompact } from '../imageCompression';
   import { appSession } from '../state/appSession.svelte';
@@ -22,6 +26,21 @@
   let directReopenNote = $state('');
   let reviewNote = $state('');
   let lastDetailId = $state<string | null>(null);
+  let lastSessionGen = appSession.sessionGeneration;
+
+  $effect(() => {
+    const gen = appSession.sessionGeneration;
+    if (gen !== lastSessionGen) {
+      lastSessionGen = gen;
+      lastDetailId = null;
+      innerTab = 'summary';
+      showRequestReopen = false;
+      reopenReason = '';
+      showDirectReopen = false;
+      directReopenNote = '';
+      reviewNote = '';
+    }
+  });
 
   function formatExactStamp(iso: string | null | undefined): string {
     const { date, time } = formatDateTimeExact(iso);
@@ -40,46 +59,6 @@
       reviewNote = '';
     }
   });
-
-  function statusBadgeClasses(status: string): string {
-    switch (status) {
-      case 'APROBADO':
-        return appSession.isDarkMode
-          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-          : 'bg-emerald-50 text-emerald-700 border-emerald-300';
-      case 'APROBADO_OBS':
-        return appSession.isDarkMode
-          ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
-          : 'bg-sky-50 text-sky-700 border-sky-300';
-      case 'BAJO_META':
-        return appSession.isDarkMode
-          ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-          : 'bg-amber-50 text-amber-800 border-amber-300';
-      case 'REPROBADO_CRITICO':
-        return appSession.isDarkMode
-          ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-          : 'bg-rose-50 text-rose-700 border-rose-300';
-      default:
-        return appSession.isDarkMode
-          ? 'bg-slate-800 text-slate-300 border-slate-700'
-          : 'bg-slate-100 text-slate-700 border-slate-300';
-    }
-  }
-
-  function statusLabel(status: string): string {
-    switch (status) {
-      case 'APROBADO':
-        return 'APROBADO';
-      case 'APROBADO_OBS':
-        return 'APROBADO C/ OBS.';
-      case 'BAJO_META':
-        return 'BAJO META';
-      case 'REPROBADO_CRITICO':
-        return 'REPROBADO · CRÍTICO';
-      default:
-        return status;
-    }
-  }
 
   function workflowBadge(wf: string): { label: string; cls: string } {
     if (wf === 'EN_CURSO') {
@@ -179,8 +158,8 @@
               AUXILIAR
             </span>
           {/if}
-          <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadgeClasses(detail.inspection.result_status)}`}>
-            {statusLabel(detail.inspection.result_status)}
+          <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getChecklistResultBadgeClasses(detail.inspection.result_status, appSession.isDarkMode)}`}>
+            {getChecklistResultLabel(detail.inspection.result_status)}
           </span>
           {#if detail.inspection.workflow_status}
             {@const wf = workflowBadge(detail.inspection.workflow_status)}
@@ -309,7 +288,8 @@
               checklistsStore.requestDeleteInspection(
                 detail.inspection.id,
                 detail.inspection.technician_name,
-                detail.inspection.workflow_status === 'EN_CURSO'
+                detail.inspection.workflow_status === 'EN_CURSO',
+                detail.inspection.version
               )}
             class={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
               appSession.isDarkMode
@@ -396,7 +376,15 @@
                 <button
                   type="button"
                   disabled={checklistsStore.reopenActionLoading}
-                  onclick={() => checklistsStore.submitReviewReopen(detail.inspection.id, 'APPROVE', reviewNote)}
+                  onclick={async () => {
+                    const ok = await checklistsStore.submitReviewReopen(
+                      detail.inspection.id,
+                      'APPROVE',
+                      reviewNote,
+                      detail.inspection.version
+                    );
+                    if (ok) reviewNote = '';
+                  }}
                   class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
                 >
                   Autorizar Reapertura
@@ -404,7 +392,15 @@
                 <button
                   type="button"
                   disabled={checklistsStore.reopenActionLoading}
-                  onclick={() => checklistsStore.submitReviewReopen(detail.inspection.id, 'REJECT', reviewNote)}
+                  onclick={async () => {
+                    const ok = await checklistsStore.submitReviewReopen(
+                      detail.inspection.id,
+                      'REJECT',
+                      reviewNote,
+                      detail.inspection.version
+                    );
+                    if (ok) reviewNote = '';
+                  }}
                   class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50"
                 >
                   Rechazar
@@ -424,7 +420,7 @@
           onsubmit={async (e) => {
             e.preventDefault();
             if (reopenReason.trim().length < 5) return;
-            const ok = await checklistsStore.sendReopenRequest(detail.inspection.id, reopenReason);
+            const ok = await checklistsStore.sendReopenRequest(detail.inspection.id, reopenReason, detail.inspection.version);
             if (ok) {
               showRequestReopen = false;
               reopenReason = '';
@@ -463,7 +459,7 @@
           onsubmit={async (e) => {
             e.preventDefault();
             if (directReopenNote.trim().length < 5) return;
-            const ok = await checklistsStore.submitReviewReopen(detail.inspection.id, 'APPROVE', directReopenNote);
+            const ok = await checklistsStore.submitReviewReopen(detail.inspection.id, 'APPROVE', directReopenNote, detail.inspection.version);
             if (ok) {
               showDirectReopen = false;
               directReopenNote = '';

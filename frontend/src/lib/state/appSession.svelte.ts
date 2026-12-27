@@ -28,6 +28,7 @@ import {
   type ThemeMode,
 } from '../themeConfig';
 import { DEFAULT_ORDEXA_FALLBACK_ICON } from '../brandingUtils';
+import { resolveEffectiveOrdersAndWarrantyAccess } from '../uiHelpers';
 import type {
   ActiveBrandingResponse,
   ActiveView,
@@ -319,24 +320,24 @@ export class AppSessionStore {
     return fallback;
   }
 
-  canViewOrders = $derived.by(() => {
-    const raw = this.currentUser?.permissions;
-    if (!this.currentUser) return false;
-    const rv = typeof raw?.can_view_orders === 'boolean' ? Boolean(raw.can_view_orders) : undefined;
-    const rm = typeof raw?.can_manage_orders === 'boolean' ? Boolean(raw.can_manage_orders) : undefined;
-    if (rv === false) return false;
-    if (rm === true) return true;
-    return rv ?? true;
+  private ordersWarrantyAccess = $derived.by(() => {
+    if (!this.currentUser) {
+      return {
+        canViewOrders: false,
+        canManageOrders: false,
+        canViewDashWarranties: false,
+        canManageDashWarranties: false,
+        canAuditWarranties: false,
+      };
+    }
+    return resolveEffectiveOrdersAndWarrantyAccess(
+      this.currentUser.permissions,
+      this.currentUser.hierarchy_rank ?? 0
+    );
   });
-  canManageOrders = $derived.by(() => {
-    if (!this.canViewOrders) return false;
-    const raw = this.currentUser?.permissions;
-    const rv = typeof raw?.can_view_orders === 'boolean' ? Boolean(raw.can_view_orders) : undefined;
-    const rm = typeof raw?.can_manage_orders === 'boolean' ? Boolean(raw.can_manage_orders) : undefined;
-    if (rm !== undefined) return rm;
-    if (rv === true) return false;
-    return true;
-  });
+
+  canViewOrders = $derived(this.ordersWarrantyAccess.canViewOrders);
+  canManageOrders = $derived(this.ordersWarrantyAccess.canManageOrders);
   canViewDashboardBase = $derived(
     this.hasModulePerm('can_view_dashboard', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
   );
@@ -360,10 +361,9 @@ export class AppSessionStore {
     this.canViewDashboardBase &&
       this.hasModulePerm('can_view_dashboard_recurrence', this.canViewDashboardBase)
   );
-  canViewDashWarranties = $derived(
-    this.canViewDashboardBase &&
-      this.hasModulePerm('can_view_dashboard_warranties', this.canViewDashboardBase)
-  );
+  canViewDashWarranties = $derived(this.ordersWarrantyAccess.canViewDashWarranties);
+  canManageDashWarranties = $derived(this.ordersWarrantyAccess.canManageDashWarranties);
+  canAuditWarranties = $derived(this.ordersWarrantyAccess.canAuditWarranties);
   canViewDashboard = $derived(
     this.canViewDashboardBase &&
       (this.canViewDashGeneral ||

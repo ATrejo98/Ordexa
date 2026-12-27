@@ -5,6 +5,7 @@
   import SmartFilterDropdown, { type FilterOption } from './SmartFilterDropdown.svelte';
   import { matchesSmartFilter, sanitizeHexColor } from './filterUtils';
   import {
+    ApiHttpError,
     fetchAccessLevels,
     createAccessLevel,
     updateAccessLevel,
@@ -15,7 +16,11 @@
     deleteUser,
     fetchBases,
     fetchSystems,
+    isIgnorableSessionOrAbortError,
   } from './api';
+  import { appSession } from './state/appSession.svelte';
+  import { broadcastCrossTabDomainEvent, onDomainEvent } from './state/domainEvents';
+  import { isConcurrencyConflictStatus } from './checklistScoring';
   import { isValidUsernameFormat, sanitizeUsernameInput } from './username';
   import { formatLastLogin } from './dateFormat';
   import type {
@@ -130,6 +135,7 @@
     { key: 'can_view_orders', label: 'Control de Órdenes de Trabajo', short: 'Control Órdenes', desc: 'Consultar órdenes y/o programar técnicos, fechas y prioridades (Sin acceso / Solo vista / Ver y gestionar)', group: 'ops' },
     { key: 'can_view_dashboard', label: 'Dashboard Estadístico', short: 'Dashboard', desc: 'Acceso general y pestañas estadísticas configurables', group: 'ops' },
     { key: 'can_export_dashboard_excel', label: 'Exportar Excel Estadístico', short: 'Excel Estadístico', desc: 'Descargar libro Excel completo del Dashboard según permisos y filtros', group: 'ops' },
+    { key: 'can_manage_dashboard_warranties', label: 'Clasificar / Auditar Garantías', short: 'Gestionar Garantías', desc: 'Confirmar o descartar garantías desde Dashboard o ficha (requiere además Control Órdenes en Ver y gestionar)', group: 'ops' },
     { key: 'can_view_import', label: 'Ingestión de Órdenes', short: 'Ingestión', desc: 'Cargar y previsualizar archivos Excel', group: 'ops' },
     { key: 'can_view_technicians_monitor', label: 'Monitoreo de Técnicos', short: 'Monitoreo', desc: 'Disponibilidad y carga en vivo', group: 'ops' },
     { key: 'can_view_field_visibility', label: 'Visibilidad en Campo (OT Asignadas)', short: 'Visibilidad Campo', desc: 'Visualización plana de OTs en campo por técnico y empresa', group: 'ops' },
@@ -168,6 +174,7 @@
       d.key !== 'can_view_orders' &&
       d.key !== 'can_view_dashboard' &&
       d.key !== 'can_export_dashboard_excel' &&
+      d.key !== 'can_manage_dashboard_warranties' &&
       d.key !== 'can_view_checklists' &&
       !CHECKLIST_CHILD_PERM_KEYS.includes(d.key)
   );
@@ -190,6 +197,7 @@
       can_view_dashboard_technicians: dashOn,
       can_view_dashboard_recurrence: dashOn,
       can_view_dashboard_warranties: dashOn,
+      can_manage_dashboard_warranties: dashOn,
       can_view_import: true,
       can_view_technicians_monitor: true,
       can_view_field_visibility: rank >= 50,
@@ -289,6 +297,10 @@
       can_view_dashboard_technicians: dashMaster && boolOr('can_view_dashboard_technicians', dashMaster),
       can_view_dashboard_recurrence: dashMaster && boolOr('can_view_dashboard_recurrence', dashMaster),
       can_view_dashboard_warranties: dashMaster && boolOr('can_view_dashboard_warranties', dashMaster),
+      can_manage_dashboard_warranties:
+        dashMaster &&
+        boolOr('can_view_dashboard_warranties', dashMaster) &&
+        boolOr('can_manage_dashboard_warranties', Boolean(def.can_manage_dashboard_warranties)),
       can_view_import: boolOr('can_view_import', def.can_view_import),
       can_view_technicians_monitor: boolOr('can_view_technicians_monitor', def.can_view_technicians_monitor),
       can_view_field_visibility: fieldVisMaster,
@@ -475,11 +487,17 @@
       next.can_export_dashboard_excel = checked
         ? Boolean(next.can_export_dashboard_excel ?? (Number(levelRank) >= 50 && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? true)))
         : false;
+      next.can_manage_dashboard_warranties = checked && Boolean(next.can_view_dashboard_warranties)
+        ? Boolean(next.can_manage_dashboard_warranties ?? (Number(levelRank) >= 50 && Boolean(currentUser.permissions?.can_manage_dashboard_warranties ?? true)))
+        : false;
     } else {
       (next as any)[subKey] = checked;
       (next as any)[masterKey] = subKeys.some(sk => Boolean((next as any)[sk]));
       if (!next.can_view_dashboard) {
         next.can_export_dashboard_excel = false;
+        next.can_manage_dashboard_warranties = false;
+      } else if (!next.can_view_dashboard_warranties) {
+        next.can_manage_dashboard_warranties = false;
       }
     }
     levelPerms = next;
@@ -633,29 +651,112 @@
     return lvl.hierarchy_rank < currentUser.hierarchy_rank;
   }
 
+  let loadAbortCtrl: AbortController | null = null;
+  let loadSeq = 0;
+  let lastSessionGen = appSession.sessionGeneration;
+
+  function resetAccessControlOnSessionChange(): void {
+    loadSeq += 1;
+    if (loadAbortCtrl) {
+      loadAbortCtrl.abort('session-changed');
+      loadAbortCtrl = null;
+    }
+    loading = false;
+    savingLevel = false;
+    savingUser = false;
+    isLevelModalOpen = false;
+    isUserModalOpen = false;
+    editingLevel = null;
+    editingUser = null;
+    uPassword = '';
+    uShowPassword = false;
+    levels = [];
+    users = [];
+    localBases = [];
+    localSystems = [];
+  }
+
+  $effect(() => {
+    const gen = appSession.sessionGeneration;
+    if (gen !== lastSessionGen) {
+      lastSessionGen = gen;
+      resetAccessControlOnSessionChange();
+    }
+  });
+
   async function loadAllData() {
+    if (!appSession.currentUser) return;
+    if (loadAbortCtrl) {
+      loadAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    loadAbortCtrl = ctrl;
+    const seq = ++loadSeq;
+    const startGen = appSession.sessionGeneration;
+
     loading = true;
     try {
       const [lvls, usrs, syss] = await Promise.all([
-        fetchAccessLevels(),
-        fetchUsers(),
-        fetchSystems().catch(() => []),
+        fetchAccessLevels({ signal: ctrl.signal }),
+        fetchUsers({ signal: ctrl.signal }),
+        fetchSystems({ signal: ctrl.signal }).catch((err) => {
+          if (isIgnorableSessionOrAbortError(err)) throw err;
+          return [];
+        }),
       ]);
+      if (
+        ctrl.signal.aborted ||
+        seq !== loadSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       levels = lvls;
       users = usrs;
       localSystems = syss.filter(s => s.is_active);
       if (bases.length === 0) {
-        localBases = await fetchBases();
+        const fetchedBases = await fetchBases({ signal: ctrl.signal });
+        if (
+          ctrl.signal.aborted ||
+          seq !== loadSeq ||
+          startGen !== appSession.sessionGeneration
+        ) {
+          return;
+        }
+        localBases = fetchedBases;
       }
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        seq !== loadSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       notify(err?.message || 'Error cargando módulo de seguridad', 'error', 'Accesos y Usuarios');
     } finally {
-      loading = false;
+      if (loadAbortCtrl === ctrl) {
+        loadAbortCtrl = null;
+        loading = false;
+      }
     }
   }
 
   onMount(() => {
+    const offReload = onDomainEvent('accessControl:reload', () => {
+      if (appSession.currentUser) {
+        void loadAllData();
+      }
+    });
     void loadAllData();
+    return () => {
+      offReload();
+      if (loadAbortCtrl) {
+        loadAbortCtrl.abort('unmount');
+        loadAbortCtrl = null;
+      }
+    };
   });
 
   // === ACCIONES NIVELES DE ACCESO ===
@@ -727,6 +828,10 @@
       can_view_dashboard_technicians: dashMaster && Boolean(levelPerms.can_view_dashboard_technicians),
       can_view_dashboard_recurrence: dashMaster && Boolean(levelPerms.can_view_dashboard_recurrence),
       can_view_dashboard_warranties: dashMaster && Boolean(levelPerms.can_view_dashboard_warranties),
+      can_manage_dashboard_warranties:
+        dashMaster &&
+        Boolean(levelPerms.can_view_dashboard_warranties) &&
+        Boolean(levelPerms.can_manage_dashboard_warranties),
       can_export_field_visibility: Boolean(levelPerms.can_view_field_visibility) && Boolean(levelPerms.can_export_field_visibility),
       can_view_checklists: Boolean(levelPerms.can_view_checklists),
       can_apply_checklists: Boolean(levelPerms.can_view_checklists) && Boolean(levelPerms.can_apply_checklists),
@@ -740,6 +845,7 @@
       can_manage_governance:
         isOwnerRank && Boolean(levelPerms.can_view_governance) && Boolean(levelPerms.can_manage_governance),
     };
+    const startGen = appSession.sessionGeneration;
     savingLevel = true;
     try {
       if (editingLevel) {
@@ -758,6 +864,7 @@
           is_active: levelIsActive,
           permissions: sanitizedPerms,
         });
+        if (startGen !== appSession.sessionGeneration) return;
         notify(`Nivel "${levelName.trim()}" actualizado.`, 'success', 'Nivel Actualizado');
       } else {
         await createAccessLevel({
@@ -775,27 +882,46 @@
           is_active: levelIsActive,
           permissions: sanitizedPerms,
         });
+        if (startGen !== appSession.sessionGeneration) return;
         notify(`Nivel "${levelName.trim()}" creado correctamente.`, 'success', 'Nuevo Nivel Modular');
       }
       isLevelModalOpen = false;
       await loadAllData();
+      if (startGen !== appSession.sessionGeneration) return;
       if (onProfileRefresh) await onProfileRefresh();
+      broadcastCrossTabDomainEvent('accessControl:reload', undefined, currentUser.id);
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return;
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        void loadAllData();
+      }
       notify(err?.message || 'No se pudo guardar el nivel de acceso', 'error', 'Error');
     } finally {
-      savingLevel = false;
+      if (startGen === appSession.sessionGeneration) {
+        savingLevel = false;
+      }
     }
   }
 
   function handleDeleteLevel(lvl: AccessLevel) {
     if (lvl.is_system || lvl.users_count > 0) return;
+    const startGen = appSession.sessionGeneration;
     onRequestConfirm(
       `¿Eliminar nivel "${lvl.name}"?`,
       `Se eliminará permanentemente el nivel modular "${lvl.name}" (${lvl.code}). Asegúrate de que no lo necesites antes de confirmar.`,
       async () => {
-        await deleteAccessLevel(lvl.id);
-        notify(`Nivel "${lvl.name}" eliminado.`, 'success', 'Nivel Eliminado');
-        await loadAllData();
+        try {
+          await deleteAccessLevel(lvl.id);
+          if (startGen !== appSession.sessionGeneration) return;
+          notify(`Nivel "${lvl.name}" eliminado.`, 'success', 'Nivel Eliminado');
+          await loadAllData();
+          broadcastCrossTabDomainEvent('accessControl:reload', undefined, currentUser.id);
+        } catch (err: any) {
+          if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+            void loadAllData();
+          }
+          throw err;
+        }
       }
     );
   }
@@ -936,6 +1062,8 @@
       return;
     }
 
+    const startGen = appSession.sessionGeneration;
+    const editedUserId = editingUser?.id ?? null;
     savingUser = true;
     try {
       if (editingUser) {
@@ -959,6 +1087,7 @@
           is_active: uIsActive,
           must_change_password: uMustChangePassword,
         });
+        if (startGen !== appSession.sessionGeneration) return;
         notify(`Usuario "${uFullName.trim()}" actualizado.`, 'success', 'Cuenta Actualizada');
       } else {
         await createUser({
@@ -977,32 +1106,53 @@
           is_active: uIsActive,
           must_change_password: uMustChangePassword,
         });
+        if (startGen !== appSession.sessionGeneration) return;
         notify(`Usuario "@${cleanUsername}" creado correctamente.`, 'success', 'Usuario Creado');
       }
       isUserModalOpen = false;
+      uPassword = '';
+      uShowPassword = false;
       await loadAllData();
-      if (editingUser?.id === currentUser.id && onProfileRefresh) {
+      if (startGen !== appSession.sessionGeneration) return;
+      if (editedUserId === currentUser.id && onProfileRefresh) {
         await onProfileRefresh();
       }
+      broadcastCrossTabDomainEvent('accessControl:reload', undefined, currentUser.id);
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return;
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        void loadAllData();
+      }
       notify(err?.message || 'No se pudo guardar el usuario', 'error', 'Error');
     } finally {
-      savingUser = false;
+      if (startGen === appSession.sessionGeneration) {
+        savingUser = false;
+      }
     }
   }
 
   async function handleToggleUserActive(u: UserAccountView) {
     if (u.id === currentUser.id) return;
     const nextState = !u.is_active;
+    const startGen = appSession.sessionGeneration;
 
     if (!nextState) {
       onRequestConfirm(
         `¿Desactivar cuenta de ${u.full_name}?`,
         `El usuario @${u.username} perderá el acceso de inmediato y se cerrarán todas sus sesiones activas.`,
         async () => {
-          await updateUser(u.id, { is_active: false });
-          notify(`Cuenta "${u.full_name}" desactivada y sesiones revocadas.`, 'success', 'Cuenta Desactivada');
-          await loadAllData();
+          try {
+            await updateUser(u.id, { is_active: false });
+            if (startGen !== appSession.sessionGeneration) return;
+            notify(`Cuenta "${u.full_name}" desactivada y sesiones revocadas.`, 'success', 'Cuenta Desactivada');
+            await loadAllData();
+            broadcastCrossTabDomainEvent('accessControl:reload', undefined, currentUser.id);
+          } catch (err: any) {
+            if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+              void loadAllData();
+            }
+            throw err;
+          }
         },
         {
           countdownLabel: 'Desactivar',
@@ -1015,22 +1165,38 @@
 
     try {
       await updateUser(u.id, { is_active: true });
+      if (startGen !== appSession.sessionGeneration) return;
       notify(`Cuenta "${u.full_name}" reactivada.`, 'success', 'Estado Actualizado');
       await loadAllData();
+      broadcastCrossTabDomainEvent('accessControl:reload', undefined, currentUser.id);
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return;
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        void loadAllData();
+      }
       notify(err?.message || 'Error activando usuario', 'error', 'Error');
     }
   }
 
   function handleDeleteUser(u: UserAccountView) {
     if (u.id === currentUser.id) return;
+    const startGen = appSession.sessionGeneration;
     onRequestConfirm(
       `¿Eliminar usuario "${u.full_name}"?`,
       `Se eliminará permanentemente la cuenta @${u.username} junto con sus permisos y sesiones. Si tiene bitácoras registradas, el sistema protegerá la auditoría.`,
       async () => {
-        await deleteUser(u.id);
-        notify(`Usuario "${u.full_name}" eliminado.`, 'success', 'Usuario Eliminado');
-        await loadAllData();
+        try {
+          await deleteUser(u.id);
+          if (startGen !== appSession.sessionGeneration) return;
+          notify(`Usuario "${u.full_name}" eliminado.`, 'success', 'Usuario Eliminado');
+          await loadAllData();
+          broadcastCrossTabDomainEvent('accessControl:reload', undefined, currentUser.id);
+        } catch (err: any) {
+          if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+            void loadAllData();
+          }
+          throw err;
+        }
       }
     );
   }
@@ -2233,10 +2399,10 @@
               {/each}
             </div>
 
-            {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_export_dashboard_excel')].filter(Boolean) as exportDef}
-              {#if exportDef}
-                {@const exportCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? (currentUser.hierarchy_rank >= 50))}
-                <div class="pl-4 pt-1">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-4 pt-1">
+              {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_export_dashboard_excel')].filter(Boolean) as exportDef}
+                {#if exportDef}
+                  {@const exportCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? (currentUser.hierarchy_rank >= 50))}
                   <label
                     class={`px-2.5 py-1.5 rounded border flex items-start gap-2 transition-colors ${
                       levelPerms.can_export_dashboard_excel && levelPerms.can_view_dashboard
@@ -2265,9 +2431,52 @@
                       <div class="text-[9px] text-slate-400">{exportDef.desc}</div>
                     </div>
                   </label>
-                </div>
-              {/if}
-            {/each}
+                {/if}
+              {/each}
+
+              {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_manage_dashboard_warranties')].filter(Boolean) as warrMgrDef}
+                {#if warrMgrDef}
+                  {@const warrViewOn = Boolean(levelPerms.can_view_dashboard) && Boolean(levelPerms.can_view_dashboard_warranties)}
+                  {@const warrMgrCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_view_dashboard_warranties ?? true) && Boolean(currentUser.permissions?.can_manage_dashboard_warranties ?? (currentUser.hierarchy_rank >= 50))}
+                  {@const ordersModeForWarr = getOrdersAccessMode(levelPerms)}
+                  <label
+                    class={`px-2.5 py-1.5 rounded border flex items-start gap-2 transition-colors ${
+                      Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn
+                        ? isDarkMode
+                          ? 'bg-indigo-950/35 border-indigo-500/40 text-indigo-100'
+                          : 'bg-indigo-50 border-indigo-300 text-indigo-900'
+                        : isDarkMode
+                          ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                    } ${!warrViewOn || !warrMgrCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn}
+                      disabled={!warrViewOn || !warrMgrCaller || Boolean(editingLevel?.is_system)}
+                      onchange={(ev) => {
+                        levelPerms = {
+                          ...levelPerms,
+                          can_manage_dashboard_warranties: (ev.currentTarget as HTMLInputElement).checked,
+                        };
+                      }}
+                      class="mt-0.5 accent-indigo-500"
+                    />
+                    <div class="min-w-0 leading-tight">
+                      <div class="font-semibold text-[11px] flex items-center gap-1.5 flex-wrap">
+                        <span>{warrMgrDef.label}</span>
+                        {#if Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn && ordersModeForWarr !== 'manage'}
+                          <span class="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-400">
+                            En espera: Órdenes en {ordersModeForWarr === 'view' ? 'Solo vista' : 'Sin acceso'}
+                          </span>
+                        {/if}
+                      </div>
+                      <div class="text-[9px] text-slate-400">{warrMgrDef.desc}</div>
+                    </div>
+                  </label>
+                {/if}
+              {/each}
+            </div>
           </div>
 
           <!-- 3. Checklists e Inspecciones de Técnicos (Acceso y Funciones) -->

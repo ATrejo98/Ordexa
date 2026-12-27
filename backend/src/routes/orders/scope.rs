@@ -289,10 +289,10 @@ pub(super) fn build_scheduled_tech_mismatch_filter_sql(admin_pred_sql: &str) -> 
         r#"NOT wo.is_excluded_from_ense
     AND wo.resolved_tab = 'ABIERTA'
     AND wo.scheduled_technician_id IS NOT NULL
-    AND NULLIF(TRIM(wo.jireh_official_tech), '') IS NOT NULL
-    AND NOT ({admin_pred_sql})
     AND wo.resolved_jireh_tech_id IS NOT NULL
     AND wo.resolved_jireh_tech_id <> wo.scheduled_technician_id
+    AND NULLIF(TRIM(wo.jireh_official_tech), '') IS NOT NULL
+    AND NOT ({admin_pred_sql})
     AND UPPER(TRIM(wo.jireh_official_tech)) <> UPPER(TRIM(COALESCE(t.full_name, '')))"#
     )
 }

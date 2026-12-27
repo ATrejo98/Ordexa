@@ -1,4 +1,5 @@
 import {
+  ApiHttpError,
   checkExistingChecklistInspection,
   createChecklistAuditType,
   createChecklistCategory,
@@ -15,6 +16,7 @@ import {
   fetchChecklistInspectionDetail,
   fetchChecklistInspections,
   fetchChecklistTemplates,
+  isIgnorableSessionOrAbortError,
   logStoreLoadError,
   requestChecklistReopen,
   reviewChecklistReopen,
@@ -29,10 +31,19 @@ import {
   buildAnswerPayloadList,
   buildDefaultAnswersForTemplate,
   buildTemplateViewFromDetail,
+  clearChecklistDraftFromStorage,
   computeLiveChecklistScore,
+  isConcurrencyConflictStatus,
+  loadChecklistDraftFromStorage,
+  mergeDraftWithServerDetail,
+  saveChecklistDraftToStorage,
   type LiveAnswerDraft,
 } from '../checklistScoring';
-import { compressFieldImage } from '../imageCompression';
+import {
+  compressFieldImage,
+  isImageProcessingAbortError,
+  revokeCompressedPreviewUrls,
+} from '../imageCompression';
 import type {
   CheckExistingInspectionResponse,
   ChecklistAnswerState,
@@ -49,7 +60,7 @@ import type {
   UpdateChecklistTemplateRequest,
 } from '../types';
 import { appSession } from './appSession.svelte';
-import { onDomainEvent } from './domainEvents';
+import { broadcastCrossTabDomainEvent, onDomainEvent } from './domainEvents';
 
 export interface PendingChecklistPhoto {
   id: string;
@@ -96,6 +107,7 @@ export class ChecklistsStore {
 
   // Candado previo / sesión en curso / reapertura
   activeInspectionId = $state<string | null>(null);
+  activeInspectionVersion = $state<number | null>(null);
   activeWorkflowStatus = $state<ChecklistWorkflowStatus | null>(null);
   activeReopenReason = $state<string | null>(null);
   activeSessionTemplateSnapshot = $state<ChecklistTemplateView | null>(null);
@@ -132,6 +144,21 @@ export class ChecklistsStore {
   // Configurador de plantillas
   configTemplateId = $state<string>('');
   savingConfig = $state<boolean>(false);
+
+  private templatesAbortCtrl: AbortController | null = null;
+  private auditTypesAbortCtrl: AbortController | null = null;
+  private inspectionsAbortCtrl: AbortController | null = null;
+  private checkExistingAbortCtrl: AbortController | null = null;
+  private detailAbortCtrl: AbortController | null = null;
+  private exportExcelAbortCtrl: AbortController | null = null;
+  private exportIndivAbortCtrl: AbortController | null = null;
+  private photoCompressAbortCtrl: AbortController | null = null;
+
+  private templatesSeq = 0;
+  private auditTypesSeq = 0;
+  private inspectionsSeq = 0;
+  private detailSeq = 0;
+  private activeDownloadUrls = new Map<string, number>();
 
   activeTemplates = $derived(this.templates.filter((t) => t.is_active));
   isSessionUnlocked = $derived(
@@ -178,12 +205,92 @@ export class ChecklistsStore {
   );
 
   constructor() {
-    appSession.registerSessionResetHook(() => this.reset());
+    appSession.registerSessionResetHook((clearStorage) => this.reset(clearStorage));
     onDomainEvent('checklists:reload', () => {
       if (appSession.activeView === 'checklists' && appSession.canViewChecklists) {
         void this.loadInspections();
+        if (appSession.checklistSubtab === 'config') {
+          void this.loadAuditTypes(true);
+          void this.loadTemplates(true);
+        }
       }
     });
+    onDomainEvent('backup:restored', () => {
+      clearChecklistDraftFromStorage(this.getDraftStorage());
+      this.reset(true);
+      if (appSession.activeView === 'checklists' && appSession.canViewChecklists) {
+        void this.loadAuditTypes();
+        void this.loadTemplates();
+        void this.loadInspections(true);
+      }
+    });
+  }
+
+  private getDraftStorage(): Storage | null {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  }
+
+  persistActiveDraft = (): void => {
+    if (!this.isSessionUnlocked || !this.activeInspectionId) return;
+    const userId = appSession.currentUser?.id;
+    if (!userId) return;
+    saveChecklistDraftToStorage(this.getDraftStorage(), {
+      version: 1,
+      userId,
+      inspectionId: this.activeInspectionId,
+      savedAt: Date.now(),
+      vehiclePlate: this.vehiclePlate,
+      generalNotes: this.generalNotes,
+      selectedAssistantIds: [...this.selectedAssistantIds],
+      removedAttachmentIds: [...this.removedAttachmentIds],
+      existingAttachmentItemOverrides: { ...this.existingAttachmentItemOverrides },
+      answersByItem: { ...this.answersByItem },
+    });
+  };
+
+  private clearPersistedDraftFor(inspectionId: string | null | undefined): void {
+    if (!inspectionId) return;
+    clearChecklistDraftFromStorage(
+      this.getDraftStorage(),
+      appSession.currentUser?.id,
+      inspectionId
+    );
+  }
+
+  private abortAllPendingRequests(reason: string): void {
+    const controllers = [
+      this.templatesAbortCtrl,
+      this.auditTypesAbortCtrl,
+      this.inspectionsAbortCtrl,
+      this.checkExistingAbortCtrl,
+      this.detailAbortCtrl,
+      this.exportExcelAbortCtrl,
+      this.exportIndivAbortCtrl,
+    ];
+    for (const c of controllers) {
+      if (c) {
+        c.abort(reason);
+      }
+    }
+    this.templatesAbortCtrl = null;
+    this.auditTypesAbortCtrl = null;
+    this.inspectionsAbortCtrl = null;
+    this.checkExistingAbortCtrl = null;
+    this.detailAbortCtrl = null;
+    this.exportExcelAbortCtrl = null;
+    this.exportIndivAbortCtrl = null;
+  }
+
+  private revokeActiveDownloadUrls(): void {
+    for (const [url, timerId] of this.activeDownloadUrls.entries()) {
+      window.clearTimeout(timerId);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+    this.activeDownloadUrls.clear();
   }
 
   private revokePendingPhotoUrls(): void {
@@ -196,13 +303,27 @@ export class ChecklistsStore {
     }
   }
 
-  private clearActiveSessionState(): void {
+  private cancelPhotoCompression(): void {
+    if (this.photoCompressAbortCtrl) {
+      this.photoCompressAbortCtrl.abort('cancelled');
+      this.photoCompressAbortCtrl = null;
+    }
+    this.compressingPhotos = false;
+  }
+
+  private clearActiveSessionState(clearPersistedDraft = true): void {
+    const closingInspectionId = this.activeInspectionId;
+    if (clearPersistedDraft && closingInspectionId) {
+      this.clearPersistedDraftFor(closingInspectionId);
+    }
+    this.cancelPhotoCompression();
     this.revokePendingPhotoUrls();
     this.pendingPhotos = [];
     this.vehiclePlate = '';
     this.generalNotes = '';
     this.selectedAssistantIds = [];
     this.activeInspectionId = null;
+    this.activeInspectionVersion = null;
     this.activeWorkflowStatus = null;
     this.activeReopenReason = null;
     this.activeSessionTemplateSnapshot = null;
@@ -214,8 +335,18 @@ export class ChecklistsStore {
     this.answersByItem = buildDefaultAnswersForTemplate(tpl);
   }
 
-  reset(): void {
+  reset(clearStorage = false): void {
+    this.templatesSeq += 1;
+    this.auditTypesSeq += 1;
+    this.inspectionsSeq += 1;
+    this.detailSeq += 1;
+    this.cancelPhotoCompression();
     this.revokePendingPhotoUrls();
+    this.revokeActiveDownloadUrls();
+    this.abortAllPendingRequests('reset');
+    if (clearStorage) {
+      clearChecklistDraftFromStorage(this.getDraftStorage());
+    }
     this.auditTypes = [];
     this.loadingAuditTypes = false;
     this.templates = [];
@@ -232,6 +363,7 @@ export class ChecklistsStore {
     this.compressingPhotos = false;
     this.submittingInspection = false;
     this.activeInspectionId = null;
+    this.activeInspectionVersion = null;
     this.activeWorkflowStatus = null;
     this.activeReopenReason = null;
     this.activeSessionTemplateSnapshot = null;
@@ -277,11 +409,13 @@ export class ChecklistsStore {
     if (!techId || techId === this.selectedTechId) return;
     if (!this.selectedAssistantIds.includes(techId)) {
       this.selectedAssistantIds = [...this.selectedAssistantIds, techId];
+      this.persistActiveDraft();
     }
   };
 
   removeAssistant = (techId: string): void => {
     this.selectedAssistantIds = this.selectedAssistantIds.filter((id) => id !== techId);
+    this.persistActiveDraft();
   };
 
   setItemState(itemId: string, state: ChecklistAnswerState): void {
@@ -295,6 +429,7 @@ export class ChecklistsStore {
       ...this.answersByItem,
       [itemId]: { ...prev, state },
     };
+    this.persistActiveDraft();
   }
 
   setItemNote(itemId: string, note: string): void {
@@ -308,6 +443,7 @@ export class ChecklistsStore {
       ...this.answersByItem,
       [itemId]: { ...prev, note },
     };
+    this.persistActiveDraft();
   }
 
   setItemQuantity(itemId: string, actualQuantity: number | null): void {
@@ -325,31 +461,60 @@ export class ChecklistsStore {
       ...this.answersByItem,
       [itemId]: { ...prev, actualQuantity: sanitized },
     };
+    this.persistActiveDraft();
   }
 
   loadTemplates = async (forceIncludeInactive = false): Promise<void> => {
-    if (!appSession.canViewChecklists) return;
+    if (!appSession.canViewChecklists || !appSession.currentUser) return;
+    if (this.templatesAbortCtrl) {
+      this.templatesAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.templatesAbortCtrl = ctrl;
+    const seq = ++this.templatesSeq;
+    const startGen = appSession.sessionGeneration;
+
     this.loadingTemplates = true;
     try {
       const includeInactive = forceIncludeInactive || appSession.canManageChecklistTemplates;
-      const list = await fetchChecklistTemplates(includeInactive);
+      const list = await fetchChecklistTemplates(includeInactive, { signal: ctrl.signal });
+      if (
+        ctrl.signal.aborted ||
+        seq !== this.templatesSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       this.templates = list;
 
-      const applyList = list.filter((t) => t.is_active);
-      if (applyList.length > 0 && !applyList.some((t) => t.id === this.selectedTemplateId)) {
-        this.selectApplyTemplate(applyList[0].id);
-      } else if (applyList.length > 0 && Object.keys(this.answersByItem).length === 0) {
-        const currentTpl = applyList.find((t) => t.id === this.selectedTemplateId) ?? applyList[0];
-        this.answersByItem = buildDefaultAnswersForTemplate(currentTpl);
+      if (!this.isSessionUnlocked) {
+        const applyList = list.filter((t) => t.is_active);
+        if (applyList.length > 0 && !applyList.some((t) => t.id === this.selectedTemplateId)) {
+          this.selectApplyTemplate(applyList[0].id);
+        } else if (applyList.length > 0 && Object.keys(this.answersByItem).length === 0) {
+          const currentTpl = applyList.find((t) => t.id === this.selectedTemplateId) ?? applyList[0];
+          this.answersByItem = buildDefaultAnswersForTemplate(currentTpl);
+        }
       }
 
       if (list.length > 0 && !list.some((t) => t.id === this.configTemplateId)) {
         this.configTemplateId = list[0].id;
       }
     } catch (err) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        seq !== this.templatesSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       logStoreLoadError('Error cargando plantillas de checklists:', err);
     } finally {
-      this.loadingTemplates = false;
+      if (this.templatesAbortCtrl === ctrl) {
+        this.templatesAbortCtrl = null;
+        this.loadingTemplates = false;
+      }
     }
   };
 
@@ -374,13 +539,42 @@ export class ChecklistsStore {
   loadInspections = async (resetPage = false): Promise<void> => {
     if (!appSession.canViewChecklists) return;
     if (resetPage) this.historyPage = 1;
+    if (this.inspectionsAbortCtrl) {
+      this.inspectionsAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.inspectionsAbortCtrl = ctrl;
+    const seq = ++this.inspectionsSeq;
+    const gen = appSession.sessionGeneration;
+
     this.loadingInspections = true;
     try {
-      this.inspectionsData = await fetchChecklistInspections(this.buildCurrentHistoryParams());
+      const data = await fetchChecklistInspections(this.buildCurrentHistoryParams(), {
+        signal: ctrl.signal,
+      });
+      if (
+        gen !== appSession.sessionGeneration ||
+        ctrl.signal.aborted ||
+        seq !== this.inspectionsSeq
+      ) {
+        return;
+      }
+      this.inspectionsData = data;
     } catch (err) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        gen !== appSession.sessionGeneration ||
+        seq !== this.inspectionsSeq
+      ) {
+        return;
+      }
       logStoreLoadError('Error cargando inspecciones de checklists:', err);
     } finally {
-      this.loadingInspections = false;
+      if (this.inspectionsAbortCtrl === ctrl) {
+        this.inspectionsAbortCtrl = null;
+        this.loadingInspections = false;
+      }
     }
   };
 
@@ -425,6 +619,15 @@ export class ChecklistsStore {
       }
     }
 
+    if (this.compressingPhotos) {
+      appSession.showNotification(
+        'Espera un momento a que termine la compresión actual antes de agregar más fotos.',
+        'info',
+        'Procesando Evidencias'
+      );
+      return;
+    }
+
     const toProcess = list.slice(0, remaining);
     if (list.length > remaining) {
       appSession.showNotification(
@@ -434,11 +637,37 @@ export class ChecklistsStore {
       );
     }
 
+    if (this.photoCompressAbortCtrl) {
+      this.photoCompressAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.photoCompressAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
+    const startInspId = this.activeInspectionId;
+    const startTechId = this.selectedTechId;
+    const startTplId = this.selectedTemplateId;
+    const startDate = this.inspectionDate;
+
     this.compressingPhotos = true;
+    const next: PendingChecklistPhoto[] = [];
     try {
-      const next: PendingChecklistPhoto[] = [];
       for (const file of toProcess) {
-        const res = await compressFieldImage(file);
+        if (ctrl.signal.aborted || appSession.sessionGeneration !== startGen) {
+          revokeCompressedPreviewUrls(next);
+          return;
+        }
+        const res = await compressFieldImage(file, { signal: ctrl.signal });
+        if (
+          ctrl.signal.aborted ||
+          appSession.sessionGeneration !== startGen ||
+          this.activeInspectionId !== startInspId ||
+          this.selectedTechId !== startTechId ||
+          this.selectedTemplateId !== startTplId ||
+          this.inspectionDate !== startDate
+        ) {
+          revokeCompressedPreviewUrls([res, ...next]);
+          return;
+        }
         next.push({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           blob: res.blob,
@@ -458,13 +687,20 @@ export class ChecklistsStore {
       }
       this.pendingPhotos = [...this.pendingPhotos, ...next];
     } catch (err: any) {
+      revokeCompressedPreviewUrls(next);
+      if (isImageProcessingAbortError(err) || ctrl.signal.aborted || appSession.sessionGeneration !== startGen) {
+        return;
+      }
       appSession.showNotification(
         err?.message || 'No se pudo comprimir la fotografía seleccionada.',
         'error',
         'Error en Evidencia'
       );
     } finally {
-      this.compressingPhotos = false;
+      if (this.photoCompressAbortCtrl === ctrl) {
+        this.photoCompressAbortCtrl = null;
+        this.compressingPhotos = false;
+      }
     }
   };
 
@@ -474,6 +710,7 @@ export class ChecklistsStore {
       ...this.existingAttachmentItemOverrides,
       [attachmentId]: itemId,
     };
+    this.persistActiveDraft();
   };
 
   removePendingPhoto(id: string): void {
@@ -490,6 +727,10 @@ export class ChecklistsStore {
 
   checkExistingForSelection = async (): Promise<void> => {
     if (this.isSessionUnlocked || !appSession.canViewChecklists) {
+      if (this.checkExistingAbortCtrl) {
+        this.checkExistingAbortCtrl.abort('session_unlocked');
+        this.checkExistingAbortCtrl = null;
+      }
       this.existingConflict = null;
       return;
     }
@@ -498,17 +739,33 @@ export class ChecklistsStore {
       this.existingConflict = null;
       return;
     }
+    if (this.checkExistingAbortCtrl) {
+      this.checkExistingAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.checkExistingAbortCtrl = ctrl;
+    const gen = appSession.sessionGeneration;
+
     this.checkingExisting = true;
     try {
-      this.existingConflict = await checkExistingChecklistInspection({
-        template_id: tpl.id,
-        technician_id: this.selectedTechId,
-        inspection_date: this.inspectionDate,
-      });
-    } catch {
+      const res = await checkExistingChecklistInspection(
+        {
+          template_id: tpl.id,
+          technician_id: this.selectedTechId,
+          inspection_date: this.inspectionDate,
+        },
+        { signal: ctrl.signal }
+      );
+      if (gen !== appSession.sessionGeneration || ctrl.signal.aborted) return;
+      this.existingConflict = res;
+    } catch (err) {
+      if (isIgnorableSessionOrAbortError(err)) return;
       this.existingConflict = null;
     } finally {
-      this.checkingExisting = false;
+      if (this.checkExistingAbortCtrl === ctrl) {
+        this.checkExistingAbortCtrl = null;
+        this.checkingExisting = false;
+      }
     }
   };
 
@@ -519,6 +776,7 @@ export class ChecklistsStore {
     this.existingAttachmentItemOverrides = {};
     const insp = detail.inspection;
     this.activeInspectionId = insp.id;
+    this.activeInspectionVersion = insp.version ?? 1;
     this.activeWorkflowStatus = insp.workflow_status;
     this.activeReopenReason = insp.reopen_request_reason || insp.reopen_review_note || null;
     this.selectedTechId = insp.technician_id;
@@ -563,9 +821,24 @@ export class ChecklistsStore {
   }
 
   openResumeInApplyTab = async (id: string): Promise<void> => {
+    if (this.detailAbortCtrl) {
+      this.detailAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.detailAbortCtrl = ctrl;
+    const seq = ++this.detailSeq;
+    const startGen = appSession.sessionGeneration;
+
     this.loadingDetail = true;
     try {
-      const detail = await fetchChecklistInspectionDetail(id);
+      const detail = await fetchChecklistInspectionDetail(id, { signal: ctrl.signal });
+      if (
+        ctrl.signal.aborted ||
+        seq !== this.detailSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       if (detail.inspection.workflow_status === 'FINALIZADA') {
         this.selectedDetail = detail;
         appSession.showNotification(
@@ -576,22 +849,48 @@ export class ChecklistsStore {
         return;
       }
       this.hydrateFromInspectionDetail(detail);
+      const userId = appSession.currentUser?.id;
+      const savedDraft = userId
+        ? loadChecklistDraftFromStorage(this.getDraftStorage(), userId, detail.inspection.id)
+        : null;
+      if (savedDraft) {
+        const merged = mergeDraftWithServerDetail(savedDraft, detail);
+        this.vehiclePlate = merged.vehiclePlate;
+        this.generalNotes = merged.generalNotes;
+        this.selectedAssistantIds = merged.selectedAssistantIds;
+        this.removedAttachmentIds = merged.removedAttachmentIds;
+        this.existingAttachmentItemOverrides = merged.existingAttachmentItemOverrides;
+        this.answersByItem = merged.answersByItem;
+      }
       appSession.checklistSubtab = 'apply';
       appSession.showNotification(
-        detail.inspection.workflow_status === 'REABIERTA'
-          ? 'Auditoría reabierta lista para editar y volver a concluir.'
-          : 'Auditoría en curso retomada.',
+        savedDraft
+          ? 'Auditoría retomada junto con tu borrador local no guardado.'
+          : detail.inspection.workflow_status === 'REABIERTA'
+            ? 'Auditoría reabierta lista para editar y volver a concluir.'
+            : 'Auditoría en curso retomada.',
         'info',
         'Sesión Desbloqueada'
       );
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        seq !== this.detailSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       appSession.showNotification(
         err?.message || 'No se pudo cargar la auditoría.',
         'error',
         'Error'
       );
     } finally {
-      this.loadingDetail = false;
+      if (this.detailAbortCtrl === ctrl) {
+        this.detailAbortCtrl = null;
+        this.loadingDetail = false;
+      }
     }
   };
 
@@ -615,6 +914,7 @@ export class ChecklistsStore {
       return false;
     }
 
+    const startGen = appSession.sessionGeneration;
     this.startingInspection = true;
     try {
       const detail = await startChecklistInspection({
@@ -627,16 +927,23 @@ export class ChecklistsStore {
           ? this.selectedAssistantIds.filter((id) => id !== this.selectedTechId)
           : [],
       });
+      if (startGen !== appSession.sessionGeneration) return false;
+
       this.startConfirmModalOpen = false;
       this.hydrateFromInspectionDetail(detail);
+      this.persistActiveDraft();
       appSession.showNotification(
         'Auditoría iniciada y desbloqueada. Al terminar presiona "Concluir Auditoría".',
         'success',
         'Auditoría Iniciada'
       );
       void this.loadInspections(true);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) {
+        return false;
+      }
       this.startConfirmModalOpen = false;
       appSession.showNotification(
         err?.message || 'No se pudo iniciar la auditoría.',
@@ -644,9 +951,14 @@ export class ChecklistsStore {
         'Bloqueo / Validación'
       );
       void this.checkExistingForSelection();
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        void this.loadInspections();
+      }
       return false;
     } finally {
-      this.startingInspection = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.startingInspection = false;
+      }
     }
   };
 
@@ -657,6 +969,7 @@ export class ChecklistsStore {
     } else {
       this.removedAttachmentIds = [...this.removedAttachmentIds, attId];
     }
+    this.persistActiveDraft();
   }
 
   saveOrConcludeInspection = async (conclude: boolean): Promise<boolean> => {
@@ -707,9 +1020,13 @@ export class ChecklistsStore {
         item_id: rawItemId || null,
       }));
 
+    const startGen = appSession.sessionGeneration;
+    const targetInspectionId = this.activeInspectionId;
+    this.persistActiveDraft();
+
     this.submittingInspection = true;
     try {
-      const detail = await saveChecklistInspection(this.activeInspectionId, {
+      const detail = await saveChecklistInspection(targetInspectionId, {
         vehicle_plate: this.vehiclePlate.trim(),
         general_notes: this.generalNotes.trim() || undefined,
         assistant_ids: tpl.allow_assistants
@@ -728,10 +1045,12 @@ export class ChecklistsStore {
         removed_attachment_ids: this.removedAttachmentIds,
         attachment_item_updates: attachmentItemUpdates,
         conclude,
+        expected_version: this.activeInspectionVersion ?? 1,
       });
+      if (startGen !== appSession.sessionGeneration) return false;
 
       if (conclude) {
-        this.clearActiveSessionState();
+        this.clearActiveSessionState(true);
         this.selectedDetail = detail;
         appSession.showNotification(
           `Auditoría concluida y cerrada: ${detail.inspection.score_pct}% global.`,
@@ -739,8 +1058,10 @@ export class ChecklistsStore {
           'Auditoría Finalizada'
         );
         await Promise.all([this.loadInspections(true), this.loadTemplates()]);
+        if (startGen !== appSession.sessionGeneration) return false;
         void this.checkExistingForSelection();
       } else {
+        this.clearPersistedDraftFor(targetInspectionId);
         this.hydrateFromInspectionDetail(detail);
         appSession.showNotification(
           'Avance y evidencias guardadas en la auditoría abierta.',
@@ -749,8 +1070,57 @@ export class ChecklistsStore {
         );
         void this.loadInspections();
       }
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) {
+        return false;
+      }
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        try {
+          const latest = await fetchChecklistInspectionDetail(targetInspectionId);
+          if (startGen !== appSession.sessionGeneration) return false;
+          void this.loadInspections();
+
+          if (latest.inspection.workflow_status === 'FINALIZADA') {
+            this.clearActiveSessionState(true);
+            this.selectedDetail = latest;
+            appSession.showNotification(
+              `Esta auditoría ya fue finalizada en otra pestaña o sesión (v${latest.inspection.version ?? 1}). Se mostró el detalle actualizado.`,
+              'warning',
+              'Auditoría Ya Finalizada'
+            );
+          } else {
+            const validAttachmentIds = new Set(latest.attachments.map((a) => a.id));
+            this.activeInspectionVersion = latest.inspection.version ?? 1;
+            this.activeWorkflowStatus = latest.inspection.workflow_status;
+            this.existingAttachments = [...latest.attachments];
+            this.removedAttachmentIds = this.removedAttachmentIds.filter((id) =>
+              validAttachmentIds.has(id)
+            );
+            const cleanOverrides: Record<string, string> = {};
+            for (const [attId, itemId] of Object.entries(this.existingAttachmentItemOverrides)) {
+              if (validAttachmentIds.has(attId)) {
+                cleanOverrides[attId] = itemId;
+              }
+            }
+            this.existingAttachmentItemOverrides = cleanOverrides;
+            this.persistActiveDraft();
+            appSession.showNotification(
+              `Otro usuario o pestaña guardó cambios (ahora v${this.activeInspectionVersion}). Conservamos tus respuestas y fotos; revisa y presiona Guardar o Concluir nuevamente.`,
+              'warning',
+              'Conflicto de Concurrencia Resuelto'
+            );
+          }
+        } catch {
+          appSession.showNotification(
+            err?.message || 'Conflicto de versión (409/428). Recarga el historial e intenta de nuevo.',
+            'warning',
+            'Conflicto de Concurrencia'
+          );
+        }
+        return false;
+      }
       appSession.showNotification(
         err?.message || 'Error guardando la auditoría.',
         'error',
@@ -758,28 +1128,66 @@ export class ChecklistsStore {
       );
       return false;
     } finally {
-      this.submittingInspection = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.submittingInspection = false;
+      }
     }
   };
+
+  private resolveInspectionVersion(id: string, explicitVersion?: number): number {
+    if (typeof explicitVersion === 'number' && Number.isFinite(explicitVersion)) {
+      return explicitVersion;
+    }
+    if (this.selectedDetail?.inspection.id === id) {
+      return this.selectedDetail.inspection.version ?? 1;
+    }
+    if (this.activeInspectionId === id && this.activeInspectionVersion !== null) {
+      return this.activeInspectionVersion;
+    }
+    const listed = this.inspectionsData?.items.find((row) => row.id === id);
+    return listed?.version ?? 1;
+  }
 
   exitUnlockedSession = (): void => {
     if (!this.activeInspectionId) return;
     const inspId = this.activeInspectionId;
+    const expectedVersion = this.resolveInspectionVersion(inspId, this.activeInspectionVersion ?? undefined);
     const isDraft = this.activeWorkflowStatus === 'EN_CURSO';
     if (!isDraft) {
-      this.clearActiveSessionState();
+      this.clearActiveSessionState(true);
       void this.checkExistingForSelection();
       return;
     }
+    const startGen = appSession.sessionGeneration;
     appSession.requestDeleteConfirmation(
       'Cancelar Auditoría en Curso',
       'Se descartará esta auditoría en curso (aún no concluida) para liberar al técnico y la fecha seleccionada.',
       async () => {
-        await deleteChecklistInspection(inspId);
-        this.clearActiveSessionState();
-        appSession.showNotification('Auditoría en curso cancelada.', 'info', 'Cancelada');
-        await Promise.all([this.loadInspections(), this.loadTemplates()]);
-        void this.checkExistingForSelection();
+        try {
+          await deleteChecklistInspection(inspId, expectedVersion);
+          if (startGen !== appSession.sessionGeneration) return;
+          this.clearActiveSessionState(true);
+          appSession.showNotification('Auditoría en curso cancelada.', 'info', 'Cancelada');
+          await Promise.all([this.loadInspections(), this.loadTemplates()]);
+          void this.checkExistingForSelection();
+          broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
+        } catch (err: any) {
+          if (
+            startGen === appSession.sessionGeneration &&
+            err instanceof ApiHttpError &&
+            isConcurrencyConflictStatus(err.status)
+          ) {
+            void this.loadInspections();
+            void fetchChecklistInspectionDetail(inspId)
+              .then((latest) => {
+                if (startGen !== appSession.sessionGeneration) return;
+                this.activeInspectionVersion = latest.inspection.version ?? expectedVersion;
+                this.activeWorkflowStatus = latest.inspection.workflow_status;
+              })
+              .catch(() => {});
+          }
+          throw err;
+        }
       },
       {
         actionLabel: 'Descartar Borrador',
@@ -789,11 +1197,14 @@ export class ChecklistsStore {
     );
   };
 
-  sendReopenRequest = async (id: string, reason: string): Promise<boolean> => {
+  sendReopenRequest = async (id: string, reason: string, expectedVersion?: number): Promise<boolean> => {
     if (!appSession.canApplyChecklists) return false;
+    const startGen = appSession.sessionGeneration;
     this.reopenActionLoading = true;
     try {
-      const detail = await requestChecklistReopen(id, reason.trim());
+      const ver = this.resolveInspectionVersion(id, expectedVersion);
+      const detail = await requestChecklistReopen(id, reason.trim(), ver);
+      if (startGen !== appSession.sessionGeneration) return false;
       this.selectedDetail = detail;
       appSession.showNotification(
         'Solicitud enviada a Jefatura / Gerencia para autorizar la reapertura.',
@@ -801,8 +1212,29 @@ export class ChecklistsStore {
         'Solicitud Enviada'
       );
       await this.loadInspections();
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) {
+        return false;
+      }
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        try {
+          const latest = await fetchChecklistInspectionDetail(id);
+          if (startGen === appSession.sessionGeneration) {
+            this.selectedDetail = latest;
+          }
+        } catch {
+          // ignorar
+        }
+        void this.loadInspections();
+        appSession.showNotification(
+          'La auditoría cambió de versión recientemente. Se actualizó su ficha; intenta enviar la solicitud nuevamente.',
+          'warning',
+          'Versión Actualizada'
+        );
+        return false;
+      }
       appSession.showNotification(
         err?.message || 'No se pudo enviar la solicitud de reapertura.',
         'error',
@@ -810,22 +1242,29 @@ export class ChecklistsStore {
       );
       return false;
     } finally {
-      this.reopenActionLoading = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.reopenActionLoading = false;
+      }
     }
   };
 
   submitReviewReopen = async (
     id: string,
     decision: 'APPROVE' | 'REJECT',
-    note?: string
+    note?: string,
+    expectedVersion?: number
   ): Promise<boolean> => {
     if (!appSession.canApproveChecklistReopen) return false;
+    const startGen = appSession.sessionGeneration;
     this.reopenActionLoading = true;
     try {
+      const ver = this.resolveInspectionVersion(id, expectedVersion);
       const detail = await reviewChecklistReopen(id, {
         decision,
         note: note?.trim() || undefined,
+        expected_version: ver,
       });
+      if (startGen !== appSession.sessionGeneration) return false;
       this.selectedDetail = detail;
       appSession.showNotification(
         decision === 'APPROVE'
@@ -835,8 +1274,29 @@ export class ChecklistsStore {
         decision === 'APPROVE' ? 'Reapertura Autorizada' : 'Solicitud Rechazada'
       );
       await this.loadInspections();
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) {
+        return false;
+      }
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        try {
+          const latest = await fetchChecklistInspectionDetail(id);
+          if (startGen === appSession.sessionGeneration) {
+            this.selectedDetail = latest;
+          }
+        } catch {
+          // ignorar
+        }
+        void this.loadInspections();
+        appSession.showNotification(
+          'El estado de esta auditoría cambió en otra sesión. Se recargó la ficha actual; puedes reintentar ahora.',
+          'warning',
+          'Conflicto de Concurrencia'
+        );
+        return false;
+      }
       appSession.showNotification(
         err?.message || 'No se pudo procesar la autorización.',
         'error',
@@ -844,7 +1304,9 @@ export class ChecklistsStore {
       );
       return false;
     } finally {
-      this.reopenActionLoading = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.reopenActionLoading = false;
+      }
     }
   };
 
@@ -853,36 +1315,93 @@ export class ChecklistsStore {
   };
 
   openInspectionDetail = async (id: string): Promise<void> => {
+    if (this.detailAbortCtrl) {
+      this.detailAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.detailAbortCtrl = ctrl;
+    const seq = ++this.detailSeq;
+    const startGen = appSession.sessionGeneration;
+
     this.loadingDetail = true;
     try {
-      this.selectedDetail = await fetchChecklistInspectionDetail(id);
+      const detail = await fetchChecklistInspectionDetail(id, { signal: ctrl.signal });
+      if (
+        ctrl.signal.aborted ||
+        seq !== this.detailSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
+      this.selectedDetail = detail;
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        seq !== this.detailSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       appSession.showNotification(
         err?.message || 'No se pudo cargar el detalle de la inspección.',
         'error',
         'Error'
       );
     } finally {
-      this.loadingDetail = false;
+      if (this.detailAbortCtrl === ctrl) {
+        this.detailAbortCtrl = null;
+        this.loadingDetail = false;
+      }
     }
   };
 
-  requestDeleteInspection = (id: string, techName: string, isDraft = false): void => {
+  requestDeleteInspection = (
+    id: string,
+    techName: string,
+    isDraft = false,
+    expectedVersion?: number
+  ): void => {
     if (!appSession.canManageChecklistTemplates && !(isDraft && appSession.canApplyChecklists)) return;
+    const resolvedVersion = this.resolveInspectionVersion(id, expectedVersion);
+    const startGen = appSession.sessionGeneration;
     appSession.requestDeleteConfirmation(
       'Eliminar Inspección de Checklist',
       `Se eliminará permanentemente la inspección de "${techName}" junto con sus fotografías adjuntas. Esta acción quedará registrada en auditoría.`,
       async () => {
-        await deleteChecklistInspection(id);
-        if (this.selectedDetail?.inspection.id === id) {
-          this.selectedDetail = null;
+        try {
+          await deleteChecklistInspection(id, resolvedVersion);
+          if (startGen !== appSession.sessionGeneration) return;
+          this.clearPersistedDraftFor(id);
+          if (this.selectedDetail?.inspection.id === id) {
+            this.selectedDetail = null;
+          }
+          if (this.activeInspectionId === id) {
+            this.clearActiveSessionState(true);
+          }
+          appSession.showNotification('Inspección eliminada correctamente.', 'success', 'Eliminada');
+          await Promise.all([this.loadInspections(), this.loadTemplates()]);
+          void this.checkExistingForSelection();
+          broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
+        } catch (err: any) {
+          if (
+            startGen === appSession.sessionGeneration &&
+            err instanceof ApiHttpError &&
+            isConcurrencyConflictStatus(err.status)
+          ) {
+            void this.loadInspections();
+            if (this.selectedDetail?.inspection.id === id) {
+              void fetchChecklistInspectionDetail(id)
+                .then((latest) => {
+                  if (startGen === appSession.sessionGeneration) {
+                    this.selectedDetail = latest;
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+          throw err;
         }
-        if (this.activeInspectionId === id) {
-          this.clearActiveSessionState();
-        }
-        appSession.showNotification('Inspección eliminada correctamente.', 'success', 'Eliminada');
-        await Promise.all([this.loadInspections(), this.loadTemplates()]);
-        void this.checkExistingForSelection();
       },
       {
         actionLabel: 'Eliminar Inspección',
@@ -894,38 +1413,77 @@ export class ChecklistsStore {
 
   private triggerExcelDownload(blob: Blob, filename: string): void {
     const url = URL.createObjectURL(blob);
+    const timerId = window.setTimeout(() => {
+      this.activeDownloadUrls.delete(url);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }, 4000);
+    this.activeDownloadUrls.set(url, timerId);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   }
 
   handleExportExcel = async (): Promise<void> => {
-    if (!appSession.canExportChecklists) return;
+    if (!appSession.canExportChecklists || this.exportingExcel) return;
+    if (this.exportExcelAbortCtrl) {
+      this.exportExcelAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.exportExcelAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
+
     this.exportingExcel = true;
     try {
-      const { blob, filename } = await exportChecklistsExcel(this.buildCurrentHistoryParams());
+      const { blob, filename } = await exportChecklistsExcel(
+        this.buildCurrentHistoryParams(),
+        { signal: ctrl.signal }
+      );
+      if (ctrl.signal.aborted || startGen !== appSession.sessionGeneration) return;
       this.triggerExcelDownload(blob, filename);
       appSession.showNotification('Reporte Excel descargado correctamente.', 'success', 'Excel Listo');
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       appSession.showNotification(
         err?.message || 'No se pudo generar el archivo Excel.',
         'error',
         'Error de Exportación'
       );
     } finally {
-      this.exportingExcel = false;
+      if (this.exportExcelAbortCtrl === ctrl) {
+        this.exportExcelAbortCtrl = null;
+        this.exportingExcel = false;
+      }
     }
   };
 
   handleExportIndividualExcel = async (inspectionId: string): Promise<void> => {
-    if (!appSession.canExportChecklists || !inspectionId) return;
+    if (!appSession.canExportChecklists || !inspectionId || this.exportingInspectionId) return;
+    if (this.exportIndivAbortCtrl) {
+      this.exportIndivAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.exportIndivAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
+
     this.exportingInspectionId = inspectionId;
     try {
-      const { blob, filename } = await exportIndividualChecklistExcel(inspectionId);
+      const { blob, filename } = await exportIndividualChecklistExcel(inspectionId, {
+        signal: ctrl.signal,
+      });
+      if (ctrl.signal.aborted || startGen !== appSession.sessionGeneration) return;
       this.triggerExcelDownload(blob, filename);
       appSession.showNotification(
         'Ficha Excel imprimible con fotografías descargada.',
@@ -933,13 +1491,23 @@ export class ChecklistsStore {
         'Ficha Lista'
       );
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       appSession.showNotification(
         err?.message || 'No se pudo generar la ficha Excel de auditoría.',
         'error',
         'Error de Exportación'
       );
     } finally {
-      this.exportingInspectionId = null;
+      if (this.exportIndivAbortCtrl === ctrl) {
+        this.exportIndivAbortCtrl = null;
+        this.exportingInspectionId = null;
+      }
     }
   };
 
@@ -963,53 +1531,74 @@ export class ChecklistsStore {
   }
 
   createTemplate = async (payload: CreateChecklistTemplateRequest): Promise<ChecklistTemplateView | null> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const created = await createChecklistTemplate(payload);
+      if (startGen !== appSession.sessionGeneration) return null;
       this.mergeUpdatedTemplate(created);
       this.configTemplateId = created.id;
       void this.loadAuditTypes(true);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       appSession.showNotification(`Plantilla "${created.name}" creada.`, 'success', 'Plantilla Creada');
       return created;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return null;
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        void this.loadTemplates(true);
+      }
       appSession.showNotification(err?.message || 'No se pudo crear la plantilla.', 'error', 'Error');
       return null;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
   updateTemplate = async (id: string, payload: UpdateChecklistTemplateRequest): Promise<boolean> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const updated = await updateChecklistTemplate(id, payload);
+      if (startGen !== appSession.sessionGeneration) return false;
       this.mergeUpdatedTemplate(updated);
       void this.loadAuditTypes(true);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       appSession.showNotification('Configuración de plantilla guardada.', 'success', 'Guardado');
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return false;
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status)) {
+        void this.loadTemplates(true);
+      }
       appSession.showNotification(err?.message || 'No se pudo guardar la plantilla.', 'error', 'Error');
       return false;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
   requestDeleteTemplate = (tpl: ChecklistTemplateView): void => {
+    const startGen = appSession.sessionGeneration;
     appSession.requestDeleteConfirmation(
       'Eliminar Plantilla de Checklist',
       `Se eliminará la plantilla "${tpl.name}". Las inspecciones históricas ya aplicadas conservarán su puntaje y respuestas originales.`,
       async () => {
         await deleteChecklistTemplate(tpl.id);
+        if (startGen !== appSession.sessionGeneration) return;
         this.templates = this.templates.filter((t) => t.id !== tpl.id);
         if (this.configTemplateId === tpl.id) {
           this.configTemplateId = this.templates[0]?.id ?? '';
         }
-        if (this.selectedTemplateId === tpl.id) {
+        if (this.selectedTemplateId === tpl.id && !this.isSessionUnlocked) {
           const nextApply = this.activeTemplates[0] ?? null;
           this.selectApplyTemplate(nextApply?.id ?? '');
         }
         void this.loadAuditTypes(true);
+        broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
         appSession.showNotification('Plantilla eliminada.', 'success', 'Eliminada');
       },
       {
@@ -1022,24 +1611,54 @@ export class ChecklistsStore {
 
   loadAuditTypes = async (forceIncludeInactive = false): Promise<void> => {
     if (!appSession.canViewChecklists || !appSession.currentUser) return;
+    if (this.auditTypesAbortCtrl) {
+      this.auditTypesAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    this.auditTypesAbortCtrl = ctrl;
+    const seq = ++this.auditTypesSeq;
+    const startGen = appSession.sessionGeneration;
+
     this.loadingAuditTypes = true;
     try {
       const includeInactive = forceIncludeInactive && appSession.canManageChecklistTemplates;
-      this.auditTypes = await fetchChecklistAuditTypes(includeInactive);
+      const list = await fetchChecklistAuditTypes(includeInactive, { signal: ctrl.signal });
+      if (
+        ctrl.signal.aborted ||
+        seq !== this.auditTypesSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
+      this.auditTypes = list;
     } catch (err) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        seq !== this.auditTypesSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       logStoreLoadError('checklist-audit-types', err);
     } finally {
-      this.loadingAuditTypes = false;
+      if (this.auditTypesAbortCtrl === ctrl) {
+        this.auditTypesAbortCtrl = null;
+        this.loadingAuditTypes = false;
+      }
     }
   };
 
   createAuditType = async (
     payload: CreateChecklistAuditTypeRequest
   ): Promise<ChecklistAuditType | null> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const created = await createChecklistAuditType(payload);
+      if (startGen !== appSession.sessionGeneration) return null;
       await this.loadAuditTypes(true);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       appSession.showNotification(
         `Tipo de auditoría "${created.name}" creado.`,
         'success',
@@ -1047,6 +1666,7 @@ export class ChecklistsStore {
       );
       return created;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return null;
       appSession.showNotification(
         err?.message || 'No se pudo crear el tipo de auditoría.',
         'error',
@@ -1054,7 +1674,9 @@ export class ChecklistsStore {
       );
       return null;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
@@ -1062,10 +1684,13 @@ export class ChecklistsStore {
     id: string,
     payload: UpdateChecklistAuditTypeRequest
   ): Promise<boolean> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       await updateChecklistAuditType(id, payload);
+      if (startGen !== appSession.sessionGeneration) return false;
       await Promise.all([this.loadAuditTypes(true), this.loadTemplates(true)]);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       appSession.showNotification(
         'Tipo de auditoría actualizado correctamente.',
         'success',
@@ -1073,6 +1698,7 @@ export class ChecklistsStore {
       );
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return false;
       appSession.showNotification(
         err?.message || 'No se pudo actualizar el tipo de auditoría.',
         'error',
@@ -1080,11 +1706,14 @@ export class ChecklistsStore {
       );
       return false;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
   requestDeleteAuditType = (auditType: ChecklistAuditType): void => {
+    const startGen = appSession.sessionGeneration;
     const linkedWarn =
       auditType.templates_count > 0
         ? ` Tiene ${auditType.templates_count} plantilla(s) vinculada(s) que pasarán a "Sin clasificar".`
@@ -1094,10 +1723,12 @@ export class ChecklistsStore {
       `Se eliminará el tipo "${auditType.name}".${linkedWarn} Las inspecciones históricas ya aplicadas conservarán su etiqueta original.`,
       async () => {
         await deleteChecklistAuditType(auditType.id);
+        if (startGen !== appSession.sessionGeneration) return;
         if (this.historyAuditTypeId === auditType.id) {
           this.historyAuditTypeId = '';
         }
         await Promise.all([this.loadAuditTypes(true), this.loadTemplates(true)]);
+        broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
         appSession.showNotification('Tipo de auditoría eliminado.', 'success', 'Eliminado');
       },
       {
@@ -1109,41 +1740,56 @@ export class ChecklistsStore {
   };
 
   addCategory = async (templateId: string, name: string): Promise<boolean> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const updated = await createChecklistCategory(templateId, { name });
+      if (startGen !== appSession.sessionGeneration) return false;
       this.mergeUpdatedTemplate(updated);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       appSession.showNotification(`Categoría "${name}" agregada.`, 'success', 'Categoría Agregada');
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return false;
       appSession.showNotification(err?.message || 'Error creando categoría.', 'error', 'Error');
       return false;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
   renameCategory = async (categoryId: string, name: string, sortOrder?: number): Promise<boolean> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const updated = await updateChecklistCategory(categoryId, { name, sort_order: sortOrder });
+      if (startGen !== appSession.sessionGeneration) return false;
       this.mergeUpdatedTemplate(updated);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return false;
       appSession.showNotification(err?.message || 'Error actualizando categoría.', 'error', 'Error');
       return false;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
   removeCategory = async (categoryId: string, catName: string): Promise<void> => {
+    const startGen = appSession.sessionGeneration;
     appSession.requestDeleteConfirmation(
       'Eliminar Categoría',
       `Se eliminará la categoría "${catName}" y sus ítems configurados.`,
       async () => {
         const updated = await deleteChecklistCategory(categoryId);
+        if (startGen !== appSession.sessionGeneration) return;
         this.mergeUpdatedTemplate(updated);
+        broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
         appSession.showNotification('Categoría eliminada.', 'success', 'Eliminada');
       },
       {
@@ -1164,17 +1810,23 @@ export class ChecklistsStore {
       require_photo: boolean;
     }
   ): Promise<boolean> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const updated = await createChecklistItem(categoryId, payload);
+      if (startGen !== appSession.sessionGeneration) return false;
       this.mergeUpdatedTemplate(updated);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       appSession.showNotification('Ítem agregado correctamente.', 'success', 'Ítem Agregado');
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return false;
       appSession.showNotification(err?.message || 'Error creando ítem.', 'error', 'Error');
       return false;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
@@ -1190,29 +1842,41 @@ export class ChecklistsStore {
       sort_order?: number;
     }
   ): Promise<boolean> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const updated = await updateChecklistItem(itemId, payload);
+      if (startGen !== appSession.sessionGeneration) return false;
       this.mergeUpdatedTemplate(updated);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return false;
       appSession.showNotification(err?.message || 'Error actualizando ítem.', 'error', 'Error');
       return false;
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 
   removeItem = async (itemId: string): Promise<void> => {
+    const startGen = appSession.sessionGeneration;
     this.savingConfig = true;
     try {
       const updated = await deleteChecklistItem(itemId);
+      if (startGen !== appSession.sessionGeneration) return;
       this.mergeUpdatedTemplate(updated);
+      broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
       appSession.showNotification('Ítem eliminado.', 'success', 'Eliminado');
     } catch (err: any) {
+      if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) return;
       appSession.showNotification(err?.message || 'Error eliminando ítem.', 'error', 'Error');
     } finally {
-      this.savingConfig = false;
+      if (startGen === appSession.sessionGeneration) {
+        this.savingConfig = false;
+      }
     }
   };
 }

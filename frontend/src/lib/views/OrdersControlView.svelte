@@ -227,7 +227,7 @@
         </span>
       {/if}
     {:else}
-      {@const statusHex = order.jantrar_status_color || (order.operational_category === 'EJECUTADA' ? '#10B981' : order.operational_category === 'ANULADA' ? '#F43F5E' : '#F59E0B')}
+      {@const statusHex = sanitizeHexColor(order.jantrar_status_color, order.operational_category === 'EJECUTADA' ? '#10B981' : order.operational_category === 'ANULADA' ? '#F43F5E' : '#F59E0B')}
       <div class="flex flex-wrap items-center gap-1.5">
         <span
           class={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}

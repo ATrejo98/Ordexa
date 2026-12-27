@@ -24,6 +24,8 @@
   import { importStore } from './lib/state/importStore.svelte';
   import { ordersStore } from './lib/state/ordersStore.svelte';
   import { appCoordinator } from './lib/state/appCoordinator.svelte';
+  import { emitDomainEvent, subscribeCrossTabDomainEvents } from './lib/state/domainEvents';
+  import { clearChecklistDraftFromStorage } from './lib/checklistScoring';
 
   appCoordinator.init();
 
@@ -344,6 +346,40 @@
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('storage', handleStorageSync);
 
+    const unsubscribeCrossTabDomain = subscribeCrossTabDomainEvents((msg) => {
+      if (!appSession.currentUser) return;
+      if (msg.userId && msg.userId !== appSession.currentUser.id && msg.event !== 'backup:restored') {
+        return;
+      }
+      if (msg.event === 'backup:restored') {
+        clearChecklistDraftFromStorage(typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+        appSession.clearConflictReview();
+        ordersStore.reset();
+        importStore.reset();
+        dashboardStore.reset();
+        alertsStore.reset(false);
+        const restoredPayload =
+          msg.payload && typeof msg.payload === 'object'
+            ? msg.payload
+            : { restoreConfig: true, restoreUsers: true, restoreOrders: true, restoreChecklists: true };
+        emitDomainEvent('backup:restored', restoredPayload as any);
+        void appSession.refreshCurrentProfile().then(() => {
+          if (!appSession.currentUser) return;
+          void appSession.loadActiveBranding();
+          void catalogsStore.loadBases();
+          void catalogsStore.loadTechnicians();
+          emitDomainEvent('accessControl:reload');
+          emitDomainEvent('fieldVisibility:reload');
+          emitDomainEvent('checklists:reload');
+          emitDomainEvent('orders:reload');
+          emitDomainEvent('dashboard:reload');
+          emitDomainEvent('mctAlerts:reload');
+        });
+        return;
+      }
+      emitDomainEvent(msg.event as any);
+    });
+
     const alertTimer = window.setInterval(() => {
       alertsStore.alertClockTick = Date.now();
       if (appSession.currentUser && appSession.health?.database?.connected) {
@@ -356,6 +392,7 @@
 
     return () => {
       window.clearInterval(alertTimer);
+      unsubscribeCrossTabDomain();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('storage', handleStorageSync);

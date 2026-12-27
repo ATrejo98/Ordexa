@@ -199,7 +199,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
     .bind(technician_id)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado".to_string()))?;
 
     if !policy.is_active {
@@ -230,7 +230,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
         .bind(cid)
         .fetch_all(&mut **tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     } else {
         Vec::new()
     };
@@ -248,7 +248,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
         .bind(cid)
         .fetch_all(&mut **tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     } else {
         Vec::new()
     };
@@ -258,7 +258,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
     )
     .fetch_all(&mut **tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
     let cat_names: std::collections::HashMap<String, String> = subcat_rows.into_iter().collect();
 
     let warranty_set: std::collections::HashSet<String> = policy
@@ -283,7 +283,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
     .bind(order_ids)
     .fetch_all(&mut **tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
     let mut per_order_quota: std::collections::HashMap<Uuid, (bool, Option<String>)> = std::collections::HashMap::new();
     let mut incoming_by_bucket: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
@@ -401,7 +401,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
     .bind(order_ids)
     .fetch_all(&mut **tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
     let mut existing_by_bucket: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
     for (cat, cnt) in existing_rows {
@@ -416,7 +416,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
     .bind(work_date)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     .flatten()
     .map(|s| s.trim().to_uppercase())
     .filter(|s| !s.is_empty());
@@ -556,7 +556,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
             .bind(role_code)
             .execute(&mut **tx)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Error fijando turno automático diario: {}", e)))?;
+            .map_err(|e| crate::errors::db_err("dispatch auto daily assignment", e))?;
         }
 
         if let Some(role_limit) = bucket_limit(role_code)
@@ -574,7 +574,7 @@ pub(super) async fn validate_and_apply_dispatch_rules(
                 .bind(work_date)
                 .execute(&mut **tx)
                 .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
             }
     }
 
@@ -616,7 +616,7 @@ pub async fn batch_schedule_orders(
     .bind(payload.scheduled_technician_id)
     .fetch_optional(pool.as_ref())
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico seleccionado no encontrado o inactivo".to_string()))?;
 
     let tech_full_name = tech_row.1;
@@ -663,7 +663,7 @@ pub async fn batch_schedule_orders(
     )
     .fetch_optional(pool.as_ref())
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
     if let Some(inv) = invalid_order {
         let det_str = inv.detected_date.map(|d| d.to_string()).unwrap_or_else(|| "desconocida".to_string());
@@ -681,17 +681,15 @@ pub async fn batch_schedule_orders(
     )
     .fetch_optional(pool.as_ref())
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
     let programada_status_id = programada_status_row.as_ref().map(|r| r.0);
     let programada_status_name = programada_status_row.as_ref().map(|r| r.1.clone());
 
-    let mut tx = pool.begin().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error al iniciar transacción: {}", e),
-        )
-    })?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("dispatch begin tx", e))?;
 
     let expected_list = require_expected_versions_map(&payload.order_ids, payload.expected_versions.as_ref())?;
     assert_orders_optimistic_versions(&mut tx, &expected_list).await?;
@@ -755,7 +753,7 @@ pub async fn batch_schedule_orders(
         .bind(order_id)
         .execute(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
         upsert_route_history(
             &mut tx,
@@ -789,15 +787,12 @@ pub async fn batch_schedule_orders(
         )
         .execute(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
     }
 
-    tx.commit().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error al confirmar asignación masiva: {}", e),
-        )
-    })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("batch_schedule commit", e))?;
 
     Ok(Json(BatchScheduleResponse {
         updated_count,
@@ -829,7 +824,7 @@ pub async fn batch_unassign_orders(
     )
     .fetch_optional(pool.as_ref())
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
     let was_in_route = payload.was_in_route.unwrap_or(false);
     let chosen_label: Option<(Uuid, String)> = if let Some(ms_id) = payload.mct_status_id {
@@ -839,7 +834,7 @@ pub async fn batch_unassign_orders(
         .bind(ms_id)
         .fetch_optional(pool.as_ref())
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     } else {
         None
     };
@@ -850,12 +845,10 @@ pub async fn batch_unassign_orders(
         por_programar_status_id
     };
 
-    let mut tx = pool.begin().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error al iniciar transacción: {}", e),
-        )
-    })?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("dispatch begin tx", e))?;
 
     let expected_list = require_expected_versions_map(&payload.order_ids, payload.expected_versions.as_ref())?;
     assert_orders_optimistic_versions(&mut tx, &expected_list).await?;
@@ -885,7 +878,7 @@ pub async fn batch_unassign_orders(
         )
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
         if let Some(cur) = cur_row
             && let (Some(prev_tech), Some(prev_date)) = (cur.scheduled_technician_id, cur.scheduled_date) {
@@ -934,7 +927,7 @@ pub async fn batch_unassign_orders(
         .bind(order_id)
         .execute(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
         sqlx::query!(
             r#"
@@ -952,19 +945,16 @@ pub async fn batch_unassign_orders(
         )
         .execute(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
     }
 
     for (pt, pd) in touched_pairs {
         cleanup_empty_auto_daily_role(&mut tx, pt, pd).await?;
     }
 
-    tx.commit().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error al confirmar desasignación masiva: {}", e),
-        )
-    })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("batch_unassign commit", e))?;
 
     Ok(Json(BatchUnassignResponse {
         updated_count: payload.order_ids.len(),
@@ -993,7 +983,7 @@ pub async fn update_order_mct_status(
         .bind(tid)
         .fetch_optional(pool.as_ref())
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
         if !tech_row.1 {
             return Err((
@@ -1044,7 +1034,7 @@ pub async fn update_order_mct_status(
         .bind(&payload.mct_status_code)
         .fetch_optional(pool.as_ref())
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     };
 
     let is_unassigning = payload.clear_technician.unwrap_or(false) 
@@ -1070,7 +1060,7 @@ pub async fn update_order_mct_status(
         .bind(rid)
         .fetch_optional(pool.as_ref())
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?
     } else {
         status_opt.as_ref().map(|s| (s.id, s.name.clone()))
     };
@@ -1089,7 +1079,7 @@ pub async fn update_order_mct_status(
             )
             .fetch_optional(pool.as_ref())
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
             if let Some(ord) = order_info
                 && let Some(det_date) = ord.detected_date
@@ -1104,12 +1094,10 @@ pub async fn update_order_mct_status(
                     }
         }
 
-    let mut tx = pool.begin().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error iniciando transacción: {}", e),
-        )
-    })?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("update_order_mct_status begin tx", e))?;
 
     let exp_ver = require_expected_version(payload.expected_version)?;
     assert_orders_optimistic_versions(&mut tx, &[(order_id, exp_ver)]).await?;
@@ -1120,7 +1108,7 @@ pub async fn update_order_mct_status(
     )
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
     let was_in_route = payload.was_in_route.unwrap_or(false);
     let is_reschedule = payload.is_reschedule.unwrap_or(false) || payload.mct_status_code == "REPROGRAMADA";
@@ -1190,7 +1178,7 @@ pub async fn update_order_mct_status(
             .bind(order_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
         } else {
             sqlx::query(
                 r#"
@@ -1216,7 +1204,7 @@ pub async fn update_order_mct_status(
             .bind(order_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
         }
 
         if !was_in_route
@@ -1332,7 +1320,7 @@ pub async fn update_order_mct_status(
             .bind(order_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
         } else {
             sqlx::query(
                 r#"
@@ -1365,7 +1353,7 @@ pub async fn update_order_mct_status(
             .bind(order_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
         }
 
         if !was_in_route
@@ -1428,12 +1416,9 @@ pub async fn update_order_mct_status(
     .execute(&mut *tx)
     .await;
 
-    tx.commit().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error confirmando actualización de estado MCT: {}", e),
-        )
-    })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("update_order_mct_status commit", e))?;
 
     let updated_order = fetch_work_order_by_id(pool.as_ref(), order_id)
         .await?
@@ -1613,8 +1598,13 @@ pub async fn update_order_warranty_audit(
 ) -> Result<Json<crate::models::WarrantyAuditUpdateResult>, (StatusCode, String)> {
     require_perm(
         &auth_user,
-        "can_view_dashboard_warranties",
-        "No tienes permiso para auditar garantías operativas.",
+        "can_manage_orders",
+        "Se requiere permiso de gestión en Control de Órdenes (Ver y gestionar) para modificar auditorías de garantías.",
+    )?;
+    require_perm(
+        &auth_user,
+        "can_manage_dashboard_warranties",
+        "No tienes autorización específica para modificar auditorías de garantías.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
@@ -1717,7 +1707,7 @@ pub async fn update_order_warranty_audit(
     .bind(order_id)
     .execute(&mut *tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/dispatch query", e))?;
 
     let audit_title = match status_norm.as_str() {
         "CONFIRMADA" => "Auditoría: Confirmada como Garantía Real",

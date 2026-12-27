@@ -14,7 +14,7 @@ use chrono::{DateTime, Duration, Utc};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration as StdDuration, Instant};
@@ -294,6 +294,33 @@ where
     }
 }
 
+pub fn is_trusted_proxy_request(config: &Config, peer_ip: Option<IpAddr>) -> bool {
+    let Some(socket_ip) = peer_ip else {
+        return false;
+    };
+    config.trust_proxy_headers && config.trusted_proxy_ips.contains(&socket_ip)
+}
+
+pub fn request_has_trusted_https_proto(
+    headers: &HeaderMap,
+    peer_ip: Option<IpAddr>,
+    config: &Config,
+) -> bool {
+    if !is_trusted_proxy_request(config, peer_ip) {
+        return false;
+    }
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim().eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
+}
+
+pub fn effective_cookie_secure(config: &Config, peer_ip: Option<IpAddr>, headers: &HeaderMap) -> bool {
+    config.cookie_secure || request_has_trusted_https_proto(headers, peer_ip, config)
+}
+
 pub fn resolve_client_ip(headers: &HeaderMap, peer_ip: Option<IpAddr>, config: &Config) -> IpAddr {
     let socket_ip = peer_ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     if config.trust_proxy_headers && config.trusted_proxy_ips.contains(&socket_ip) {
@@ -478,6 +505,7 @@ pub const MODULE_PERMISSION_KEYS: &[&str] = &[
     "can_view_dashboard_technicians",
     "can_view_dashboard_recurrence",
     "can_view_dashboard_warranties",
+    "can_manage_dashboard_warranties",
     "can_view_import",
     "can_view_technicians_monitor",
     "can_view_field_visibility",
@@ -587,6 +615,7 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
         | "can_view_dashboard_technicians"
         | "can_view_dashboard_recurrence"
         | "can_view_dashboard_warranties"
+        | "can_manage_dashboard_warranties"
         | "can_edit_coverage_map"
         | "can_move_out_of_ense"
         | "can_view_field_visibility"
@@ -615,206 +644,306 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PermissionFlags(pub u64);
+
+impl PermissionFlags {
+    pub fn bit_index(key: &str) -> Option<u32> {
+        match key {
+            "can_view_orders" => Some(0),
+            "can_manage_orders" => Some(1),
+            "can_view_dashboard" => Some(2),
+            "can_export_dashboard_excel" => Some(3),
+            "can_view_dashboard_general" => Some(4),
+            "can_view_dashboard_order_types" => Some(5),
+            "can_view_dashboard_zones" => Some(6),
+            "can_view_dashboard_technicians" => Some(7),
+            "can_view_dashboard_recurrence" => Some(8),
+            "can_view_dashboard_warranties" => Some(9),
+            "can_manage_dashboard_warranties" => Some(10),
+            "can_view_import" => Some(11),
+            "can_view_technicians_monitor" => Some(12),
+            "can_view_field_visibility" => Some(13),
+            "can_export_field_visibility" => Some(14),
+            "can_view_coverage_map" => Some(15),
+            "can_edit_coverage_map" => Some(16),
+            "can_move_out_of_ense" => Some(17),
+            "can_delete_orders" => Some(18),
+            "can_view_catalogs_masters" => Some(19),
+            "can_view_catalog_technicians" => Some(20),
+            "can_manage_catalog_technicians" => Some(21),
+            "can_view_catalog_companies" => Some(22),
+            "can_manage_catalog_companies" => Some(23),
+            "can_view_catalog_order_types" => Some(24),
+            "can_manage_catalog_order_types" => Some(25),
+            "can_view_catalog_mct_statuses" => Some(26),
+            "can_manage_catalog_mct_statuses" => Some(27),
+            "can_view_checklists" => Some(28),
+            "can_apply_checklists" => Some(29),
+            "can_manage_checklist_templates" => Some(30),
+            "can_approve_checklist_reopen" => Some(31),
+            "can_export_checklists" => Some(32),
+            "can_view_governance" => Some(33),
+            "can_manage_governance" => Some(34),
+            "can_view_activity_logs" => Some(35),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn contains_key(self, key: &str) -> bool {
+        Self::bit_index(key)
+            .map(|idx| (self.0 & (1u64 << idx)) != 0)
+            .unwrap_or(false)
+    }
+
+    #[inline]
+    fn set(&mut self, key: &str, enabled: bool) {
+        if let Some(idx) = Self::bit_index(key) {
+            if enabled {
+                self.0 |= 1u64 << idx;
+            } else {
+                self.0 &= !(1u64 << idx);
+            }
+        }
+    }
+
+    pub fn from_raw(hierarchy_rank: i32, raw: &serde_json::Value) -> Self {
+        let mut flags = Self(0);
+        let dash_master = raw
+            .get("can_view_dashboard")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_dashboard"));
+        let field_vis_master = raw
+            .get("can_view_field_visibility")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_field_visibility"));
+        let raw_cat_master = raw
+            .get("can_view_catalogs_masters")
+            .and_then(|v| v.as_bool());
+        let any_cat_sub_specified = CATALOG_SUB_PAIRS
+            .iter()
+            .any(|(vk, mk)| raw.get(*vk).is_some() || raw.get(*mk).is_some());
+        let cat_master = if raw_cat_master == Some(false) {
+            false
+        } else {
+            raw_cat_master.unwrap_or_else(|| {
+                if any_cat_sub_specified {
+                    true
+                } else {
+                    perm_default(hierarchy_rank, "can_view_catalogs_masters")
+                }
+            })
+        };
+        let raw_view_gov = raw.get("can_view_governance").and_then(|v| v.as_bool());
+        let raw_manage_gov = raw.get("can_manage_governance").and_then(|v| v.as_bool());
+        let manage_gov = if hierarchy_rank < 100 || raw_view_gov == Some(false) {
+            false
+        } else {
+            raw_manage_gov.unwrap_or_else(|| {
+                raw_view_gov.unwrap_or_else(|| perm_default(hierarchy_rank, "can_manage_governance"))
+            })
+        };
+        let view_gov = raw_view_gov.unwrap_or_else(|| {
+            if manage_gov {
+                true
+            } else {
+                perm_default(hierarchy_rank, "can_view_governance")
+            }
+        });
+
+        let raw_checklists_master = raw.get("can_view_checklists").and_then(|v| v.as_bool());
+        let any_checklist_child_true = CHECKLIST_CHILD_KEYS
+            .iter()
+            .any(|ck| raw.get(*ck).and_then(|v| v.as_bool()) == Some(true));
+        let checklists_master = match raw_checklists_master {
+            Some(false) => false,
+            Some(true) => true,
+            None => {
+                if any_checklist_child_true {
+                    true
+                } else {
+                    perm_default(hierarchy_rank, "can_view_checklists")
+                }
+            }
+        };
+
+        let raw_orders_view = raw.get("can_view_orders").and_then(|v| v.as_bool());
+        let raw_orders_manage = raw.get("can_manage_orders").and_then(|v| v.as_bool());
+        let (orders_view, orders_manage) = if raw_orders_view == Some(false) {
+            (false, false)
+        } else if let Some(m) = raw_orders_manage {
+            (true, m)
+        } else if let Some(v) = raw_orders_view {
+            let _ = v;
+            (true, false)
+        } else {
+            (
+                perm_default(hierarchy_rank, "can_view_orders"),
+                perm_default(hierarchy_rank, "can_manage_orders"),
+            )
+        };
+
+        for &key in MODULE_PERMISSION_KEYS {
+            if key == "can_view_orders" || key == "can_manage_orders" {
+                continue;
+            }
+            let is_catalog_sub = CATALOG_SUB_PAIRS
+                .iter()
+                .any(|(vk, mk)| *vk == key || *mk == key);
+            if is_catalog_sub {
+                continue;
+            }
+            let val = if key == "can_delete_orders" {
+                if hierarchy_rank < 100 {
+                    false
+                } else {
+                    raw.get(key)
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+                }
+            } else if key == "can_manage_governance" {
+                manage_gov
+            } else if key == "can_view_governance" {
+                view_gov
+            } else if key == "can_export_dashboard_excel" {
+                if !dash_master {
+                    false
+                } else {
+                    raw.get(key)
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+                }
+            } else if key == "can_export_field_visibility" {
+                if !field_vis_master {
+                    false
+                } else {
+                    raw.get(key)
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+                }
+            } else if key == "can_view_checklists" {
+                checklists_master
+            } else if CHECKLIST_CHILD_KEYS.contains(&key) {
+                if !checklists_master {
+                    false
+                } else {
+                    raw.get(key)
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+                }
+            } else if key == "can_view_dashboard_warranties" {
+                if !dash_master {
+                    false
+                } else {
+                    let raw_view = raw.get(key).and_then(|v| v.as_bool());
+                    let raw_manage = raw
+                        .get("can_manage_dashboard_warranties")
+                        .and_then(|v| v.as_bool());
+                    if raw_view == Some(false) {
+                        false
+                    } else if raw_manage == Some(true) {
+                        true
+                    } else {
+                        raw_view.unwrap_or(dash_master)
+                    }
+                }
+            } else if key == "can_manage_dashboard_warranties" {
+                if !dash_master {
+                    false
+                } else {
+                    let raw_view = raw
+                        .get("can_view_dashboard_warranties")
+                        .and_then(|v| v.as_bool());
+                    let raw_manage = raw.get(key).and_then(|v| v.as_bool());
+                    if raw_view == Some(false) {
+                        false
+                    } else if let Some(m) = raw_manage {
+                        m
+                    } else {
+                        perm_default(hierarchy_rank, key)
+                    }
+                }
+            } else if DASHBOARD_TAB_KEYS.contains(&key) {
+                if !dash_master {
+                    false
+                } else {
+                    raw.get(key).and_then(|v| v.as_bool()).unwrap_or(dash_master)
+                }
+            } else {
+                raw.get(key)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
+            };
+            flags.set(key, val);
+        }
+
+        for &(view_key, manage_key) in CATALOG_SUB_PAIRS {
+            let (view_val, manage_val) = if !cat_master {
+                (false, false)
+            } else {
+                let raw_view = raw.get(view_key).and_then(|v| v.as_bool());
+                let raw_manage = raw.get(manage_key).and_then(|v| v.as_bool());
+                let manage_val = if raw_view == Some(false) {
+                    false
+                } else if let Some(m) = raw_manage {
+                    m
+                } else if raw_view == Some(true) {
+                    false
+                } else if !any_cat_sub_specified && raw_cat_master == Some(true) {
+                    true
+                } else {
+                    perm_default(hierarchy_rank, manage_key)
+                };
+                let view_val = if manage_val {
+                    true
+                } else if let Some(v) = raw_view {
+                    v
+                } else if raw_manage == Some(false) {
+                    false
+                } else if !any_cat_sub_specified && raw_cat_master == Some(true) {
+                    true
+                } else {
+                    perm_default(hierarchy_rank, view_key)
+                };
+                (view_val, manage_val)
+            };
+            flags.set(view_key, view_val);
+            flags.set(manage_key, manage_val);
+        }
+
+        if dash_master && !DASHBOARD_TAB_KEYS.iter().any(|k| flags.contains_key(k)) {
+            flags.set("can_view_dashboard", false);
+            flags.set("can_export_dashboard_excel", false);
+            flags.set("can_manage_dashboard_warranties", false);
+        }
+        let any_cat_view = CATALOG_SUB_PAIRS
+            .iter()
+            .any(|(vk, _)| flags.contains_key(vk));
+        flags.set("can_view_catalogs_masters", cat_master && any_cat_view);
+        flags.set("can_view_orders", orders_view);
+        flags.set("can_manage_orders", orders_view && orders_manage);
+
+        flags
+    }
+
+    pub fn to_json(self) -> serde_json::Value {
+        let mut map = serde_json::Map::new();
+        for &key in MODULE_PERMISSION_KEYS {
+            map.insert(
+                key.to_string(),
+                serde_json::Value::Bool(self.contains_key(key)),
+            );
+        }
+        serde_json::Value::Object(map)
+    }
+}
+
 pub fn normalized_permissions(
     hierarchy_rank: i32,
     raw: &serde_json::Value,
 ) -> serde_json::Value {
-    let mut map = serde_json::Map::new();
-    let dash_master = raw
-        .get("can_view_dashboard")
-        .and_then(|v| v.as_bool())
-        .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_dashboard"));
-    let field_vis_master = raw
-        .get("can_view_field_visibility")
-        .and_then(|v| v.as_bool())
-        .unwrap_or_else(|| perm_default(hierarchy_rank, "can_view_field_visibility"));
-    let raw_cat_master = raw
-        .get("can_view_catalogs_masters")
-        .and_then(|v| v.as_bool());
-    let any_cat_sub_specified = CATALOG_SUB_PAIRS
-        .iter()
-        .any(|(vk, mk)| raw.get(*vk).is_some() || raw.get(*mk).is_some());
-    let cat_master = if raw_cat_master == Some(false) {
-        false
-    } else {
-        raw_cat_master.unwrap_or_else(|| {
-            if any_cat_sub_specified {
-                true
-            } else {
-                perm_default(hierarchy_rank, "can_view_catalogs_masters")
-            }
-        })
-    };
-    let raw_view_gov = raw.get("can_view_governance").and_then(|v| v.as_bool());
-    let raw_manage_gov = raw.get("can_manage_governance").and_then(|v| v.as_bool());
-    let manage_gov = if hierarchy_rank < 100 || raw_view_gov == Some(false) {
-        false
-    } else {
-        raw_manage_gov.unwrap_or_else(|| {
-            raw_view_gov.unwrap_or_else(|| perm_default(hierarchy_rank, "can_manage_governance"))
-        })
-    };
-    let view_gov = raw_view_gov.unwrap_or_else(|| {
-        if manage_gov {
-            true
-        } else {
-            perm_default(hierarchy_rank, "can_view_governance")
-        }
-    });
-
-    let raw_checklists_master = raw.get("can_view_checklists").and_then(|v| v.as_bool());
-    let any_checklist_child_true = CHECKLIST_CHILD_KEYS
-        .iter()
-        .any(|ck| raw.get(*ck).and_then(|v| v.as_bool()) == Some(true));
-    let checklists_master = match raw_checklists_master {
-        Some(false) => false,
-        Some(true) => true,
-        None => {
-            if any_checklist_child_true {
-                true
-            } else {
-                perm_default(hierarchy_rank, "can_view_checklists")
-            }
-        }
-    };
-
-    let raw_orders_view = raw.get("can_view_orders").and_then(|v| v.as_bool());
-    let raw_orders_manage = raw.get("can_manage_orders").and_then(|v| v.as_bool());
-    let (orders_view, orders_manage) = if raw_orders_view == Some(false) {
-        (false, false)
-    } else if let Some(m) = raw_orders_manage {
-        (true, m)
-    } else if let Some(v) = raw_orders_view {
-        // Si solo se especificó explícitamente can_view_orders = true sin can_manage_orders,
-        // respetar el modo Solo vista salvo que falten ambas llaves (perfil heredado).
-        let _ = v;
-        (true, false)
-    } else {
-        (
-            perm_default(hierarchy_rank, "can_view_orders"),
-            perm_default(hierarchy_rank, "can_manage_orders"),
-        )
-    };
-
-    for &key in MODULE_PERMISSION_KEYS {
-        if key == "can_view_orders" || key == "can_manage_orders" {
-            continue;
-        }
-        let is_catalog_sub = CATALOG_SUB_PAIRS
-            .iter()
-            .any(|(vk, mk)| *vk == key || *mk == key);
-        if is_catalog_sub {
-            continue;
-        }
-        let val = if key == "can_delete_orders" {
-            if hierarchy_rank < 100 {
-                false
-            } else {
-                raw.get(key)
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
-            }
-        } else if key == "can_manage_governance" {
-            manage_gov
-        } else if key == "can_view_governance" {
-            view_gov
-        } else if key == "can_export_dashboard_excel" {
-            if !dash_master {
-                false
-            } else {
-                raw.get(key)
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
-            }
-        } else if key == "can_export_field_visibility" {
-            if !field_vis_master {
-                false
-            } else {
-                raw.get(key)
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
-            }
-        } else if key == "can_view_checklists" {
-            checklists_master
-        } else if CHECKLIST_CHILD_KEYS.contains(&key) {
-            if !checklists_master {
-                false
-            } else {
-                raw.get(key)
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or_else(|| perm_default(hierarchy_rank, key))
-            }
-        } else if DASHBOARD_TAB_KEYS.contains(&key) {
-            if !dash_master {
-                false
-            } else {
-                raw.get(key).and_then(|v| v.as_bool()).unwrap_or(dash_master)
-            }
-        } else {
-            raw.get(key)
-                .and_then(|v| v.as_bool())
-                .unwrap_or_else(|| perm_default(hierarchy_rank, key))
-        };
-        map.insert(key.to_string(), serde_json::Value::Bool(val));
-    }
-
-    for &(view_key, manage_key) in CATALOG_SUB_PAIRS {
-        let (view_val, manage_val) = if !cat_master {
-            (false, false)
-        } else {
-            let raw_view = raw.get(view_key).and_then(|v| v.as_bool());
-            let raw_manage = raw.get(manage_key).and_then(|v| v.as_bool());
-            let manage_val = if raw_view == Some(false) {
-                false
-            } else if let Some(m) = raw_manage {
-                m
-            } else if raw_view == Some(true) {
-                false
-            } else if !any_cat_sub_specified && raw_cat_master == Some(true) {
-                true
-            } else {
-                perm_default(hierarchy_rank, manage_key)
-            };
-            let view_val = if manage_val {
-                true
-            } else if let Some(v) = raw_view {
-                v
-            } else if raw_manage == Some(false) {
-                false
-            } else if !any_cat_sub_specified && raw_cat_master == Some(true) {
-                true
-            } else {
-                perm_default(hierarchy_rank, view_key)
-            };
-            (view_val, manage_val)
-        };
-        map.insert(view_key.to_string(), serde_json::Value::Bool(view_val));
-        map.insert(manage_key.to_string(), serde_json::Value::Bool(manage_val));
-    }
-
-    // Si alguien activa alguna sub-pestaña de Dashboard/Catálogos pero deja al menos una activa,
-    // el maestro ya controla acceso; si todas las sub-pestañas están apagadas, reflejar consistencia
-    if dash_master && !DASHBOARD_TAB_KEYS.iter().any(|k| map.get(*k).and_then(|v| v.as_bool()).unwrap_or(false)) {
-        map.insert("can_view_dashboard".to_string(), serde_json::Value::Bool(false));
-        map.insert("can_export_dashboard_excel".to_string(), serde_json::Value::Bool(false));
-    }
-    let any_cat_view = CATALOG_SUB_PAIRS
-        .iter()
-        .any(|(vk, _)| map.get(*vk).and_then(|v| v.as_bool()).unwrap_or(false));
-    map.insert(
-        "can_view_catalogs_masters".to_string(),
-        serde_json::Value::Bool(cat_master && any_cat_view),
-    );
-    map.insert(
-        "can_view_orders".to_string(),
-        serde_json::Value::Bool(orders_view),
-    );
-    map.insert(
-        "can_manage_orders".to_string(),
-        serde_json::Value::Bool(orders_view && orders_manage),
-    );
-
-    serde_json::Value::Object(map)
+    PermissionFlags::from_raw(hierarchy_rank, raw).to_json()
 }
 
 #[derive(Clone, Debug)]
@@ -843,10 +972,14 @@ pub struct AuthenticatedUser {
     #[allow(dead_code)] // Consultado desde DB/sesión y expuesto en contexto autenticado
     pub must_change_password: bool,
     pub permissions: serde_json::Value,
+    pub resolved_flags: Option<PermissionFlags>,
 }
 
 impl AuthenticatedUser {
     pub fn has_perm(&self, key: &str) -> bool {
+        if let Some(flags) = self.resolved_flags {
+            return flags.contains_key(key);
+        }
         if key == "can_view_orders" {
             let rv = self.permissions.get("can_view_orders").and_then(|v| v.as_bool());
             let rm = self.permissions.get("can_manage_orders").and_then(|v| v.as_bool());
@@ -920,6 +1053,33 @@ impl AuthenticatedUser {
         }
         if CHECKLIST_CHILD_KEYS.contains(&key) {
             if !self.has_perm("can_view_checklists") {
+                return false;
+            }
+            return self
+                .permissions
+                .get(key)
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| perm_default(self.hierarchy_rank, key));
+        }
+        if key == "can_view_dashboard_warranties" {
+            if !self.has_perm("can_view_dashboard") {
+                return false;
+            }
+            let raw_view = self.permissions.get(key).and_then(|v| v.as_bool());
+            let raw_manage = self
+                .permissions
+                .get("can_manage_dashboard_warranties")
+                .and_then(|v| v.as_bool());
+            if raw_view == Some(false) {
+                return false;
+            }
+            if raw_manage == Some(true) {
+                return true;
+            }
+            return raw_view.unwrap_or_else(|| self.has_perm("can_view_dashboard"));
+        }
+        if key == "can_manage_dashboard_warranties" {
+            if !self.has_perm("can_view_dashboard_warranties") {
                 return false;
             }
             return self
@@ -1401,7 +1561,12 @@ fn extract_origin_from_referer(referer: &str) -> Option<String> {
     }
 }
 
-fn is_allowed_request_origin(config: &Config, headers: &HeaderMap, raw_origin: &str) -> bool {
+fn is_allowed_request_origin(
+    config: &Config,
+    peer_ip: Option<IpAddr>,
+    headers: &HeaderMap,
+    raw_origin: &str,
+) -> bool {
     let origin = raw_origin.trim().trim_end_matches('/');
     if origin.is_empty() || origin.eq_ignore_ascii_case("null") {
         return false;
@@ -1419,13 +1584,7 @@ fn is_allowed_request_origin(config: &Config, headers: &HeaderMap, raw_origin: &
             && !host.chars().any(char::is_whitespace)
             && !host.contains('/')
         {
-            let is_forwarded_https = config.trust_proxy_headers
-                && headers
-                    .get("x-forwarded-proto")
-                    .and_then(|v| v.to_str().ok())
-                    .map(|v| v.trim().eq_ignore_ascii_case("https"))
-                    .unwrap_or(false);
-            let expected_scheme = if config.cookie_secure || is_forwarded_https {
+            let expected_scheme = if effective_cookie_secure(config, peer_ip, headers) {
                 "https"
             } else {
                 "http"
@@ -1441,6 +1600,7 @@ fn is_allowed_request_origin(config: &Config, headers: &HeaderMap, raw_origin: &
 
 pub fn validate_csrf_origin_headers(
     config: &Config,
+    peer_ip: Option<IpAddr>,
     headers: &HeaderMap,
 ) -> Result<(), (StatusCode, String)> {
     if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
@@ -1460,7 +1620,7 @@ pub fn validate_csrf_origin_headers(
                 "Encabezado Origin inválido.".to_string(),
             ));
         };
-        if !is_allowed_request_origin(config, headers, origin_str) {
+        if !is_allowed_request_origin(config, peer_ip, headers, origin_str) {
             return Err((
                 StatusCode::FORBIDDEN,
                 "Origen no autorizado para operaciones con sesión.".to_string(),
@@ -1479,7 +1639,7 @@ pub fn validate_csrf_origin_headers(
                 "Referer inválido para operaciones con sesión.".to_string(),
             ));
         };
-        if !is_allowed_request_origin(config, headers, &ref_origin) {
+        if !is_allowed_request_origin(config, peer_ip, headers, &ref_origin) {
             return Err((
                 StatusCode::FORBIDDEN,
                 "Origen de referencia no autorizado para operaciones con sesión.".to_string(),
@@ -1726,7 +1886,11 @@ async fn require_auth_inner(
         Method::GET | Method::HEAD | Method::OPTIONS
     );
     if is_mutating {
-        validate_csrf_origin_headers(&config, request.headers())
+        let peer_ip = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0.ip());
+        validate_csrf_origin_headers(&config, peer_ip, request.headers())
             .map_err(|e| Box::new(e.into_response()))?;
     }
 
@@ -1933,6 +2097,30 @@ async fn require_auth_inner(
         (sess.allowed_system_ids, sess.allowed_system_codes)
     };
 
+static SESSION_TOUCH_IN_FLIGHT: OnceLock<Mutex<HashSet<Uuid>>> = OnceLock::new();
+
+struct SessionTouchGuard(Uuid);
+
+impl Drop for SessionTouchGuard {
+    fn drop(&mut self) {
+        if let Some(set) = SESSION_TOUCH_IN_FLIGHT.get()
+            && let Ok(mut guard) = set.lock()
+        {
+            guard.remove(&self.0);
+        }
+    }
+}
+
+fn try_acquire_session_touch_slot(session_id: Uuid) -> Option<SessionTouchGuard> {
+    let set = SESSION_TOUCH_IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = set.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.insert(session_id) {
+        Some(SessionTouchGuard(session_id))
+    } else {
+        None
+    }
+}
+
     let is_background_poll = request
         .headers()
         .get(BACKGROUND_POLL_HEADER)
@@ -1940,21 +2128,37 @@ async fn require_auth_inner(
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(false);
 
+    let is_activity_ping = request.uri().path() == "/api/auth/activity";
+
     if !is_background_poll
+        && !is_activity_ping
         && now.signed_duration_since(sess.last_seen_at)
             > Duration::seconds(SESSION_TOUCH_INTERVAL_SECS)
+        && let Some(touch_guard) = try_acquire_session_touch_slot(sess.session_id)
     {
-        let _ = sqlx::query(
-            "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = $1",
-        )
-        .bind(sess.session_id)
-        .execute(pool.as_ref())
-        .await;
+        let bg_pool = Arc::clone(pool);
+        let session_id = sess.session_id;
+        tokio::spawn(async move {
+            let _guard = touch_guard;
+            let _ = sqlx::query(
+                "UPDATE user_sessions
+                 SET last_seen_at = CURRENT_TIMESTAMP
+                 WHERE id = $1
+                   AND COALESCE(last_seen_at, created_at) <= CURRENT_TIMESTAMP - INTERVAL '55 seconds'",
+            )
+            .bind(session_id)
+            .execute(bg_pool.as_ref())
+            .await;
+        });
     }
 
-    let resolved_perms = normalized_permissions(sess.hierarchy_rank, &sess.permissions);
+    let resolved_flags = PermissionFlags::from_raw(sess.hierarchy_rank, &sess.permissions);
     let must_change_pw = sess.must_change_password;
-    let req_path = request.uri().path().to_string();
+    let allowed_while_pw_reset = must_change_pw
+        && matches!(
+            request.uri().path(),
+            "/api/auth/me" | "/api/auth/activity" | "/api/auth/change-password" | "/api/auth/logout"
+        );
 
     request.extensions_mut().insert(AuthenticatedUser {
         session_id: sess.session_id,
@@ -1976,15 +2180,11 @@ async fn require_auth_inner(
         allowed_system_ids,
         allowed_system_codes,
         must_change_password: must_change_pw,
-        permissions: resolved_perms,
+        permissions: serde_json::Value::Null,
+        resolved_flags: Some(resolved_flags),
     });
 
-    if must_change_pw
-        && !matches!(
-            req_path.as_str(),
-            "/api/auth/me" | "/api/auth/activity" | "/api/auth/change-password" | "/api/auth/logout"
-        )
-    {
+    if must_change_pw && !allowed_while_pw_reset {
         return Err(Box::new(
             (
                 StatusCode::FORBIDDEN,
@@ -2024,6 +2224,62 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: normalized_permissions(hierarchy_rank, &serde_json::json!({})),
+            resolved_flags: None,
+        }
+    }
+
+    #[test]
+    fn permission_flags_match_json_normalization_across_ranks_and_overrides() {
+        assert_eq!(MODULE_PERMISSION_KEYS.len(), 36);
+        for (idx, &key) in MODULE_PERMISSION_KEYS.iter().enumerate() {
+            assert_eq!(PermissionFlags::bit_index(key), Some(idx as u32));
+        }
+        assert_eq!(PermissionFlags::bit_index("non_existent_key"), None);
+
+        let overrides = [
+            serde_json::json!({}),
+            serde_json::json!({ "can_view_orders": true }),
+            serde_json::json!({ "can_view_orders": false, "can_manage_orders": true }),
+            serde_json::json!({ "can_view_dashboard": false, "can_export_dashboard_excel": true }),
+            serde_json::json!({
+                "can_view_dashboard_general": false,
+                "can_view_dashboard_order_types": false,
+                "can_view_dashboard_zones": false,
+                "can_view_dashboard_technicians": false,
+                "can_view_dashboard_recurrence": false,
+                "can_view_dashboard_warranties": false,
+            }),
+            serde_json::json!({ "can_view_catalog_mct_statuses": true, "can_manage_catalog_mct_statuses": false }),
+            serde_json::json!({ "can_view_catalogs_masters": false, "can_manage_catalog_technicians": true }),
+            serde_json::json!({ "can_view_checklists": true, "can_export_checklists": true }),
+            serde_json::json!({ "can_view_governance": true, "can_manage_governance": true }),
+        ];
+
+        for rank in [20, 50, 80, 100] {
+            for raw in &overrides {
+                let flags = PermissionFlags::from_raw(rank, raw);
+                let json_map = normalized_permissions(rank, raw);
+                let mut user_flags = sample_auth_user(rank, true, Vec::new());
+                user_flags.permissions = serde_json::Value::Null;
+                user_flags.resolved_flags = Some(flags);
+
+                let mut user_json = sample_auth_user(rank, true, Vec::new());
+                user_json.permissions = json_map.clone();
+                user_json.resolved_flags = None;
+
+                for &key in MODULE_PERMISSION_KEYS {
+                    assert_eq!(
+                        user_flags.has_perm(key),
+                        user_json.has_perm(key),
+                        "Parity mismatch for rank={rank} key={key} raw={raw}"
+                    );
+                    assert_eq!(
+                        flags.contains_key(key),
+                        json_map.get(key).and_then(|v| v.as_bool()).unwrap_or(false),
+                        "JSON parity mismatch for rank={rank} key={key} raw={raw}"
+                    );
+                }
+            }
         }
     }
 
@@ -2449,19 +2705,34 @@ mod tests {
         let mut good_hdrs = HeaderMap::new();
         good_hdrs.insert(header::ORIGIN, HeaderValue::from_static("http://localhost:5173"));
         good_hdrs.insert(header::HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static("same-origin"));
-        assert!(validate_csrf_origin_headers(&cfg, &good_hdrs).is_ok());
+        assert!(validate_csrf_origin_headers(&cfg, None, &good_hdrs).is_ok());
 
         let mut bad_origin = HeaderMap::new();
         bad_origin.insert(header::ORIGIN, HeaderValue::from_static("https://evil.example"));
-        assert!(validate_csrf_origin_headers(&cfg, &bad_origin).is_err());
+        assert!(validate_csrf_origin_headers(&cfg, None, &bad_origin).is_err());
 
         let mut null_origin = HeaderMap::new();
         null_origin.insert(header::ORIGIN, HeaderValue::from_static("null"));
-        assert!(validate_csrf_origin_headers(&cfg, &null_origin).is_err());
+        assert!(validate_csrf_origin_headers(&cfg, None, &null_origin).is_err());
 
         let mut cross_sfs = HeaderMap::new();
         cross_sfs.insert(header::HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static("cross-site"));
-        assert!(validate_csrf_origin_headers(&cfg, &cross_sfs).is_err());
+        assert!(validate_csrf_origin_headers(&cfg, None, &cross_sfs).is_err());
+
+        // Proxy confiable HTTPS: respeta x-forwarded-proto solo si trust_proxy_headers=true y peer está permitido
+        let mut proxy_cfg = Config::from_env();
+        proxy_cfg.cookie_secure = false;
+        proxy_cfg.trust_proxy_headers = true;
+        proxy_cfg.trusted_proxy_ips = vec![IpAddr::V4(Ipv4Addr::new(10, 0, 1, 5))];
+        let mut fwd_hdrs = HeaderMap::new();
+        fwd_hdrs.insert(header::HOST, HeaderValue::from_static("ordexa.jantrar.example"));
+        fwd_hdrs.insert(header::HeaderName::from_static("x-forwarded-proto"), HeaderValue::from_static("https"));
+        fwd_hdrs.insert(header::ORIGIN, HeaderValue::from_static("https://ordexa.jantrar.example"));
+        assert!(validate_csrf_origin_headers(&proxy_cfg, None, &fwd_hdrs).is_err());
+        assert!(validate_csrf_origin_headers(&proxy_cfg, Some(IpAddr::V4(Ipv4Addr::new(10, 0, 1, 99))), &fwd_hdrs).is_err());
+        assert!(validate_csrf_origin_headers(&proxy_cfg, Some(IpAddr::V4(Ipv4Addr::new(10, 0, 1, 5))), &fwd_hdrs).is_ok());
+        assert!(!effective_cookie_secure(&proxy_cfg, Some(IpAddr::V4(Ipv4Addr::new(10, 0, 1, 99))), &fwd_hdrs));
+        assert!(effective_cookie_secure(&proxy_cfg, Some(IpAddr::V4(Ipv4Addr::new(10, 0, 1, 5))), &fwd_hdrs));
 
         let mut session_cookie_headers = HeaderMap::new();
         append_session_cookies(&mut session_cookie_headers, "rawtok", true, false);
@@ -2557,6 +2828,37 @@ mod tests {
                 &serde_json::json!({
                     "can_view_orders": true,
                     "can_manage_orders": true
+                }),
+            )
+            .is_err());
+
+        // Diferenciación entre consulta de garantías y gestión de garantías
+        let mut warranty_ro_user = sample_auth_user(80, false, vec![]);
+        warranty_ro_user.can_manage_roles = true;
+        warranty_ro_user.permissions = normalized_permissions(
+            80,
+            &serde_json::json!({
+                "can_view_dashboard": true,
+                "can_view_dashboard_warranties": true,
+                "can_manage_dashboard_warranties": false,
+                "can_view_orders": true,
+                "can_manage_orders": true
+            }),
+        );
+        assert!(warranty_ro_user.has_perm("can_view_dashboard_warranties"));
+        assert!(!warranty_ro_user.has_perm("can_manage_dashboard_warranties"));
+        assert!(warranty_ro_user
+            .validate_role_grantable(
+                "Escalación Garantías",
+                50,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_dashboard": true,
+                    "can_view_dashboard_warranties": true,
+                    "can_manage_dashboard_warranties": true
                 }),
             )
             .is_err());

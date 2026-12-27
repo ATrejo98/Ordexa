@@ -23,6 +23,7 @@
     WorkOrder,
     AvailableMonth 
   } from './types';
+  import { appSession } from './state/appSession.svelte';
   import { fetchTechniciansRealtimeTracking, fetchTechnicianOrders, fetchAvailableMonths } from './api';
 
   interface Props {
@@ -1770,7 +1771,7 @@
                           type="button"
                           onclick={() => onOpenOrderDetail(order)}
                           class="px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 hover:bg-[#0080FF] text-slate-200 hover:text-white transition cursor-pointer"
-                          title="Abrir ficha técnica y bitácora de la OT"
+                          title={appSession.canViewOrders ? 'Abrir ficha técnica y bitácora de la OT' : 'Abrir ficha técnica resumida de la OT'}
                         >
                           Ver Ficha
                         </button>

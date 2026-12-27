@@ -631,8 +631,15 @@ pub async fn save_system_mappings(
     Ok(Json(inserted))
 }
 
-pub async fn get_target_fields() -> Json<Vec<TargetFieldDefinition>> {
-    Json(get_standard_target_fields())
+pub async fn get_target_fields(
+    Extension(auth_user): Extension<AuthenticatedUser>,
+) -> Result<Json<Vec<TargetFieldDefinition>>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &["can_view_governance", "can_manage_governance"],
+        "No tienes permiso para consultar los campos destino de sistemas externos.",
+    )?;
+    Ok(Json(get_standard_target_fields()))
 }
 
 fn normalize_col(s: &str) -> String {

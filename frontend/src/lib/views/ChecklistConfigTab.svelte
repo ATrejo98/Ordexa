@@ -84,6 +84,28 @@
   let editItemExpectedQty = $state(1);
 
   let selectedTpl: ChecklistTemplateView | null = $derived(checklistsStore.selectedConfigTemplate);
+  let lastConfigSessionGen = appSession.sessionGeneration;
+
+  $effect(() => {
+    const gen = appSession.sessionGeneration;
+    if (gen !== lastConfigSessionGen) {
+      lastConfigSessionGen = gen;
+      showAuditTypesManager = false;
+      showAuditTypeForm = false;
+      editingAuditTypeId = null;
+      auditName = '';
+      auditCode = '';
+      auditDesc = '';
+      templateSearch = '';
+      filterAuditTypeId = '';
+      showCreateTemplateModal = false;
+      showQuickAuditTypeInModal = false;
+      showRulesPanel = false;
+      openAddCatId = null;
+      renamingCatId = null;
+      editingItemId = null;
+    }
+  });
   let activeAuditTypes: ChecklistAuditType[] = $derived(
     checklistsStore.auditTypes.filter((a) => a.is_active)
   );

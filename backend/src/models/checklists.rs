@@ -241,17 +241,28 @@ pub struct SaveChecklistInspectionPayload {
     pub attachment_item_updates: Vec<ChecklistAttachmentItemUpdate>,
     #[serde(default)]
     pub conclude: bool,
+    #[serde(default)]
+    pub expected_version: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct RequestReopenInspectionPayload {
     pub reason: String,
+    #[serde(default)]
+    pub expected_version: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ReviewReopenInspectionPayload {
     pub decision: String,
     pub note: Option<String>,
+    #[serde(default)]
+    pub expected_version: Option<i32>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct DeleteChecklistInspectionQuery {
+    pub expected_version: Option<i32>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -318,6 +329,7 @@ pub struct ChecklistInspectionSummary {
     pub na_count: i32,
     pub attachments_count: i64,
     pub general_notes: Option<String>,
+    pub version: i32,
     pub created_at: DateTime<Utc>,
 }
 

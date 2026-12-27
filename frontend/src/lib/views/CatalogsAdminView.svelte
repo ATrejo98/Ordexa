@@ -1,8 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import BrandingGovernancePanel from '../components/BrandingGovernancePanel.svelte';
-  import OperationalResetPanel from '../components/OperationalResetPanel.svelte';
-  import StateBackupPanel from '../components/StateBackupPanel.svelte';
+  import LazyView from '../LazyView.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
   import SmartFilterDropdown from '../SmartFilterDropdown.svelte';
@@ -18,6 +16,10 @@
   } from '../uiHelpers';
   import { appSession } from '../state/appSession.svelte';
   import { catalogsStore } from '../state/catalogsStore.svelte';
+
+  const loadBrandingGovernancePanel = () => import('../components/BrandingGovernancePanel.svelte');
+  const loadOperationalResetPanel = () => import('../components/OperationalResetPanel.svelte');
+  const loadStateBackupPanel = () => import('../components/StateBackupPanel.svelte');
 
   const getDynamicBadgeStyle = (hex?: string | null, borderStrong = false) =>
     getDynamicBadgeStyleRaw(hex, appSession.isDarkMode, borderStrong);
@@ -4513,14 +4515,35 @@
 
         <!-- SUBTAB: MARCA Y LOGOS DE ORDEXA (GOBERNANZA) -->
         {#if appSession.adminScope === 'governance' && appSession.adminGovSubtab === 'branding' && appSession.canViewGovernance}
-          <BrandingGovernancePanel />
+          <LazyView
+            chunkKey="branding-governance"
+            loader={loadBrandingGovernancePanel}
+            label="Marca y Logos"
+            isDarkMode={appSession.isDarkMode}
+            sessionGeneration={appSession.sessionGeneration}
+            compact={true}
+          />
         {/if}
 
         <!-- SUBTAB: MANTENIMIENTO / RESPALDO PORTÁTIL Y REINICIO OPERATIVO (EXCLUSIVO GERENCIA) -->
         {#if appSession.adminScope === 'governance' && appSession.adminGovSubtab === 'maintenance' && appSession.canManageGovernance}
           <div class="space-y-6">
-            <StateBackupPanel />
-            <OperationalResetPanel />
+            <LazyView
+              chunkKey="state-backup-panel"
+              loader={loadStateBackupPanel}
+              label="Respaldo Portátil"
+              isDarkMode={appSession.isDarkMode}
+              sessionGeneration={appSession.sessionGeneration}
+              compact={true}
+            />
+            <LazyView
+              chunkKey="operational-reset-panel"
+              loader={loadOperationalResetPanel}
+              label="Reinicio Operativo"
+              isDarkMode={appSession.isDarkMode}
+              sessionGeneration={appSession.sessionGeneration}
+              compact={true}
+            />
           </div>
         {/if}
 

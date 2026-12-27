@@ -486,36 +486,6 @@
               </div>
             </div>
 
-            <div>
-              <label
-                for="login-remember-session"
-                class={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer select-none transition-colors ${
-                  rememberSession
-                    ? isDarkMode
-                      ? 'bg-[#0080FF]/10 border-[#0080FF]/45'
-                      : 'bg-blue-50/80 border-blue-300'
-                    : isDarkMode
-                      ? 'bg-[#060a14]/60 border-slate-800 hover:border-slate-700'
-                      : 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                <input
-                  id="login-remember-session"
-                  type="checkbox"
-                  bind:checked={rememberSession}
-                  class="mt-0.5 w-4 h-4 rounded border-slate-400 text-[#0080FF] focus:ring-[#0080FF] cursor-pointer shrink-0"
-                />
-                <div class="min-w-0">
-                  <div class={`text-xs font-semibold ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
-                    Mantener sesión iniciada (12 horas)
-                  </div>
-                  <p class={`text-[11px] leading-snug mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Solo en equipo personal. Sin marcar, se cierra al cerrar el navegador o tras 30 min sin actividad.
-                  </p>
-                </div>
-              </label>
-            </div>
-
             <button
               type="submit"
               data-login-submit="true"

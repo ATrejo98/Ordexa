@@ -340,6 +340,22 @@ pub async fn delete_base(
         ));
     }
 
+    // 6. Validar si tiene inspecciones de checklists registradas históricamente
+    let checklists_count = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM checklist_inspections WHERE base_id = $1"
+    )
+    .bind(id)
+    .fetch_one(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("delete_base check checklists", e))?;
+
+    if checklists_count > 0 {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("No se puede eliminar la base '{}' porque tiene {} auditoría(s) de checklist histórica(s) registrada(s). Desactívala o conserva el catálogo histórico.", base_label, checklists_count)
+        ));
+    }
+
     let mut tx = pool.begin().await.map_err(|e| crate::errors::db_err("delete_base begin tx", e))?;
 
     sqlx::query("DELETE FROM bases WHERE id = $1")
@@ -824,6 +840,7 @@ mod tests {
                 100,
                 &serde_json::json!({ "can_view_governance": true, "can_manage_governance": true }),
             ),
+            resolved_flags: None,
         };
 
         let created = create_base(
