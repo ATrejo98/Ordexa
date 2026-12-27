@@ -230,10 +230,14 @@ jobs:
             fi
             sleep 2
           done
-          test "$(docker inspect --format '{{.State.Health.Status}}' ordexa-ci-app)" = "healthy"
+          if [ "$(docker inspect --format '{{.State.Health.Status}}' ordexa-ci-app)" != "healthy" ]; then
+            docker inspect --format '{{json .State.Health}}' ordexa-ci-app || true
+            docker logs --tail=50 ordexa-ci-app || true
+            exit 1
+          fi
 
-          curl -fsS http://127.0.0.1:18080/api/health/live | grep -q '"ok":true'
-          curl -fsS http://127.0.0.1:18080/api/health/ready | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:18080/api/health/live | grep -q '"status":"alive"'
+          curl -fsS http://127.0.0.1:18080/api/health/ready | grep -q '"ready":true'
           curl -fsS http://127.0.0.1:18080/ | grep -qi '<!doctype html>'
 
   publicar-imagen:

@@ -311,8 +311,10 @@ pub(crate) async fn run_healthcheck_probe(url: &str) -> Result<(), String> {
         .await
         .map_err(|e| format!("invalid healthcheck json: {}", e))?;
 
-    if body.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        return Err("healthcheck payload missing ok=true".to_string());
+    let is_ready = body.get("ready").and_then(|v| v.as_bool()) == Some(true)
+        && body.get("status").and_then(|v| v.as_str()) == Some("ready");
+    if !is_ready {
+        return Err("healthcheck payload missing status=ready and ready=true".to_string());
     }
 
     Ok(())
@@ -506,20 +508,39 @@ mod tests {
         let app = axum::Router::new()
             .route(
                 "/ready-ok",
-                get(|| async { (StatusCode::OK, axum::Json(serde_json::json!({ "ok": true }))) }),
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({ "status": "ready", "ready": true })),
+                    )
+                }),
             )
             .route(
                 "/ready-fail",
                 get(|| async {
                     (
                         StatusCode::SERVICE_UNAVAILABLE,
-                        axum::Json(serde_json::json!({ "ok": false })),
+                        axum::Json(serde_json::json!({ "status": "not_ready", "ready": false })),
                     )
                 }),
             )
             .route(
                 "/ready-false-200",
-                get(|| async { (StatusCode::OK, axum::Json(serde_json::json!({ "ok": false }))) }),
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({ "status": "not_ready", "ready": false })),
+                    )
+                }),
+            )
+            .route(
+                "/live-only",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({ "status": "alive" })),
+                    )
+                }),
             );
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -531,8 +552,27 @@ mod tests {
         assert!(run_healthcheck_probe(&format!("http://{}/ready-ok", addr)).await.is_ok());
         assert!(run_healthcheck_probe(&format!("http://{}/ready-fail", addr)).await.is_err());
         assert!(run_healthcheck_probe(&format!("http://{}/ready-false-200", addr)).await.is_err());
+        assert!(run_healthcheck_probe(&format!("http://{}/live-only", addr)).await.is_err());
 
         handle.abort();
+
+        let real_unready = build_app_router(None, Config::from_env()).unwrap();
+        let l2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a2 = l2.local_addr().unwrap();
+        let h2 = tokio::spawn(async move {
+            let _ = axum::serve(l2, real_unready).await;
+        });
+        assert!(
+            run_healthcheck_probe(&format!("http://{}/api/health/ready", a2))
+                .await
+                .is_err()
+        );
+        assert!(
+            run_healthcheck_probe(&format!("http://{}/api/health/live", a2))
+                .await
+                .is_err()
+        );
+        h2.abort();
 
         let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let closed_port = closed_listener.local_addr().unwrap().port();
