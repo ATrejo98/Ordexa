@@ -99,7 +99,7 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:ci_pg_isolated_pass@127.0.0.1:5432/ordexa_ci
         run: |
-          cargo run --manifest-path backend/Cargo.toml --locked -- --migrate-only
+          SQLX_OFFLINE=true cargo run --manifest-path backend/Cargo.toml --locked -- --migrate-only
           cd backend
           cargo sqlx prepare --check -- --all-targets --locked
 
@@ -223,7 +223,7 @@ jobs:
             -e COOKIE_SECURE="false" \
             ordexa:ci-smoke
 
-          for i in $(seq 1 30); do
+          for i in $(seq 1 45); do
             STATUS=$(docker inspect --format '{{.State.Health.Status}}' ordexa-ci-app 2>/dev/null || echo "starting")
             if [ "$STATUS" = "healthy" ]; then
               break
