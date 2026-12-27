@@ -2501,6 +2501,7 @@ fn build_customer_recurrence_analytics(
                     "can_view_dashboard_recurrence": true,
                     "can_view_dashboard_warranties": true
                 }),
+                resolved_flags: None,
             };
 
             let scoped_user = AuthenticatedUser {
@@ -2765,6 +2766,7 @@ fn build_customer_recurrence_analytics(
                     "can_view_dashboard_recurrence": true,
                     "can_view_dashboard_warranties": true
                 }),
+                resolved_flags: None,
             };
 
             let mut params = DashboardCustomerRecurrenceQueryParams {

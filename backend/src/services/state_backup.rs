@@ -7,17 +7,23 @@ use std::io::{Cursor, Read, Write};
 use uuid::Uuid;
 
 use crate::models::{BackupEntityCounts, BackupManifest};
+use crate::services::image_validator::validate_checklist_image;
 use crate::services::png_validator::{
     validate_png_dimensions, BRAND_LOGO_PWA_192_DIM, BRAND_LOGO_REQUIRED_DIM,
 };
 
 pub const BACKUP_FORMAT_ID: &str = "ORDEXA_STATE_BACKUP";
-pub const BACKUP_FORMAT_VERSION: u32 = 1;
+pub const LEGACY_BACKUP_FORMAT_VERSION: u32 = 1;
+pub const BACKUP_FORMAT_VERSION: u32 = 2;
 pub const BACKUP_UPLOAD_BODY_LIMIT: usize = 100 * 1024 * 1024; // 100 MiB ZIP comprimido
-pub const MAX_BACKUP_MANIFEST_BYTES: u64 = 1024 * 1024; // 1 MiB
+pub const MAX_BACKUP_MANIFEST_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
 pub const MAX_BACKUP_JSON_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB JSON descomprimido
-pub const MAX_BACKUP_ASSET_BYTES: u64 = 3 * 1024 * 1024; // 3 MiB por imagen PNG
-pub const MAX_BACKUP_ZIP_ENTRIES: usize = 128;
+pub const MAX_BACKUP_ASSET_BYTES: u64 = 3 * 1024 * 1024; // 3 MiB por imagen PNG/WebP/JPEG
+pub const MAX_BACKUP_ZIP_ENTRIES: usize = 8192;
+
+pub fn is_supported_backup_format_version(version: u32) -> bool {
+    version == LEGACY_BACKUP_FORMAT_VERSION || version == BACKUP_FORMAT_VERSION
+}
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
 pub struct BackupBase {
@@ -550,33 +556,272 @@ pub struct BackupTechnicianDailyAssignment {
     pub updated_at: DateTime<Utc>,
 }
 
+fn default_one_i32() -> i32 {
+    1
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistAuditType {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub color: String,
+    pub description: Option<String>,
+    pub is_active: bool,
+    pub sort_order: i32,
+    pub created_by: Option<Uuid>,
+    pub updated_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistTemplate {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub category_tag: String,
+    pub description: Option<String>,
+    pub pass_score_pct: i32,
+    pub max_photos: i32,
+    pub allow_na: bool,
+    pub is_active: bool,
+    pub sort_order: i32,
+    pub created_by: Option<Uuid>,
+    pub updated_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub audit_type_id: Option<Uuid>,
+    #[serde(default)]
+    pub track_quantities: bool,
+    #[serde(default = "default_true_bool")]
+    pub allow_assistants: bool,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistCategory {
+    pub id: Uuid,
+    pub template_id: Uuid,
+    pub name: String,
+    pub sort_order: i32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistItem {
+    pub id: Uuid,
+    pub template_id: Uuid,
+    pub category_id: Uuid,
+    pub label: String,
+    pub points: i32,
+    pub is_critical: bool,
+    pub require_photo: bool,
+    pub is_active: bool,
+    pub sort_order: i32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default = "default_one_i32")]
+    pub expected_quantity: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistInspection {
+    pub id: Uuid,
+    pub template_id: Option<Uuid>,
+    pub template_name_snapshot: String,
+    pub template_category_tag: String,
+    pub pass_score_snapshot: i32,
+    pub technician_id: Uuid,
+    pub technician_name_snapshot: String,
+    pub base_id: Option<Uuid>,
+    pub base_name_snapshot: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_name_snapshot: Option<String>,
+    pub inspector_user_id: Option<Uuid>,
+    pub inspector_name_snapshot: String,
+    pub inspection_date: NaiveDate,
+    pub earned_points: i32,
+    pub max_points: i32,
+    pub score_pct: f64,
+    pub result_status: String,
+    pub critical_failed_count: i32,
+    #[serde(default)]
+    pub minor_count: i32,
+    pub obs_count: i32,
+    pub fail_count: i32,
+    pub pass_count: i32,
+    pub na_count: i32,
+    pub general_notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub workflow_status: String,
+    pub started_at: DateTime<Utc>,
+    pub concluded_at: Option<DateTime<Utc>>,
+    pub concluded_by: Option<Uuid>,
+    pub concluded_by_name: Option<String>,
+    pub reopen_request_status: Option<String>,
+    pub reopen_requested_by: Option<Uuid>,
+    pub reopen_requested_by_name: Option<String>,
+    pub reopen_requested_at: Option<DateTime<Utc>>,
+    pub reopen_request_reason: Option<String>,
+    pub reopen_reviewed_by: Option<Uuid>,
+    pub reopen_reviewed_by_name: Option<String>,
+    pub reopen_reviewed_at: Option<DateTime<Utc>>,
+    pub reopen_review_note: Option<String>,
+    pub vehicle_plate: Option<String>,
+    #[serde(default = "default_one_i32")]
+    pub version: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistInspectionAnswer {
+    pub id: Uuid,
+    pub inspection_id: Uuid,
+    pub category_name: String,
+    pub item_id: Option<Uuid>,
+    pub item_label: String,
+    pub points_possible: i32,
+    pub points_earned: f64,
+    pub is_critical: bool,
+    pub require_photo: bool,
+    pub state: String,
+    pub note: Option<String>,
+    pub sort_order: i32,
+    pub expected_quantity: Option<i32>,
+    pub actual_quantity: Option<i32>,
+    pub quantity_diff: Option<i32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistInspectionAssistant {
+    pub id: Uuid,
+    pub inspection_id: Uuid,
+    pub technician_id: Option<Uuid>,
+    pub technician_name_snapshot: String,
+    pub crew_role_snapshot: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BackupChecklistAttachmentMeta {
+    pub id: Uuid,
+    pub inspection_id: Uuid,
+    pub item_id: Option<Uuid>,
+    pub caption: Option<String>,
+    pub mime_type: String,
+    pub width_px: i32,
+    pub height_px: i32,
+    pub file_size_bytes: i32,
+    pub original_size_bytes: Option<i32>,
+    pub sha256_hex: String,
+    pub created_at: DateTime<Utc>,
+    pub image_asset_path: String,
+}
+
+#[derive(Debug, sqlx::FromRow, Clone)]
+pub struct BackupChecklistAttachmentRow {
+    pub id: Uuid,
+    pub inspection_id: Uuid,
+    pub item_id: Option<Uuid>,
+    pub caption: Option<String>,
+    pub mime_type: String,
+    pub width_px: i32,
+    pub height_px: i32,
+    pub file_size_bytes: i32,
+    pub original_size_bytes: Option<i32>,
+    pub sha256_hex: String,
+    pub image_data: Vec<u8>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct BackupChecklistInspectionLog {
+    pub id: Uuid,
+    pub inspection_id: Uuid,
+    pub action_type: String,
+    pub title: String,
+    pub details: Option<String>,
+    pub actor_user_id: Option<Uuid>,
+    pub actor_name: String,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
 pub struct BackupStatePayload {
+    #[serde(default)]
     pub bases: Vec<BackupBase>,
+    #[serde(default)]
     pub external_systems: Vec<BackupExternalSystem>,
+    #[serde(default)]
     pub system_column_mappings: Vec<BackupSystemColumnMapping>,
+    #[serde(default)]
     pub jireh_base_mappings: Vec<BackupJirehBaseMapping>,
+    #[serde(default)]
     pub contractors: Vec<BackupContractor>,
+    #[serde(default)]
     pub contractor_category_limits: Vec<BackupContractorCategoryLimit>,
+    #[serde(default)]
     pub contractor_quota_groups: Vec<BackupContractorQuotaGroup>,
+    #[serde(default)]
     pub technicians: Vec<BackupTechnician>,
+    #[serde(default)]
     pub jireh_technician_mappings: Vec<BackupJirehTechnicianMapping>,
+    #[serde(default)]
     pub sectors: Vec<BackupSector>,
+    #[serde(default)]
     pub jireh_colonia_sectors: Vec<BackupJirehColoniaSector>,
+    #[serde(default)]
     pub colonia_locations: Vec<BackupColoniaLocation>,
+    #[serde(default)]
     pub geocode_cache: Vec<BackupGeocodeCache>,
+    #[serde(default)]
     pub operation_subcategories: Vec<BackupOperationSubcategory>,
+    #[serde(default)]
     pub order_type_configs: Vec<BackupOrderTypeConfig>,
+    #[serde(default)]
     pub mct_tracking_statuses: Vec<BackupMctStatus>,
+    #[serde(default)]
     pub jantrar_order_statuses: Vec<BackupJantrarOrderStatus>,
+    #[serde(default)]
     pub external_status_mappings: Vec<BackupExternalStatusMapping>,
+    #[serde(default)]
     pub origin_admin_queue_patterns: Vec<BackupOriginAdminQueuePattern>,
+    #[serde(default)]
     pub sla_threshold_settings: Vec<BackupSlaSettings>,
+    #[serde(default)]
     pub dashboard_settings: Vec<BackupDashboardSettings>,
+    #[serde(default)]
     pub priority_configs: Vec<BackupPriorityConfig>,
+    #[serde(default)]
     pub warranty_policy_settings: Vec<BackupWarrantyPolicySettings>,
+    #[serde(default)]
     pub warranty_scheme_rules: Vec<BackupWarrantySchemeRule>,
+    #[serde(default)]
     pub brand_logos: Vec<BackupBrandLogoMeta>,
+    #[serde(default)]
+    pub checklist_audit_types: Vec<BackupChecklistAuditType>,
+    #[serde(default)]
+    pub checklist_templates: Vec<BackupChecklistTemplate>,
+    #[serde(default)]
+    pub checklist_categories: Vec<BackupChecklistCategory>,
+    #[serde(default)]
+    pub checklist_items: Vec<BackupChecklistItem>,
+    #[serde(default)]
+    pub checklist_inspections: Vec<BackupChecklistInspection>,
+    #[serde(default)]
+    pub checklist_inspection_answers: Vec<BackupChecklistInspectionAnswer>,
+    #[serde(default)]
+    pub checklist_inspection_assistants: Vec<BackupChecklistInspectionAssistant>,
+    #[serde(default)]
+    pub checklist_attachments: Vec<BackupChecklistAttachmentMeta>,
+    #[serde(default)]
+    pub checklist_inspection_logs: Vec<BackupChecklistInspectionLog>,
     #[serde(default)]
     pub roles: Vec<BackupRole>,
     #[serde(default)]
@@ -638,6 +883,15 @@ pub fn compute_counts(state: &BackupStatePayload) -> BackupEntityCounts {
         priority_configs: state.priority_configs.len(),
         warranty_scheme_rules: state.warranty_scheme_rules.len(),
         brand_logos: state.brand_logos.len(),
+        checklist_audit_types: state.checklist_audit_types.len(),
+        checklist_templates: state.checklist_templates.len(),
+        checklist_categories: state.checklist_categories.len(),
+        checklist_items: state.checklist_items.len(),
+        checklist_inspections: state.checklist_inspections.len(),
+        checklist_inspection_answers: state.checklist_inspection_answers.len(),
+        checklist_inspection_assistants: state.checklist_inspection_assistants.len(),
+        checklist_attachments: state.checklist_attachments.len(),
+        checklist_inspection_logs: state.checklist_inspection_logs.len(),
         roles: state.roles.len(),
         users: state.users.len(),
         user_bases: state.user_bases.len(),
@@ -669,17 +923,42 @@ fn validate_safe_zip_entry_name(name: &str) -> Result<(), (StatusCode, String)> 
     Ok(())
 }
 
+fn checklist_asset_ext(mime_type: &str) -> &'static str {
+    match mime_type {
+        "image/webp" => "webp",
+        "image/jpeg" | "image/jpg" => "jpg",
+        _ => "png",
+    }
+}
+
+pub struct BuildBackupZipInput {
+    pub schema_migrations_max: i64,
+    pub exported_by_username: String,
+    pub includes_users_roles: bool,
+    pub includes_work_orders: bool,
+    pub includes_checklists: bool,
+    pub state: BackupStatePayload,
+    pub brand_rows: Vec<BackupBrandLogoRow>,
+    pub checklist_attachment_rows: Vec<BackupChecklistAttachmentRow>,
+}
+
 pub fn build_backup_zip_sync(
-    schema_migrations_max: i64,
-    exported_by_username: String,
-    includes_users_roles: bool,
-    includes_work_orders: bool,
-    mut state: BackupStatePayload,
-    brand_rows: Vec<BackupBrandLogoRow>,
+    input: BuildBackupZipInput,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
+    let BuildBackupZipInput {
+        schema_migrations_max,
+        exported_by_username,
+        includes_users_roles,
+        includes_work_orders,
+        includes_checklists,
+        mut state,
+        brand_rows,
+        checklist_attachment_rows,
+    } = input;
     let mut assets_sha256: BTreeMap<String, String> = BTreeMap::new();
     let mut asset_entries: Vec<(String, Vec<u8>)> = Vec::new();
     state.brand_logos.clear();
+    state.checklist_attachments.clear();
 
     for row in brand_rows {
         let p512 = format!("assets/brand/{}_512.png", row.id);
@@ -718,9 +997,49 @@ pub fn build_backup_zip_sync(
         });
     }
 
+    for att in checklist_attachment_rows {
+        let ext = checklist_asset_ext(&att.mime_type);
+        let path = format!("assets/checklists/{}.{}", att.id, ext);
+        let actual_sha = sha256_hex(&att.image_data);
+        assets_sha256.insert(path.clone(), actual_sha);
+        asset_entries.push((path.clone(), att.image_data));
+
+        state.checklist_attachments.push(BackupChecklistAttachmentMeta {
+            id: att.id,
+            inspection_id: att.inspection_id,
+            item_id: att.item_id,
+            caption: att.caption,
+            mime_type: att.mime_type,
+            width_px: att.width_px,
+            height_px: att.height_px,
+            file_size_bytes: att.file_size_bytes,
+            original_size_bytes: att.original_size_bytes,
+            sha256_hex: att.sha256_hex,
+            created_at: att.created_at,
+            image_asset_path: path,
+        });
+    }
+
+    if asset_entries.len() + 2 > MAX_BACKUP_ZIP_ENTRIES {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "El respaldo supera el límite máximo seguro de entradas ZIP ({} > {}).",
+                asset_entries.len() + 2,
+                MAX_BACKUP_ZIP_ENTRIES
+            ),
+        ));
+    }
+
     let state_json = serde_json::to_vec(&state).map_err(|e| {
         crate::errors::internal_err("build_backup_zip serialize state", e)
     })?;
+    if (state_json.len() as u64) > MAX_BACKUP_JSON_BYTES {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Los datos serializados del respaldo exceden el límite seguro (256 MB).".to_string(),
+        ));
+    }
     let payload_sha256 = sha256_hex(&state_json);
     let counts = compute_counts(&state);
 
@@ -734,6 +1053,7 @@ pub fn build_backup_zip_sync(
         includes_config_catalogs: true,
         includes_users_roles,
         includes_work_orders,
+        includes_checklists,
         payload_sha256,
         assets_sha256,
         counts,
@@ -887,9 +1207,12 @@ pub fn parse_and_verify_backup_zip_sync(
                 MAX_BACKUP_JSON_BYTES,
                 "state.json",
             )?);
-        } else if name.starts_with("assets/brand/") && name.ends_with(".png") {
-            let png = read_bounded_zip_entry(entry, declared, MAX_BACKUP_ASSET_BYTES, &name)?;
-            assets.insert(name, png);
+        } else if (name.starts_with("assets/brand/") && name.ends_with(".png"))
+            || (name.starts_with("assets/checklists/")
+                && (name.ends_with(".webp") || name.ends_with(".jpg") || name.ends_with(".png")))
+        {
+            let img = read_bounded_zip_entry(entry, declared, MAX_BACKUP_ASSET_BYTES, &name)?;
+            assets.insert(name, img);
         } else {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -924,7 +1247,7 @@ pub fn parse_and_verify_backup_zip_sync(
             "El archivo no corresponde a un respaldo oficial de estado ORDEXA.".to_string(),
         ));
     }
-    if manifest.format_version != BACKUP_FORMAT_VERSION {
+    if !is_supported_backup_format_version(manifest.format_version) {
         return Err((
             StatusCode::BAD_REQUEST,
             format!(
@@ -1048,6 +1371,41 @@ pub fn parse_and_verify_backup_zip_sync(
         ));
     }
 
+    // Validar integridad SHA-256 e imagen binaria real de cada fotografía de Checklist incluida
+    for att in &state.checklist_attachments {
+        let img_bytes = assets.get(&att.image_asset_path).ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                format!("Falta fotografía de Checklist '{}'", att.image_asset_path),
+            )
+        })?;
+        let expected_sha = manifest
+            .assets_sha256
+            .get(&att.image_asset_path)
+            .ok_or_else(|| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "Falta checksum en manifiesto para '{}'",
+                        att.image_asset_path
+                    ),
+                )
+            })?;
+        let actual_sha = sha256_hex(img_bytes);
+        if !actual_sha.eq_ignore_ascii_case(expected_sha)
+            || !actual_sha.eq_ignore_ascii_case(&att.sha256_hex)
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Checksum inválido en fotografía de Checklist '{}'.",
+                    att.image_asset_path
+                ),
+            ));
+        }
+        validate_checklist_image(img_bytes, &att.image_asset_path)?;
+    }
+
     Ok(ParsedStateBackup {
         manifest,
         state,
@@ -1056,25 +1414,11 @@ pub fn parse_and_verify_backup_zip_sync(
 }
 
 pub async fn build_backup_zip_blocking(
-    schema_migrations_max: i64,
-    exported_by_username: String,
-    includes_users_roles: bool,
-    includes_work_orders: bool,
-    state: BackupStatePayload,
-    brand_rows: Vec<BackupBrandLogoRow>,
+    input: BuildBackupZipInput,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
-    tokio::task::spawn_blocking(move || {
-        build_backup_zip_sync(
-            schema_migrations_max,
-            exported_by_username,
-            includes_users_roles,
-            includes_work_orders,
-            state,
-            brand_rows,
-        )
-    })
-    .await
-    .map_err(|e| crate::errors::internal_err("build_backup_zip_blocking join", e))?
+    tokio::task::spawn_blocking(move || build_backup_zip_sync(input))
+        .await
+        .map_err(|e| crate::errors::internal_err("build_backup_zip_blocking join", e))?
 }
 
 pub async fn parse_and_verify_backup_zip_blocking(
@@ -1124,14 +1468,16 @@ mod tests {
             updated_at: now,
         }];
 
-        let zip_bytes = build_backup_zip_sync(
-            56,
-            "JTREJO".to_string(),
-            false,
-            false,
+        let zip_bytes = build_backup_zip_sync(BuildBackupZipInput {
+            schema_migrations_max: 56,
+            exported_by_username: "JTREJO".to_string(),
+            includes_users_roles: false,
+            includes_work_orders: false,
+            includes_checklists: false,
             state,
             brand_rows,
-        )
+            checklist_attachment_rows: Vec::new(),
+        })
         .expect("generar zip de respaldo");
 
         let parsed = parse_and_verify_backup_zip_sync(&zip_bytes)
@@ -1177,5 +1523,260 @@ mod tests {
         let err = parse_and_verify_backup_zip_sync(&traversal.into_inner()).unwrap_err();
         assert_eq!(err.0, StatusCode::BAD_REQUEST);
         assert!(err.1.contains("insegura"));
+    }
+
+    #[test]
+    fn v2_checklists_pack_verify_and_asset_tamper_rejected() {
+        let now = Utc::now();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        let base_id = Uuid::new_v4();
+        let tech_id = Uuid::new_v4();
+        let audit_type_id = Uuid::new_v4();
+        let tpl_id = Uuid::new_v4();
+        let cat_id = Uuid::new_v4();
+        let item_id = Uuid::new_v4();
+        let insp_id = Uuid::new_v4();
+        let att_id = Uuid::new_v4();
+        let png_bytes = include_bytes!("../../assets/ordexa-icon-192.png").to_vec();
+        let png_sha = sha256_hex(&png_bytes);
+
+        let state = BackupStatePayload {
+            bases: vec![BackupBase {
+                id: base_id,
+                code: "SPS".to_string(),
+                name: "San Pedro Sula".to_string(),
+                is_active: true,
+                created_at: now,
+            }],
+            checklist_audit_types: vec![BackupChecklistAuditType {
+                id: audit_type_id,
+                code: "HERRAMIENTAS".to_string(),
+                name: "Auditoría Herramientas".to_string(),
+                color: "#0080FF".to_string(),
+                description: None,
+                is_active: true,
+                sort_order: 10,
+                created_by: None,
+                updated_by: None,
+                created_at: now,
+                updated_at: now,
+            }],
+            checklist_templates: vec![BackupChecklistTemplate {
+                id: tpl_id,
+                code: "TPL_TOOLS".to_string(),
+                name: "Inventario Base".to_string(),
+                category_tag: "Auditoría Herramientas".to_string(),
+                description: None,
+                pass_score_pct: 85,
+                max_photos: 6,
+                allow_na: true,
+                is_active: true,
+                sort_order: 10,
+                created_by: None,
+                updated_by: None,
+                created_at: now,
+                updated_at: now,
+                audit_type_id: Some(audit_type_id),
+                track_quantities: false,
+                allow_assistants: true,
+            }],
+            checklist_categories: vec![BackupChecklistCategory {
+                id: cat_id,
+                template_id: tpl_id,
+                name: "Medición".to_string(),
+                sort_order: 10,
+                created_at: now,
+                updated_at: now,
+            }],
+            checklist_items: vec![BackupChecklistItem {
+                id: item_id,
+                template_id: tpl_id,
+                category_id: cat_id,
+                label: "Power Meter".to_string(),
+                points: 100,
+                is_critical: true,
+                require_photo: true,
+                is_active: true,
+                sort_order: 10,
+                created_at: now,
+                updated_at: now,
+                expected_quantity: 1,
+            }],
+            checklist_inspections: vec![BackupChecklistInspection {
+                id: insp_id,
+                template_id: Some(tpl_id),
+                template_name_snapshot: "Inventario Base".to_string(),
+                template_category_tag: "Auditoría Herramientas".to_string(),
+                pass_score_snapshot: 85,
+                technician_id: tech_id,
+                technician_name_snapshot: "TECNICO UNO".to_string(),
+                base_id: Some(base_id),
+                base_name_snapshot: Some("San Pedro Sula".to_string()),
+                contractor_id: None,
+                contractor_name_snapshot: None,
+                inspector_user_id: None,
+                inspector_name_snapshot: "Supervisor".to_string(),
+                inspection_date: today,
+                earned_points: 100,
+                max_points: 100,
+                score_pct: 100.0,
+                result_status: "APROBADO".to_string(),
+                critical_failed_count: 0,
+                minor_count: 0,
+                obs_count: 0,
+                fail_count: 0,
+                pass_count: 1,
+                na_count: 0,
+                general_notes: None,
+                created_at: now,
+                updated_at: now,
+                workflow_status: "FINALIZADA".to_string(),
+                started_at: now,
+                concluded_at: Some(now),
+                concluded_by: None,
+                concluded_by_name: Some("Supervisor".to_string()),
+                reopen_request_status: None,
+                reopen_requested_by: None,
+                reopen_requested_by_name: None,
+                reopen_requested_at: None,
+                reopen_request_reason: None,
+                reopen_reviewed_by: None,
+                reopen_reviewed_by_name: None,
+                reopen_reviewed_at: None,
+                reopen_review_note: None,
+                vehicle_plate: Some("HAA-1122".to_string()),
+                version: 2,
+            }],
+            checklist_inspection_answers: vec![BackupChecklistInspectionAnswer {
+                id: Uuid::new_v4(),
+                inspection_id: insp_id,
+                category_name: "Medición".to_string(),
+                item_id: Some(item_id),
+                item_label: "Power Meter".to_string(),
+                points_possible: 100,
+                points_earned: 100.0,
+                is_critical: true,
+                require_photo: true,
+                state: "pass".to_string(),
+                note: None,
+                sort_order: 10,
+                expected_quantity: None,
+                actual_quantity: None,
+                quantity_diff: None,
+            }],
+            checklist_inspection_logs: vec![BackupChecklistInspectionLog {
+                id: Uuid::new_v4(),
+                inspection_id: insp_id,
+                action_type: "AUDITORIA_CONCLUIDA".to_string(),
+                title: "Cerrada".to_string(),
+                details: None,
+                actor_user_id: None,
+                actor_name: "Supervisor".to_string(),
+                created_at: now,
+            }],
+            ..Default::default()
+        };
+
+        let checklist_attachment_rows = vec![BackupChecklistAttachmentRow {
+            id: att_id,
+            inspection_id: insp_id,
+            item_id: Some(item_id),
+            caption: Some("Evidencia Power Meter".to_string()),
+            mime_type: "image/png".to_string(),
+            width_px: 192,
+            height_px: 192,
+            file_size_bytes: png_bytes.len() as i32,
+            original_size_bytes: Some(png_bytes.len() as i32),
+            sha256_hex: png_sha.clone(),
+            image_data: png_bytes.clone(),
+            created_at: now,
+        }];
+
+        let zip_bytes = build_backup_zip_sync(BuildBackupZipInput {
+            schema_migrations_max: 68,
+            exported_by_username: "JTREJO".to_string(),
+            includes_users_roles: false,
+            includes_work_orders: false,
+            includes_checklists: true,
+            state,
+            brand_rows: Vec::new(),
+            checklist_attachment_rows,
+        })
+        .expect("generar zip v2 con checklists");
+
+        let parsed = parse_and_verify_backup_zip_sync(&zip_bytes).expect("validar zip v2");
+        assert_eq!(parsed.manifest.format_version, 2);
+        assert!(parsed.manifest.includes_checklists);
+        assert_eq!(parsed.manifest.counts.checklist_inspections, 1);
+        assert_eq!(parsed.manifest.counts.checklist_attachments, 1);
+        let asset_path = &parsed.state.checklist_attachments[0].image_asset_path;
+        assert!(asset_path.starts_with("assets/checklists/"));
+        assert_eq!(parsed.assets.get(asset_path).unwrap(), &png_bytes);
+        assert_eq!(parsed.state.checklist_inspections[0].version, 2);
+    }
+
+    #[test]
+    fn legacy_v1_backup_zip_is_compatible_without_checklists() {
+        let now = Utc::now();
+        let legacy_state = serde_json::json!({
+            "bases": [{
+                "id": Uuid::new_v4(),
+                "code": "SPS",
+                "name": "San Pedro Sula",
+                "is_active": true,
+                "created_at": now
+            }]
+        });
+        let state_bytes = serde_json::to_vec(&legacy_state).unwrap();
+        let payload_sha = sha256_hex(&state_bytes);
+        let mut legacy_counts = serde_json::Map::new();
+        for k in [
+            "bases", "external_systems", "system_column_mappings", "jireh_base_mappings",
+            "contractors", "contractor_category_limits", "contractor_quota_groups",
+            "technicians", "jireh_technician_mappings", "sectors",
+            "jireh_colonia_sectors", "colonia_locations", "geocode_cache",
+            "operation_subcategories", "order_type_configs", "mct_tracking_statuses",
+            "jantrar_order_statuses", "external_status_mappings", "origin_admin_queue_patterns",
+            "priority_configs", "warranty_scheme_rules", "brand_logos",
+            "roles", "users", "user_bases", "user_systems",
+            "import_batches", "work_orders", "external_order_references",
+            "work_order_logs", "outside_ense_requests",
+            "technician_route_history", "technician_daily_assignments",
+        ] {
+            legacy_counts.insert(k.to_string(), serde_json::json!(if k == "bases" { 1 } else { 0 }));
+        }
+        let legacy_manifest = serde_json::json!({
+            "format": BACKUP_FORMAT_ID,
+            "format_version": LEGACY_BACKUP_FORMAT_VERSION,
+            "app_version": "0.1.0",
+            "schema_migrations_max": 56,
+            "exported_at": now,
+            "exported_by_username": "GERENTE_LEGACY",
+            "includes_config_catalogs": true,
+            "includes_users_roles": false,
+            "includes_work_orders": false,
+            "payload_sha256": payload_sha,
+            "assets_sha256": {},
+            "counts": serde_json::Value::Object(legacy_counts)
+        });
+        let manifest_bytes = serde_json::to_vec(&legacy_manifest).unwrap();
+
+        let mut cur = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut cur);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("manifest.json", opts).unwrap();
+            zw.write_all(&manifest_bytes).unwrap();
+            zw.start_file("state.json", opts).unwrap();
+            zw.write_all(&state_bytes).unwrap();
+            zw.finish().unwrap();
+        }
+        let parsed = parse_and_verify_backup_zip_sync(&cur.into_inner())
+            .expect("El respaldo legado v1 debe validarse limpiamente");
+        assert_eq!(parsed.manifest.format_version, 1);
+        assert!(!parsed.manifest.includes_checklists);
+        assert_eq!(parsed.state.bases.len(), 1);
+        assert!(parsed.state.checklist_templates.is_empty());
+        assert!(parsed.state.checklist_inspections.is_empty());
     }
 }

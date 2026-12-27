@@ -20,6 +20,7 @@ export interface FieldVisibilityPngOptions {
   totalTechnicians: number;
   totalCompanies: number;
   filenamePrefix?: string;
+  signal?: AbortSignal;
 }
 
 export interface GeneratedPngFile {
@@ -34,6 +35,37 @@ const HEADER_H = 56;
 const FOOTER_H = 10;
 const MAX_PAGE_H = 5600; // Hasta ~180 OTs en 1 PNG; con scale=2 equivale a 11200px reales, seguro en navegadores
 const RENDER_SCALE = 2;
+export const MAX_FIELD_VISIBILITY_PNG_PAGES = 25;
+
+function createPngAbortError(): Error {
+  const err = new Error('Generación de imagen PNG cancelada.');
+  err.name = 'AbortError';
+  return err;
+}
+
+export function isPngGenerationAbortError(err: unknown): boolean {
+  return Boolean(
+    err &&
+      typeof err === 'object' &&
+      ('name' in err ? (err as { name?: string }).name === 'AbortError' : false)
+  );
+}
+
+function ensurePngNotAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    throw createPngAbortError();
+  }
+}
+
+function yieldToMainThread(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  return new Promise((resolve) => window.setTimeout(resolve, 0));
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
 
 function loadImageOptional(src?: string): Promise<HTMLImageElement | null> {
   if (!src || typeof Image === 'undefined') return Promise.resolve(null);
@@ -133,14 +165,19 @@ function createCanvasPage(height: number): {
   const canvas = document.createElement('canvas');
   canvas.width = CANVAS_W * RENDER_SCALE;
   canvas.height = Math.ceil(height * RENDER_SCALE);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('No fue posible inicializar el lienzo 2D para generar PNG.');
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('No fue posible inicializar el lienzo 2D para generar PNG.');
+    }
+    ctx.scale(RENDER_SCALE, RENDER_SCALE);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, CANVAS_W, height);
+    return { canvas, ctx };
+  } catch (err) {
+    releaseCanvas(canvas);
+    throw err;
   }
-  ctx.scale(RENDER_SCALE, RENDER_SCALE);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, CANVAS_W, height);
-  return { canvas, ctx };
 }
 
 function drawPageHeader(
@@ -208,7 +245,7 @@ function formatDateCell(row: FieldVisibilityOrderRow): string {
   return row.scheduled_date ? formatIsoDate(row.scheduled_date, 'Sin fecha') : 'Sin fecha';
 }
 
-function renderFlatPages(
+async function renderFlatPages(
   logoImg: HTMLImageElement | null,
   opts: FieldVisibilityPngOptions,
   baseFilename: string
@@ -240,11 +277,20 @@ function renderFlatPages(
     }
   }
 
-  return Promise.all(
-    chunks.map(async (chunk, pageIdx) => {
-      const displayRows = Math.max(chunk.length, 1);
-      const pageH = HEADER_H + topPad + tableHeaderH + displayRows * rowH + 8 + FOOTER_H;
-      const { canvas, ctx } = createCanvasPage(pageH);
+  if (chunks.length > MAX_FIELD_VISIBILITY_PNG_PAGES) {
+    throw new Error(
+      `La vista (${opts.orders.length} OTs) generaría ${chunks.length} imágenes PNG y supera el límite seguro de ${MAX_FIELD_VISIBILITY_PNG_PAGES} páginas. Filtra por empresa/técnico o descarga Excel.`
+    );
+  }
+
+  const out: GeneratedPngFile[] = [];
+  for (let pageIdx = 0; pageIdx < chunks.length; pageIdx++) {
+    ensurePngNotAborted(opts.signal);
+    const chunk = chunks[pageIdx];
+    const displayRows = Math.max(chunk.length, 1);
+    const pageH = HEADER_H + topPad + tableHeaderH + displayRows * rowH + 8 + FOOTER_H;
+    const { canvas, ctx } = createCanvasPage(pageH);
+    try {
       drawPageHeader(ctx, logoImg, opts, pageIdx, chunks.length);
 
       const startY = HEADER_H + topPad;
@@ -422,11 +468,19 @@ function renderFlatPages(
       }
 
       drawPageFooter(ctx, pageH, pageIdx, chunks.length);
+      ensurePngNotAborted(opts.signal);
       const blob = await canvasToPngBlob(canvas);
+      ensurePngNotAborted(opts.signal);
       const suffix = chunks.length > 1 ? `_p${pageIdx + 1}` : '';
-      return { filename: `${baseFilename}${suffix}.png`, blob };
-    })
-  );
+      out.push({ filename: `${baseFilename}${suffix}.png`, blob });
+    } finally {
+      releaseCanvas(canvas);
+    }
+    if (pageIdx + 1 < chunks.length) {
+      await yieldToMainThread();
+    }
+  }
+  return out;
 }
 
 type GroupedDrawBlock =
@@ -488,14 +542,23 @@ async function renderGroupedPages(
     if (curPage.length > 0) pages.push(curPage);
   }
 
-  return Promise.all(
-    pages.map(async (pageBlocks, pageIdx) => {
-      const blocksH =
-        pageBlocks.length === 0
-          ? 52
-          : pageBlocks.reduce((acc, b) => acc + b.h + (b.kind === 'company' ? 6 : 0), 0);
-      const pageH = HEADER_H + 10 + blocksH + 8 + FOOTER_H;
-      const { canvas, ctx } = createCanvasPage(pageH);
+  if (pages.length > MAX_FIELD_VISIBILITY_PNG_PAGES) {
+    throw new Error(
+      `La vista (${opts.orders.length} OTs) generaría ${pages.length} imágenes PNG y supera el límite seguro de ${MAX_FIELD_VISIBILITY_PNG_PAGES} páginas. Filtra por empresa/técnico o descarga Excel.`
+    );
+  }
+
+  const out: GeneratedPngFile[] = [];
+  for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
+    ensurePngNotAborted(opts.signal);
+    const pageBlocks = pages[pageIdx];
+    const blocksH =
+      pageBlocks.length === 0
+        ? 52
+        : pageBlocks.reduce((acc, b) => acc + b.h + (b.kind === 'company' ? 6 : 0), 0);
+    const pageH = HEADER_H + 10 + blocksH + 8 + FOOTER_H;
+    const { canvas, ctx } = createCanvasPage(pageH);
+    try {
       drawPageHeader(ctx, logoImg, opts, pageIdx, pages.length);
 
       let curY = HEADER_H + 10;
@@ -653,17 +716,27 @@ async function renderGroupedPages(
       }
 
       drawPageFooter(ctx, pageH, pageIdx, pages.length);
+      ensurePngNotAborted(opts.signal);
       const blob = await canvasToPngBlob(canvas);
+      ensurePngNotAborted(opts.signal);
       const suffix = pages.length > 1 ? `_p${pageIdx + 1}` : '';
-      return { filename: `${baseFilename}${suffix}.png`, blob };
-    })
-  );
+      out.push({ filename: `${baseFilename}${suffix}.png`, blob });
+    } finally {
+      releaseCanvas(canvas);
+    }
+    if (pageIdx + 1 < pages.length) {
+      await yieldToMainThread();
+    }
+  }
+  return out;
 }
 
 export async function generateFieldVisibilityPngFiles(
   opts: FieldVisibilityPngOptions
 ): Promise<GeneratedPngFile[]> {
+  ensurePngNotAborted(opts.signal);
   const logoImg = await loadImageOptional(opts.logoUrl);
+  ensurePngNotAborted(opts.signal);
   const dateSlug = getLocalDateSlug();
   const baseSlug = opts.filenamePrefix
     ? sanitizeSlugForFilename(opts.filenamePrefix, 'ordexa_visibilidad_campo')
@@ -678,12 +751,15 @@ export async function generateFieldVisibilityPngFiles(
 export async function generatePerCompanyPngFiles(
   opts: FieldVisibilityPngOptions
 ): Promise<GeneratedPngFile[]> {
+  ensurePngNotAborted(opts.signal);
   const logoImg = await loadImageOptional(opts.logoUrl);
+  ensurePngNotAborted(opts.signal);
   const groups = groupFieldVisibilityByCompanyAndTech(opts.orders);
   const dateSlug = getLocalDateSlug();
   const out: GeneratedPngFile[] = [];
 
   for (const comp of groups) {
+    ensurePngNotAborted(opts.signal);
     const compOrders = comp.technicians.flatMap((t) => t.orders);
     const compSlug = sanitizeSlugForFilename(comp.contractorName, 'empresa');
     const files = await renderGroupedPages(
@@ -700,6 +776,11 @@ export async function generatePerCompanyPngFiles(
       `ordexa_campo_${compSlug}_${dateSlug}`
     );
     out.push(...files);
+    if (out.length > MAX_FIELD_VISIBILITY_PNG_PAGES) {
+      throw new Error(
+        `El paquete por empresa supera el límite de ${MAX_FIELD_VISIBILITY_PNG_PAGES} imágenes PNG. Usa los filtros de empresa para exportar por lotes.`
+      );
+    }
   }
 
   return out;

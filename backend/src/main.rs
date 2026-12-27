@@ -30,12 +30,14 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 const SPA_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://server.arcgisonline.com; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 fn request_is_https_proxied(request: &Request<Body>) -> bool {
-    request
-        .headers()
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim().eq_ignore_ascii_case("https"))
-        .unwrap_or(false)
+    let Some(cfg) = request.extensions().get::<Config>() else {
+        return false;
+    };
+    let peer_ip = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
+    auth::request_has_trusted_https_proto(request.headers(), peer_ip, cfg)
 }
 
 fn apply_common_security_headers(
@@ -64,13 +66,25 @@ fn apply_common_security_headers(
     }
 }
 
-fn apply_api_security_headers(headers: &mut HeaderMap, is_https_proxied: bool) {
+fn is_public_cacheable_branding_path(path: &str) -> bool {
+    path == "/api/branding/manifest.webmanifest"
+        || path == "/manifest.webmanifest"
+        || path.starts_with("/api/branding/icon/")
+}
+
+fn apply_api_security_headers(
+    headers: &mut HeaderMap,
+    is_https_proxied: bool,
+    preserve_public_branding_cache: bool,
+) {
     apply_common_security_headers(headers, is_https_proxied, "no-referrer");
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
     );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if !(preserve_public_branding_cache && headers.contains_key(header::CACHE_CONTROL)) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
 }
 
 pub(crate) async fn security_headers_middleware(
@@ -78,8 +92,13 @@ pub(crate) async fn security_headers_middleware(
     next: Next,
 ) -> Response {
     let is_https_proxied = request_is_https_proxied(&request);
+    let preserve_public_branding_cache = is_public_cacheable_branding_path(request.uri().path());
     let mut response = next.run(request).await;
-    apply_api_security_headers(response.headers_mut(), is_https_proxied);
+    apply_api_security_headers(
+        response.headers_mut(),
+        is_https_proxied,
+        preserve_public_branding_cache,
+    );
     response
 }
 
@@ -96,7 +115,7 @@ async fn spa_fallback_guard_and_headers_middleware(
             axum::Json(serde_json::json!({ "error": "Endpoint no encontrado" })),
         )
             .into_response();
-        apply_api_security_headers(resp.headers_mut(), is_https_proxied);
+        apply_api_security_headers(resp.headers_mut(), is_https_proxied, false);
         return resp;
     }
 
@@ -134,6 +153,7 @@ pub(crate) fn build_app_router(
 ) -> Result<Router, Box<dyn std::error::Error>> {
     let cors = build_cors_layer(&config.cors_allowed_origins);
     let frontend_dist_dir = config.frontend_dist_dir.clone();
+    let proxy_config = config.clone();
 
     let api_router = routes::create_router_with_config(pool, config)
         .layer(middleware::from_fn(errors::sanitize_error_responses_middleware))
@@ -165,7 +185,10 @@ pub(crate) fn build_app_router(
         api_router
     };
 
-    Ok(app.layer(cors).layer(TraceLayer::new_for_http()))
+    Ok(app
+        .layer(cors)
+        .layer(axum::Extension(proxy_config))
+        .layer(TraceLayer::new_for_http()))
 }
 
 pub(crate) fn build_cors_layer(origins: &[String]) -> CorsLayer {
@@ -266,8 +289,52 @@ pub(crate) async fn init_db_pool_from_config(
     }
 }
 
+pub(crate) async fn run_healthcheck_probe(url: &str) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("reqwest client error: {}", e))?;
+
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("request error: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("status {}", resp.status()));
+    }
+
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("invalid healthcheck json: {}", e))?;
+
+    if body.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return Err("healthcheck payload missing ok=true".to_string());
+    }
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().any(|a| a == "--healthcheck") {
+        let port = std::env::var("SERVER_PORT")
+            .ok()
+            .and_then(|s| s.trim().parse::<u16>().ok())
+            .unwrap_or(8080);
+        let url = format!("http://127.0.0.1:{}/api/health/ready", port);
+        return match run_healthcheck_probe(&url).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                eprintln!("healthcheck failed: {}", err);
+                std::process::exit(1);
+            }
+        };
+    }
+
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -430,5 +497,125 @@ mod tests {
 
         server_handle.abort();
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn healthcheck_probe_validates_status_and_ok_json_payload() {
+        use axum::routing::get;
+
+        let app = axum::Router::new()
+            .route(
+                "/ready-ok",
+                get(|| async { (StatusCode::OK, axum::Json(serde_json::json!({ "ok": true }))) }),
+            )
+            .route(
+                "/ready-fail",
+                get(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        axum::Json(serde_json::json!({ "ok": false })),
+                    )
+                }),
+            )
+            .route(
+                "/ready-false-200",
+                get(|| async { (StatusCode::OK, axum::Json(serde_json::json!({ "ok": false }))) }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        assert!(run_healthcheck_probe(&format!("http://{}/ready-ok", addr)).await.is_ok());
+        assert!(run_healthcheck_probe(&format!("http://{}/ready-fail", addr)).await.is_err());
+        assert!(run_healthcheck_probe(&format!("http://{}/ready-false-200", addr)).await.is_err());
+
+        handle.abort();
+
+        let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_port = closed_listener.local_addr().unwrap().port();
+        drop(closed_listener);
+        assert!(
+            run_healthcheck_probe(&format!("http://127.0.0.1:{}/ready-ok", closed_port))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn hsts_proxy_header_requires_explicit_trust_and_trusted_peer_ip() {
+        let mut cfg_untrusted = Config::from_env();
+        cfg_untrusted.trust_proxy_headers = false;
+        cfg_untrusted.trusted_proxy_ips = vec![];
+        let router_untrusted = build_app_router(None, cfg_untrusted).unwrap();
+        let l1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a1 = l1.local_addr().unwrap();
+        let h1 = tokio::spawn(async move {
+            let _ = axum::serve(
+                l1,
+                router_untrusted.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let client = reqwest::Client::new();
+        let r1 = client
+            .get(format!("http://{}/api/health/live", a1))
+            .header("x-forwarded-proto", "https")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::OK);
+        assert!(r1.headers().get(header::STRICT_TRANSPORT_SECURITY).is_none());
+        h1.abort();
+
+        let mut cfg_wrong_ip = Config::from_env();
+        cfg_wrong_ip.trust_proxy_headers = true;
+        cfg_wrong_ip.trusted_proxy_ips =
+            vec![std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 99, 99, 99))];
+        let router_wrong_ip = build_app_router(None, cfg_wrong_ip).unwrap();
+        let l2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a2 = l2.local_addr().unwrap();
+        let h2 = tokio::spawn(async move {
+            let _ = axum::serve(
+                l2,
+                router_wrong_ip.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+        let r2 = client
+            .get(format!("http://{}/api/health/live", a2))
+            .header("x-forwarded-proto", "https")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::OK);
+        assert!(r2.headers().get(header::STRICT_TRANSPORT_SECURITY).is_none());
+        h2.abort();
+
+        let mut cfg_trusted = Config::from_env();
+        cfg_trusted.trust_proxy_headers = true;
+        cfg_trusted.trusted_proxy_ips = vec![std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)];
+        let router_trusted = build_app_router(None, cfg_trusted).unwrap();
+        let l3 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a3 = l3.local_addr().unwrap();
+        let h3 = tokio::spawn(async move {
+            let _ = axum::serve(
+                l3,
+                router_trusted.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+        let r3 = client
+            .get(format!("http://{}/api/health/live", a3))
+            .header("x-forwarded-proto", "https")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r3.status(), StatusCode::OK);
+        assert!(r3.headers().get(header::STRICT_TRANSPORT_SECURITY).is_some());
+        h3.abort();
     }
 }

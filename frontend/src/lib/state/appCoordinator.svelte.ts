@@ -4,6 +4,7 @@ import {
   fetchCurrentUser,
   fetchOrderById,
   fetchOrderLogs,
+  fetchOrderLogsSummary,
   checkHealth,
   setActivitySyncHandler,
   setUnauthorizedHandler,
@@ -200,13 +201,23 @@ export class AppCoordinator {
                 if (watchedSingleId === openDetailId) watchedOrderMissing = true;
               }
             }),
-          fetchOrderLogs(openDetailId)
-            .then((logs) => {
-              if (ordersStore.detailedOrder?.id === openDetailId) {
-                ordersStore.orderLogs = logs;
-              }
-            })
-            .catch(() => {})
+          appSession.canViewOrders
+            ? fetchOrderLogs(openDetailId)
+                .then((logs) => {
+                  if (ordersStore.detailedOrder?.id === openDetailId) {
+                    ordersStore.orderLogs = logs;
+                    ordersStore.orderLogsSummary = null;
+                  }
+                })
+                .catch(() => {})
+            : fetchOrderLogsSummary(openDetailId)
+                .then((summary) => {
+                  if (ordersStore.detailedOrder?.id === openDetailId) {
+                    ordersStore.orderLogs = [];
+                    ordersStore.orderLogsSummary = summary;
+                  }
+                })
+                .catch(() => {})
         );
       }
       if (openRescheduleId && openRescheduleId !== openDetailId) {

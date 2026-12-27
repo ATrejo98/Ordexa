@@ -32,6 +32,7 @@ import {
   buildActiveSweepTooltip,
   buildChecklistTechSelectItem,
   buildTechnicianFilterOptions,
+  resolveEffectiveOrdersAndWarrantyAccess,
   canConfirmOperationalReset,
   classifyOrderLogCategory,
   classifyTechDayCellDisplay,
@@ -817,4 +818,71 @@ test('checklist tech selector formatters emit clean minimalist pills while keepi
     { label: 'Aux.', tone: 'violet', title: 'Rol: Técnico Auxiliar' },
     { label: 'Sin base', tone: 'amber', title: 'Sin base operativa fija' },
   ]);
+});
+
+test('sanitizeHexColor neutralizes CSS injection vectors while preserving valid hex tokens', () => {
+  assert.equal(sanitizeHexColor('#0080FF'), '#0080FF');
+  assert.equal(sanitizeHexColor('  #abc  '), '#aabbcc');
+  assert.equal(sanitizeHexColor('#FF00AA; background-image: url(https://evil.test)'), '#0080FF');
+  assert.equal(sanitizeHexColor('expression(alert(1))', '#64748b'), '#64748b');
+  assert.equal(sanitizeHexColor(null, '#10B981'), '#10B981');
+});
+
+test('resolveEffectiveOrdersAndWarrantyAccess separates read-only warranties from orders-managed audit mutations', () => {
+  const noOrders = resolveEffectiveOrdersAndWarrantyAccess(
+    {
+      can_view_orders: false,
+      can_manage_orders: false,
+      can_view_dashboard: true,
+      can_view_dashboard_warranties: true,
+      can_manage_dashboard_warranties: true,
+    },
+    80
+  );
+  assert.equal(noOrders.canViewOrders, false);
+  assert.equal(noOrders.canManageOrders, false);
+  assert.equal(noOrders.canViewDashWarranties, true);
+  assert.equal(noOrders.canAuditWarranties, false);
+
+  const viewOrdersOnly = resolveEffectiveOrdersAndWarrantyAccess(
+    {
+      can_view_orders: true,
+      can_manage_orders: false,
+      can_view_dashboard: true,
+      can_view_dashboard_warranties: true,
+      can_manage_dashboard_warranties: true,
+    },
+    80
+  );
+  assert.equal(viewOrdersOnly.canViewOrders, true);
+  assert.equal(viewOrdersOnly.canManageOrders, false);
+  assert.equal(viewOrdersOnly.canViewDashWarranties, true);
+  assert.equal(viewOrdersOnly.canAuditWarranties, false);
+
+  const mgrOrdersViewWarrOnly = resolveEffectiveOrdersAndWarrantyAccess(
+    {
+      can_view_orders: true,
+      can_manage_orders: true,
+      can_view_dashboard: true,
+      can_view_dashboard_warranties: true,
+      can_manage_dashboard_warranties: false,
+    },
+    80
+  );
+  assert.equal(mgrOrdersViewWarrOnly.canManageOrders, true);
+  assert.equal(mgrOrdersViewWarrOnly.canViewDashWarranties, true);
+  assert.equal(mgrOrdersViewWarrOnly.canManageDashWarranties, false);
+  assert.equal(mgrOrdersViewWarrOnly.canAuditWarranties, false);
+
+  const fullAccess = resolveEffectiveOrdersAndWarrantyAccess(
+    {
+      can_view_orders: true,
+      can_manage_orders: true,
+      can_view_dashboard: true,
+      can_view_dashboard_warranties: true,
+      can_manage_dashboard_warranties: true,
+    },
+    80
+  );
+  assert.equal(fullAccess.canAuditWarranties, true);
 });

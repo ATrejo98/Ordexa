@@ -104,18 +104,33 @@ async function readImageDimensions(file: File): Promise<{
     };
   }
   const objectUrl = URL.createObjectURL(file);
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('No se pudo decodificar la imagen PNG.'));
-    el.src = objectUrl;
-  });
-  return {
-    width: img.naturalWidth,
-    height: img.naturalHeight,
-    drawSource: img,
-    cleanup: () => URL.revokeObjectURL(objectUrl),
-  };
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      const cleanupHandlers = () => {
+        el.onload = null;
+        el.onerror = null;
+      };
+      el.onload = () => {
+        cleanupHandlers();
+        resolve(el);
+      };
+      el.onerror = () => {
+        cleanupHandlers();
+        reject(new Error('No se pudo decodificar la imagen PNG.'));
+      };
+      el.src = objectUrl;
+    });
+    return {
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      drawSource: img,
+      cleanup: () => URL.revokeObjectURL(objectUrl),
+    };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
 }
 
 export async function prepareBrandLogoUpload(file: File): Promise<PreparedBrandLogoUpload> {
@@ -151,31 +166,41 @@ export async function prepareBrandLogoUpload(file: File): Promise<PreparedBrandL
     const canvas192 = document.createElement('canvas');
     canvas192.width = BRAND_LOGO_PWA_192_DIM;
     canvas192.height = BRAND_LOGO_PWA_192_DIM;
-    const ctx192 = canvas192.getContext('2d');
     let icon192Blob: Blob | null = null;
-    if (ctx192) {
-      ctx192.imageSmoothingEnabled = true;
-      ctx192.imageSmoothingQuality = 'high';
-      ctx192.clearRect(0, 0, BRAND_LOGO_PWA_192_DIM, BRAND_LOGO_PWA_192_DIM);
-      ctx192.drawImage(decoded.drawSource, 0, 0, BRAND_LOGO_PWA_192_DIM, BRAND_LOGO_PWA_192_DIM);
-      icon192Blob = await canvasToPngBlob(canvas192);
+    try {
+      const ctx192 = canvas192.getContext('2d');
+      if (ctx192) {
+        ctx192.imageSmoothingEnabled = true;
+        ctx192.imageSmoothingQuality = 'high';
+        ctx192.clearRect(0, 0, BRAND_LOGO_PWA_192_DIM, BRAND_LOGO_PWA_192_DIM);
+        ctx192.drawImage(decoded.drawSource, 0, 0, BRAND_LOGO_PWA_192_DIM, BRAND_LOGO_PWA_192_DIM);
+        icon192Blob = await canvasToPngBlob(canvas192);
+      }
+    } finally {
+      canvas192.width = 0;
+      canvas192.height = 0;
     }
 
     // Variante maskable 512x512 con zona segura del 80% sobre fondo oscuro uniforme
     const canvasMask = document.createElement('canvas');
     canvasMask.width = REQUIRED_BRAND_LOGO_DIM;
     canvasMask.height = REQUIRED_BRAND_LOGO_DIM;
-    const ctxMask = canvasMask.getContext('2d');
     let iconMaskable512Blob: Blob | null = null;
-    if (ctxMask) {
-      ctxMask.imageSmoothingEnabled = true;
-      ctxMask.imageSmoothingQuality = 'high';
-      ctxMask.fillStyle = '#060a14';
-      ctxMask.fillRect(0, 0, REQUIRED_BRAND_LOGO_DIM, REQUIRED_BRAND_LOGO_DIM);
-      const safeSize = Math.round(REQUIRED_BRAND_LOGO_DIM * 0.78);
-      const pad = Math.round((REQUIRED_BRAND_LOGO_DIM - safeSize) / 2);
-      ctxMask.drawImage(decoded.drawSource, pad, pad, safeSize, safeSize);
-      iconMaskable512Blob = await canvasToPngBlob(canvasMask);
+    try {
+      const ctxMask = canvasMask.getContext('2d');
+      if (ctxMask) {
+        ctxMask.imageSmoothingEnabled = true;
+        ctxMask.imageSmoothingQuality = 'high';
+        ctxMask.fillStyle = '#060a14';
+        ctxMask.fillRect(0, 0, REQUIRED_BRAND_LOGO_DIM, REQUIRED_BRAND_LOGO_DIM);
+        const safeSize = Math.round(REQUIRED_BRAND_LOGO_DIM * 0.78);
+        const pad = Math.round((REQUIRED_BRAND_LOGO_DIM - safeSize) / 2);
+        ctxMask.drawImage(decoded.drawSource, pad, pad, safeSize, safeSize);
+        iconMaskable512Blob = await canvasToPngBlob(canvasMask);
+      }
+    } finally {
+      canvasMask.width = 0;
+      canvasMask.height = 0;
     }
 
     const previewDataUrl = await new Promise<string>((resolve, reject) => {

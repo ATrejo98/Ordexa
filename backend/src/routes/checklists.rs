@@ -11,11 +11,13 @@ use rust_xlsxwriter::{
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::audit::{log_actor_event_tx, ActivityEvent};
-use crate::auth::{require_perm, AuthenticatedUser};
+use crate::auth::{require_global_scope, require_perm, AuthenticatedUser};
 use crate::db::{
     apply_dyn_binds_as, escape_ilike_pattern, parse_strict_iso_date, sanitize_hex_color, DynBindList,
 };
@@ -25,22 +27,31 @@ use crate::models::{
     ChecklistAttachmentMeta, ChecklistAuditType, ChecklistAuditTypesQuery,
     ChecklistCategoryScoreView, ChecklistCategoryView, ChecklistInspectionAnswerView,
     ChecklistInspectionAssistantView, ChecklistInspectionDetail, ChecklistInspectionLogView,
-    ChecklistInspectionSummary,
-    ChecklistInspectionsKpis, ChecklistInspectionsListResponse, ChecklistInspectionsQuery,
-    ChecklistItemView, ChecklistPhotoMetaInput, ChecklistTechnicianRankingRow,
-    ChecklistTemplateView, ChecklistTemplatesQuery, CreateChecklistAuditTypeRequest,
-    CreateChecklistCategoryRequest, CreateChecklistInspectionPayload, CreateChecklistItemRequest,
-    CreateChecklistTemplateRequest, RequestReopenInspectionPayload, ReviewReopenInspectionPayload,
+    ChecklistInspectionSummary, ChecklistInspectionsKpis, ChecklistInspectionsListResponse,
+    ChecklistInspectionsQuery, ChecklistItemView, ChecklistPhotoMetaInput,
+    ChecklistTechnicianRankingRow, ChecklistTemplateView, ChecklistTemplatesQuery,
+    CreateChecklistAuditTypeRequest, CreateChecklistCategoryRequest,
+    CreateChecklistInspectionPayload, CreateChecklistItemRequest, CreateChecklistTemplateRequest,
+    DeleteChecklistInspectionQuery, RequestReopenInspectionPayload, ReviewReopenInspectionPayload,
     SaveChecklistInspectionPayload, StartChecklistInspectionRequest,
     UpdateChecklistAuditTypeRequest, UpdateChecklistCategoryRequest, UpdateChecklistItemRequest,
     UpdateChecklistTemplateRequest,
 };
 use crate::routes::filters::build_scoped_base_clause;
 use crate::routes::statuses::normalize_catalog_code;
-use crate::services::export_security::sanitize_spreadsheet_cell;
+use crate::services::export_security::{
+    acquire_export_permit, check_export_not_cancelled, check_export_not_cancelled_http,
+    map_blocking_export_result, sanitize_spreadsheet_cell, write_safe_excel_text, ExportCancelGuard,
+};
 use crate::services::image_validator::{validate_checklist_image, ValidatedChecklistImage};
 
 const MAX_TEMPLATES_IMAGES_PER_INSPECTION: usize = 30;
+const CHECKLIST_EXPORT_BATCH_SIZE: i64 = 2_000;
+const MAX_CHECKLIST_EXPORT_INSPECTIONS: usize = 20_000;
+const MAX_CHECKLIST_EXPORT_ANSWERS: usize = 250_000;
+
+static CHECKLIST_EXCEL_EXPORT_SEMAPHORE: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(3)));
 
 const INSPECTION_SUMMARY_SELECT: &str = r#"
     ci.id,
@@ -102,6 +113,7 @@ const INSPECTION_SUMMARY_SELECT: &str = r#"
     ci.na_count,
     COALESCE((SELECT COUNT(*) FROM checklist_attachments ca WHERE ca.inspection_id = ci.id), 0)::BIGINT AS attachments_count,
     ci.general_notes,
+    ci.version,
     ci.created_at
 "#;
 
@@ -147,6 +159,7 @@ struct CategorySqlRow {
 struct TechnicianLookupRow {
     id: Uuid,
     full_name: String,
+    is_active: bool,
     base_id: Option<Uuid>,
     base_name: Option<String>,
     contractor_id: Option<Uuid>,
@@ -236,6 +249,7 @@ struct ComputedInspectionScore {
     pass_count: i32,
     na_count: i32,
     required_photo_items: Vec<(Uuid, String)>,
+    #[allow(dead_code)]
     category_scores: Vec<ChecklistCategoryScoreView>,
 }
 
@@ -779,6 +793,10 @@ pub async fn create_audit_type(
         "can_manage_checklist_templates",
         "No tienes permiso para crear Tipos de Auditoría.",
     )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden gestionar Tipos de Auditoría.",
+    )?;
     let name = payload.name.trim();
     if name.len() < 2 || name.len() > 100 {
         return Err((
@@ -868,6 +886,10 @@ pub async fn update_audit_type(
         &auth_user,
         "can_manage_checklist_templates",
         "No tienes permiso para modificar Tipos de Auditoría.",
+    )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden gestionar Tipos de Auditoría.",
     )?;
     let name = payload.name.trim();
     if name.len() < 2 || name.len() > 100 {
@@ -984,6 +1006,10 @@ pub async fn delete_audit_type(
         "can_manage_checklist_templates",
         "No tienes permiso para eliminar Tipos de Auditoría.",
     )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden gestionar Tipos de Auditoría.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
     let mut tx = pool
         .begin()
@@ -1033,13 +1059,13 @@ pub async fn delete_audit_type(
     Ok(Json(serde_json::json!({ "deleted": true, "id": id })))
 }
 
-async fn load_templates_tree<'e, E: sqlx::PgExecutor<'e> + Copy>(
-    exec: E,
+async fn load_templates_tree(
+    conn: &mut sqlx::PgConnection,
     include_inactive: bool,
     only_template_id: Option<Uuid>,
 ) -> Result<Vec<ChecklistTemplateView>, (StatusCode, String)> {
-    let tpl_sql = if let Some(tid) = only_template_id {
-        format!(
+    let tpls = if let Some(tid) = only_template_id {
+        sqlx::query_as::<_, TemplateSqlRow>(
             r#"
             SELECT
                 t.id, t.code, t.name,
@@ -1053,18 +1079,16 @@ async fn load_templates_tree<'e, E: sqlx::PgExecutor<'e> + Copy>(
                 t.created_at, t.updated_at
             FROM checklist_templates t
             LEFT JOIN checklist_audit_types atp ON atp.id = t.audit_type_id
-            WHERE t.id = '{}'::uuid
+            WHERE t.id = $1
             ORDER BY t.sort_order ASC, t.name ASC
             "#,
-            tid
         )
+        .bind(tid)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|e| crate::errors::db_err("load_checklist_templates", e))?
     } else {
-        let active_filter = if include_inactive {
-            ""
-        } else {
-            "WHERE t.is_active = TRUE"
-        };
-        format!(
+        sqlx::query_as::<_, TemplateSqlRow>(
             r#"
             SELECT
                 t.id, t.code, t.name,
@@ -1078,16 +1102,15 @@ async fn load_templates_tree<'e, E: sqlx::PgExecutor<'e> + Copy>(
                 t.created_at, t.updated_at
             FROM checklist_templates t
             LEFT JOIN checklist_audit_types atp ON atp.id = t.audit_type_id
-            {active_filter}
+            WHERE ($1 OR t.is_active = TRUE)
             ORDER BY t.is_active DESC, t.sort_order ASC, t.name ASC
-            "#
+            "#,
         )
-    };
-
-    let tpls = sqlx::query_as::<_, TemplateSqlRow>(&tpl_sql)
-        .fetch_all(exec)
+        .bind(include_inactive)
+        .fetch_all(&mut *conn)
         .await
-        .map_err(|e| crate::errors::db_err("load_checklist_templates", e))?;
+        .map_err(|e| crate::errors::db_err("load_checklist_templates", e))?
+    };
 
     if tpls.is_empty() {
         return Ok(Vec::new());
@@ -1103,7 +1126,7 @@ async fn load_templates_tree<'e, E: sqlx::PgExecutor<'e> + Copy>(
         "#,
     )
     .bind(&tpl_ids)
-    .fetch_all(exec)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| crate::errors::db_err("load_checklist_categories", e))?;
 
@@ -1117,7 +1140,7 @@ async fn load_templates_tree<'e, E: sqlx::PgExecutor<'e> + Copy>(
         "#,
     )
     .bind(&tpl_ids)
-    .fetch_all(exec)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| crate::errors::db_err("load_checklist_items", e))?;
 
@@ -1206,7 +1229,11 @@ pub async fn list_templates(
     let pool = crate::db::require_pool(&pool)?;
     let include_inactive = params.include_inactive.unwrap_or(false)
         && auth_user.has_perm("can_manage_checklist_templates");
-    let templates = load_templates_tree(pool.as_ref(), include_inactive, None).await?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| crate::errors::db_err("list_templates acquire", e))?;
+    let templates = load_templates_tree(&mut conn, include_inactive, None).await?;
     Ok(Json(templates))
 }
 
@@ -1219,6 +1246,10 @@ pub async fn create_template(
         &auth_user,
         "can_manage_checklist_templates",
         "No tienes permiso para crear o configurar plantillas de Checklist.",
+    )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden configurar plantillas globales de Checklist.",
     )?;
     let name = payload.name.trim();
     if name.len() < 2 || name.len() > 120 {
@@ -1267,10 +1298,11 @@ pub async fn create_template(
             .map_err(|e| crate::errors::db_err("create_checklist_template check code", e))?;
 
     let final_code = if code_exists {
+        let suffix = Uuid::new_v4().simple().to_string();
         format!(
             "{}_{}",
             base_code.chars().take(46).collect::<String>(),
-            &Uuid::new_v4().simple().to_string()[..6].to_ascii_uppercase()
+            suffix[..6].to_ascii_uppercase()
         )
     } else {
         base_code
@@ -1330,17 +1362,18 @@ pub async fn create_template(
     )
     .await?;
 
-    tx.commit()
-        .await
-        .map_err(|e| crate::errors::db_err("create_checklist_template commit", e))?;
-
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(tpl_id)).await?;
+    let mut list = load_templates_tree(&mut tx, true, Some(tpl_id)).await?;
     let created = list.pop().ok_or_else(|| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             "No se pudo recuperar la plantilla recién creada.".to_string(),
         )
     })?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("create_checklist_template commit", e))?;
+
     Ok(Json(created))
 }
 
@@ -1354,6 +1387,10 @@ pub async fn update_template(
         &auth_user,
         "can_manage_checklist_templates",
         "No tienes permiso para modificar plantillas de Checklist.",
+    )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden modificar plantillas globales de Checklist.",
     )?;
     let name = payload.name.trim();
     if name.len() < 2 || name.len() > 120 {
@@ -1448,17 +1485,18 @@ pub async fn update_template(
     )
     .await?;
 
-    tx.commit()
-        .await
-        .map_err(|e| crate::errors::db_err("update_checklist_template commit", e))?;
-
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(id)).await?;
+    let mut list = load_templates_tree(&mut tx, true, Some(id)).await?;
     let view = list.pop().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             "Plantilla de checklist no encontrada.".to_string(),
         )
     })?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("update_checklist_template commit", e))?;
+
     Ok(Json(view))
 }
 
@@ -1471,6 +1509,10 @@ pub async fn delete_template(
         &auth_user,
         "can_manage_checklist_templates",
         "No tienes permiso para eliminar plantillas de Checklist.",
+    )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden eliminar plantillas globales de Checklist.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
     let mut tx = pool
@@ -1523,6 +1565,10 @@ pub async fn create_category(
         "can_manage_checklist_templates",
         "No tienes permiso para modificar categorías de Checklist.",
     )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden configurar categorías de Checklist.",
+    )?;
     let name = payload.name.trim();
     if name.len() < 2 || name.len() > 120 {
         return Err((
@@ -1532,10 +1578,14 @@ pub async fn create_category(
     }
 
     let pool = crate::db::require_pool(&pool)?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("create_category begin", e))?;
     let tpl_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM checklist_templates WHERE id = $1)")
             .bind(template_id)
-            .fetch_one(pool.as_ref())
+            .fetch_one(&mut *tx)
             .await
             .map_err(|e| crate::errors::db_err("create_category check tpl", e))?;
     if !tpl_exists {
@@ -1551,7 +1601,7 @@ pub async fn create_category(
             "SELECT COALESCE(MAX(sort_order), 0) + 10 FROM checklist_categories WHERE template_id = $1",
         )
         .bind(template_id)
-        .fetch_one(pool.as_ref())
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("create_category sort_order", e))?,
     };
@@ -1562,17 +1612,33 @@ pub async fn create_category(
     .bind(template_id)
     .bind(name)
     .bind(next_order)
-    .execute(pool.as_ref())
+    .execute(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("create_category insert", e))?;
 
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(template_id)).await?;
+    log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        ActivityEvent {
+            module: "CHECKLISTS",
+            action_type: "CATEGORIA_CHECKLIST_CREADA",
+            title: &format!("Categoría checklist creada: {}", name),
+            target_label: Some(name),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    let mut list = load_templates_tree(&mut tx, true, Some(template_id)).await?;
     let view = list.pop().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             "Plantilla de checklist no encontrada.".to_string(),
         )
     })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("create_category commit", e))?;
     Ok(Json(view))
 }
 
@@ -1587,6 +1653,10 @@ pub async fn update_category(
         "can_manage_checklist_templates",
         "No tienes permiso para modificar categorías de Checklist.",
     )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden configurar categorías de Checklist.",
+    )?;
     let name = payload.name.trim();
     if name.len() < 2 || name.len() > 120 {
         return Err((
@@ -1596,6 +1666,10 @@ pub async fn update_category(
     }
 
     let pool = crate::db::require_pool(&pool)?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("update_category begin", e))?;
     let tpl_id: Option<Uuid> = sqlx::query_scalar(
         r#"
         UPDATE checklist_categories
@@ -1607,7 +1681,7 @@ pub async fn update_category(
     .bind(name)
     .bind(payload.sort_order)
     .bind(id)
-    .fetch_optional(pool.as_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("update_category", e))?;
 
@@ -1618,13 +1692,29 @@ pub async fn update_category(
         ));
     };
 
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(template_id)).await?;
+    log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        ActivityEvent {
+            module: "CHECKLISTS",
+            action_type: "CATEGORIA_CHECKLIST_EDITADA",
+            title: &format!("Categoría checklist actualizada: {}", name),
+            target_label: Some(name),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    let mut list = load_templates_tree(&mut tx, true, Some(template_id)).await?;
     let view = list.pop().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             "Plantilla de checklist no encontrada.".to_string(),
         )
     })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("update_category commit", e))?;
     Ok(Json(view))
 }
 
@@ -1638,29 +1728,53 @@ pub async fn delete_category(
         "can_manage_checklist_templates",
         "No tienes permiso para eliminar categorías de Checklist.",
     )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden eliminar categorías de Checklist.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
-    let tpl_id: Option<Uuid> = sqlx::query_scalar(
-        "DELETE FROM checklist_categories WHERE id = $1 RETURNING template_id",
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("delete_category begin", e))?;
+    let deleted: Option<(Uuid, String)> = sqlx::query_as(
+        "DELETE FROM checklist_categories WHERE id = $1 RETURNING template_id, name",
     )
     .bind(id)
-    .fetch_optional(pool.as_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("delete_category", e))?;
 
-    let Some(template_id) = tpl_id else {
+    let Some((template_id, deleted_name)) = deleted else {
         return Err((
             StatusCode::NOT_FOUND,
             "Categoría de checklist no encontrada.".to_string(),
         ));
     };
 
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(template_id)).await?;
+    log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        ActivityEvent {
+            module: "CHECKLISTS",
+            action_type: "CATEGORIA_CHECKLIST_ELIMINADA",
+            title: &format!("Categoría checklist eliminada: {}", deleted_name),
+            target_label: Some(&deleted_name),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    let mut list = load_templates_tree(&mut tx, true, Some(template_id)).await?;
     let view = list.pop().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             "Plantilla de checklist no encontrada.".to_string(),
         )
     })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("delete_category commit", e))?;
     Ok(Json(view))
 }
 
@@ -1674,6 +1788,10 @@ pub async fn create_item(
         &auth_user,
         "can_manage_checklist_templates",
         "No tienes permiso para crear ítems de Checklist.",
+    )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden configurar ítems de Checklist.",
     )?;
     let label = payload.label.trim();
     if label.len() < 2 || label.len() > 220 {
@@ -1772,17 +1890,31 @@ pub async fn create_item(
     .await
     .map_err(|e| crate::errors::db_err("create_item insert", e))?;
 
-    tx.commit()
-        .await
-        .map_err(|e| crate::errors::db_err("create_item commit", e))?;
+    log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        ActivityEvent {
+            module: "CHECKLISTS",
+            action_type: "ITEM_CHECKLIST_CREADO",
+            title: &format!("Ítem checklist creado: {}", label),
+            target_label: Some(label),
+            ..Default::default()
+        },
+    )
+    .await?;
 
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(template_id)).await?;
+    let mut list = load_templates_tree(&mut tx, true, Some(template_id)).await?;
     let view = list.pop().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             "Plantilla de checklist no encontrada.".to_string(),
         )
     })?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("create_item commit", e))?;
+
     Ok(Json(view))
 }
 
@@ -1796,6 +1928,10 @@ pub async fn update_item(
         &auth_user,
         "can_manage_checklist_templates",
         "No tienes permiso para modificar ítems de Checklist.",
+    )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden configurar ítems de Checklist.",
     )?;
     let label = payload.label.trim();
     if label.len() < 2 || label.len() > 220 {
@@ -1899,17 +2035,31 @@ pub async fn update_item(
     .await
     .map_err(|e| crate::errors::db_err("update_item", e))?;
 
-    tx.commit()
-        .await
-        .map_err(|e| crate::errors::db_err("update_item commit", e))?;
+    log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        ActivityEvent {
+            module: "CHECKLISTS",
+            action_type: "ITEM_CHECKLIST_EDITADO",
+            title: &format!("Ítem checklist actualizado: {}", label),
+            target_label: Some(label),
+            ..Default::default()
+        },
+    )
+    .await?;
 
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(template_id)).await?;
+    let mut list = load_templates_tree(&mut tx, true, Some(template_id)).await?;
     let view = list.pop().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             "Plantilla de checklist no encontrada.".to_string(),
         )
     })?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("update_item commit", e))?;
+
     Ok(Json(view))
 }
 
@@ -1923,28 +2073,53 @@ pub async fn delete_item(
         "can_manage_checklist_templates",
         "No tienes permiso para eliminar ítems de Checklist.",
     )?;
+    require_global_scope(
+        &auth_user,
+        "Solo perfiles con alcance global (todas las bases y sistemas) pueden eliminar ítems de Checklist.",
+    )?;
     let pool = crate::db::require_pool(&pool)?;
-    let tpl_id: Option<Uuid> =
-        sqlx::query_scalar("DELETE FROM checklist_items WHERE id = $1 RETURNING template_id")
-            .bind(id)
-            .fetch_optional(pool.as_ref())
-            .await
-            .map_err(|e| crate::errors::db_err("delete_item", e))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("delete_item begin", e))?;
+    let deleted: Option<(Uuid, String)> = sqlx::query_as(
+        "DELETE FROM checklist_items WHERE id = $1 RETURNING template_id, label",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("delete_item", e))?;
 
-    let Some(template_id) = tpl_id else {
+    let Some((template_id, deleted_label)) = deleted else {
         return Err((
             StatusCode::NOT_FOUND,
             "Ítem de checklist no encontrado.".to_string(),
         ));
     };
 
-    let mut list = load_templates_tree(pool.as_ref(), true, Some(template_id)).await?;
+    log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        ActivityEvent {
+            module: "CHECKLISTS",
+            action_type: "ITEM_CHECKLIST_ELIMINADO",
+            title: &format!("Ítem checklist eliminado: {}", deleted_label),
+            target_label: Some(&deleted_label),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    let mut list = load_templates_tree(&mut tx, true, Some(template_id)).await?;
     let view = list.pop().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             "Plantilla de checklist no encontrada.".to_string(),
         )
     })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("delete_item commit", e))?;
     Ok(Json(view))
 }
 
@@ -2250,7 +2425,7 @@ async fn sync_inspection_assistants_tx<'e>(
                 format!("El técnico '{}' está inactivo y no puede agregarse como auxiliar.", row.full_name),
             ));
         }
-        if !auth_user.all_bases && row.base_id.is_some() && !auth_user.can_access_base(row.base_id) {
+        if !auth_user.all_bases && !auth_user.can_access_base(row.base_id) {
             return Err((
                 StatusCode::FORBIDDEN,
                 format!(
@@ -2390,6 +2565,7 @@ async fn resolve_inspection_target_tx<'e>(
         SELECT
             t.id,
             t.full_name,
+            t.is_active,
             t.base_id,
             b.name AS base_name,
             t.contractor_id,
@@ -2411,7 +2587,34 @@ async fn resolve_inspection_target_tx<'e>(
         )
     })?;
 
+    if !tech.is_active {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "El técnico '{}' está inactivo y no puede ser evaluado en una nueva auditoría.",
+                tech.full_name
+            ),
+        ));
+    }
+
+    if !auth_user.all_bases && !auth_user.can_access_base(tech.base_id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "No tienes autorización de base operativa para registrar inspecciones sobre este técnico."
+                .to_string(),
+        ));
+    }
+
     let (resolved_base_id, resolved_base_name) = if let Some(req_base) = req_base_id {
+        if let Some(tech_bid) = tech.base_id
+            && tech_bid != req_base
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "La base operativa seleccionada no coincide con la base asignada al técnico."
+                    .to_string(),
+            ));
+        }
         let b_name: Option<String> = sqlx::query_scalar("SELECT name FROM bases WHERE id = $1")
             .bind(req_base)
             .fetch_optional(&mut **tx)
@@ -2442,6 +2645,7 @@ async fn resolve_inspection_target_tx<'e>(
 #[derive(sqlx::FromRow)]
 struct DuplicateInspectionRow {
     id: Uuid,
+    base_id: Option<Uuid>,
     workflow_status: String,
     reopen_request_status: Option<String>,
     inspector_name_snapshot: String,
@@ -2465,7 +2669,7 @@ async fn find_duplicate_inspection_tx<'e>(
 
     let row = sqlx::query_as::<_, DuplicateInspectionRow>(
         r#"
-        SELECT id, workflow_status, reopen_request_status, inspector_name_snapshot
+        SELECT id, base_id, workflow_status, reopen_request_status, inspector_name_snapshot
         FROM checklist_inspections
         WHERE technician_id = $1 AND template_id = $2 AND inspection_date = $3
         ORDER BY created_at DESC
@@ -2512,6 +2716,36 @@ pub async fn check_existing_inspection(
         .begin()
         .await
         .map_err(|e| crate::errors::db_err("check_existing_inspection begin", e))?;
+
+    #[derive(sqlx::FromRow)]
+    struct TechAccessRow {
+        base_id: Option<Uuid>,
+        full_name: String,
+    }
+    let tech = sqlx::query_as::<_, TechAccessRow>(
+        "SELECT base_id, full_name FROM technicians WHERE id = $1",
+    )
+    .bind(params.technician_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("check_existing_inspection tech", e))?
+    .ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            "El técnico seleccionado no existe en el catálogo.".to_string(),
+        )
+    })?;
+
+    if !auth_user.all_bases && !auth_user.can_access_base(tech.base_id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            format!(
+                "No tienes autorización de base operativa para consultar auditorías de '{}'.",
+                tech.full_name
+            ),
+        ));
+    }
+
     let dup = find_duplicate_inspection_tx(
         &mut tx,
         params.technician_id,
@@ -2520,6 +2754,15 @@ pub async fn check_existing_inspection(
         false,
     )
     .await?;
+    if let Some(ref d) = dup
+        && !auth_user.all_bases
+        && !auth_user.can_access_base(d.base_id)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "No tienes autorización para consultar auditorías de otra base.".to_string(),
+        ));
+    }
     tx.commit()
         .await
         .map_err(|e| crate::errors::db_err("check_existing_inspection commit", e))?;
@@ -2573,8 +2816,7 @@ pub async fn start_inspection(
         .begin()
         .await
         .map_err(|e| crate::errors::db_err("start_inspection begin", e))?;
-
-    let tpl_tree = load_templates_tree(pool.as_ref(), true, Some(payload.template_id)).await?;
+    let tpl_tree = load_templates_tree(&mut tx, true, Some(payload.template_id)).await?;
     let tpl = tpl_tree.into_iter().next().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
@@ -2587,11 +2829,12 @@ pub async fn start_inspection(
             "Esta plantilla está inactiva y no admite nuevas auditorías.".to_string(),
         ));
     }
-    validate_template_categories_base100(&tpl)?;
 
     let (tech, resolved_base_id, resolved_base_name) =
         resolve_inspection_target_tx(&mut tx, &auth_user, payload.technician_id, payload.base_id)
             .await?;
+
+    validate_template_categories_base100(&tpl)?;
 
     if let Some(existing) = find_duplicate_inspection_tx(
         &mut tx,
@@ -2795,6 +3038,29 @@ pub async fn start_inspection(
         .map(Json)
 }
 
+fn require_checklist_expected_version(
+    expected_version: Option<i32>,
+) -> Result<i32, (StatusCode, String)> {
+    expected_version.ok_or_else(|| {
+        (
+            StatusCode::PRECONDITION_REQUIRED,
+            "Se requiere la versión actual de la auditoría (expected_version). Actualiza la vista e inténtalo de nuevo."
+                .to_string(),
+        )
+    })
+}
+
+fn check_checklist_version(expected: i32, current: i32) -> Result<(), (StatusCode, String)> {
+    if expected != current {
+        return Err((
+            StatusCode::CONFLICT,
+            "Esta auditoría fue modificada por otro usuario o pestaña. Actualiza el detalle para ver los cambios más recientes."
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn save_inspection(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(auth_user): Extension<AuthenticatedUser>,
@@ -2815,6 +3081,7 @@ pub async fn save_inspection(
                 format!("Payload JSON inválido al guardar auditoría: {}", e),
             )
         })?;
+    let exp_version = require_checklist_expected_version(payload.expected_version)?;
 
     let pool = crate::db::require_pool(&pool)?;
     let mut tx = pool
@@ -2831,6 +3098,7 @@ pub async fn save_inspection(
         technician_name_snapshot: String,
         base_id: Option<Uuid>,
         workflow_status: String,
+        version: i32,
         allow_na: bool,
         max_photos: i32,
         track_quantities: bool,
@@ -2847,6 +3115,7 @@ pub async fn save_inspection(
             ci.technician_name_snapshot,
             ci.base_id,
             ci.workflow_status,
+            ci.version,
             COALESCE(ct.allow_na, TRUE) AS allow_na,
             COALESCE(ct.max_photos, 12) AS max_photos,
             COALESCE(
@@ -2886,6 +3155,8 @@ pub async fn save_inspection(
             "No tienes permiso para modificar auditorías de otra base operativa.".to_string(),
         ));
     }
+
+    check_checklist_version(exp_version, hdr.version)?;
 
     if hdr.workflow_status == "FINALIZADA" {
         return Err((
@@ -2964,14 +3235,6 @@ pub async fn save_inspection(
         removed_count = del.rows_affected();
     }
 
-    let existing_att_rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT id, item_id FROM checklist_attachments WHERE inspection_id = $1",
-    )
-    .bind(hdr.id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| crate::errors::db_err("save_inspection list attachments", e))?;
-
     for upd in &payload.attachment_item_updates {
         let valid_target = upd.item_id.filter(|iid| valid_item_ids.contains(iid));
         sqlx::query(
@@ -2992,7 +3255,6 @@ pub async fn save_inspection(
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("save_inspection count attachments", e))?;
-    let _ = existing_att_rows;
 
     let total_photos_after = (existing_att_count as usize) + uploads.len();
     if total_photos_after > hdr.max_photos as usize {
@@ -3281,15 +3543,17 @@ pub async fn request_reopen_inspection(
         ));
     }
 
+    let exp_version = require_checklist_expected_version(payload.expected_version)?;
+
     let pool = crate::db::require_pool(&pool)?;
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| crate::errors::db_err("request_reopen begin", e))?;
 
-    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, String, Option<String>)>(
+    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, String, Option<String>, i32)>(
         r#"
-        SELECT id, base_id, technician_name_snapshot, workflow_status, reopen_request_status
+        SELECT id, base_id, technician_name_snapshot, workflow_status, reopen_request_status, version
         FROM checklist_inspections
         WHERE id = $1
         FOR UPDATE
@@ -3312,6 +3576,7 @@ pub async fn request_reopen_inspection(
             "No tienes permiso para gestionar auditorías de otra base.".to_string(),
         ));
     }
+    check_checklist_version(exp_version, row.5)?;
     if row.3 != "FINALIZADA" {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -3410,16 +3675,18 @@ pub async fn review_reopen_inspection(
     };
     let note = sanitize_optional_text(payload.note.as_deref(), 500);
 
+    let exp_version = require_checklist_expected_version(payload.expected_version)?;
+
     let pool = crate::db::require_pool(&pool)?;
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| crate::errors::db_err("review_reopen begin", e))?;
 
-    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, String, Option<String>, Option<String>)>(
+    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, String, Option<String>, Option<String>, i32)>(
         r#"
         SELECT id, base_id, technician_name_snapshot, workflow_status,
-               reopen_request_status, reopen_request_reason
+               reopen_request_status, reopen_request_reason, version
         FROM checklist_inspections
         WHERE id = $1
         FOR UPDATE
@@ -3442,6 +3709,7 @@ pub async fn review_reopen_inspection(
             "No tienes permiso para autorizar reaperturas fuera de tus bases.".to_string(),
         ));
     }
+    check_checklist_version(exp_version, row.6)?;
     if row.3 != "FINALIZADA" {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -3615,8 +3883,7 @@ pub async fn create_inspection(
         .begin()
         .await
         .map_err(|e| crate::errors::db_err("create_inspection begin", e))?;
-
-    let tpl_tree = load_templates_tree(pool.as_ref(), true, Some(payload.template_id)).await?;
+    let tpl_tree = load_templates_tree(&mut tx, true, Some(payload.template_id)).await?;
     let tpl = tpl_tree.into_iter().next().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
@@ -3629,6 +3896,11 @@ pub async fn create_inspection(
             "Esta plantilla está inactiva y no admite nuevas inspecciones.".to_string(),
         ));
     }
+
+    let (tech, resolved_base_id, resolved_base_name) =
+        resolve_inspection_target_tx(&mut tx, &auth_user, payload.technician_id, payload.base_id)
+            .await?;
+
     validate_template_categories_base100(&tpl)?;
     if uploads.len() > tpl.max_photos as usize {
         return Err((
@@ -3640,10 +3912,6 @@ pub async fn create_inspection(
             ),
         ));
     }
-
-    let (tech, resolved_base_id, resolved_base_name) =
-        resolve_inspection_target_tx(&mut tx, &auth_user, payload.technician_id, payload.base_id)
-            .await?;
 
     if let Some(existing) = find_duplicate_inspection_tx(
         &mut tx,
@@ -3873,6 +4141,27 @@ async fn load_inspection_detail(
     auth_user: &AuthenticatedUser,
     id: Uuid,
 ) -> Result<ChecklistInspectionDetail, (StatusCode, String)> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("get_inspection_detail begin tx", e))?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("get_inspection_detail isolation", e))?;
+
+    let detail = load_inspection_detail_on_conn(&mut tx, auth_user, id).await?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("get_inspection_detail commit", e))?;
+    Ok(detail)
+}
+
+async fn load_inspection_detail_on_conn(
+    conn: &mut sqlx::PgConnection,
+    auth_user: &AuthenticatedUser,
+    id: Uuid,
+) -> Result<ChecklistInspectionDetail, (StatusCode, String)> {
     let detail_sql = format!(
         r#"
         SELECT {INSPECTION_SUMMARY_SELECT}
@@ -3882,7 +4171,7 @@ async fn load_inspection_detail(
     );
     let summary = sqlx::query_as::<_, ChecklistInspectionSummary>(&detail_sql)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(|e| crate::errors::db_err("get_inspection_detail summary", e))?
     .ok_or_else(|| {
@@ -3913,7 +4202,7 @@ async fn load_inspection_detail(
         "#,
     )
     .bind(id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| crate::errors::db_err("get_inspection_detail answers", e))?;
 
@@ -3928,7 +4217,7 @@ async fn load_inspection_detail(
         "#,
     )
     .bind(id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| crate::errors::db_err("get_inspection_detail logs", e))?;
 
@@ -3945,7 +4234,7 @@ async fn load_inspection_detail(
         "#,
     )
     .bind(id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| crate::errors::db_err("get_inspection_detail assistants", e))?;
 
@@ -3973,7 +4262,7 @@ async fn load_inspection_detail(
         "#,
     )
     .bind(id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| crate::errors::db_err("get_inspection_detail attachments", e))?;
 
@@ -4025,12 +4314,14 @@ pub async fn delete_inspection(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(auth_user): Extension<AuthenticatedUser>,
     Path(id): Path<Uuid>,
+    Query(query): Query<DeleteChecklistInspectionQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     require_perm(
         &auth_user,
         "can_view_checklists",
         "No tienes permiso para eliminar registros de inspección.",
     )?;
+    let exp_version = require_checklist_expected_version(query.expected_version)?;
     let pool = crate::db::require_pool(&pool)?;
     let mut tx = pool
         .begin()
@@ -4042,6 +4333,7 @@ pub async fn delete_inspection(
         base_id: Option<Uuid>,
         inspector_user_id: Option<Uuid>,
         workflow_status: String,
+        version: i32,
         technician_name_snapshot: String,
         template_name_snapshot: String,
         score_pct: f64,
@@ -4049,9 +4341,12 @@ pub async fn delete_inspection(
 
     let row: Option<DeletedInspRow> = sqlx::query_as(
         r#"
-        SELECT base_id, inspector_user_id, workflow_status, technician_name_snapshot, template_name_snapshot, score_pct::DOUBLE PRECISION AS score_pct
+        SELECT base_id, inspector_user_id, workflow_status, version,
+               technician_name_snapshot, template_name_snapshot,
+               score_pct::DOUBLE PRECISION AS score_pct
         FROM checklist_inspections
         WHERE id = $1
+        FOR UPDATE
         "#,
     )
     .bind(id)
@@ -4083,6 +4378,8 @@ pub async fn delete_inspection(
                 .to_string(),
         ));
     }
+
+    check_checklist_version(exp_version, existing.version)?;
 
     sqlx::query("DELETE FROM checklist_inspections WHERE id = $1")
         .bind(id)
@@ -4165,11 +4462,9 @@ pub async fn get_attachment_image(
     );
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=86400"),
+        HeaderValue::from_static("private, no-store"),
     );
-    if let Ok(etag) = HeaderValue::from_str(&format!("\"{}\"", row.sha256_hex)) {
-        headers.insert(header::ETAG, etag);
-    }
+    let _ = &row.sha256_hex;
     Ok(response)
 }
 
@@ -4214,27 +4509,82 @@ pub async fn export_checklists_excel(
         "No tienes permiso para exportar el reporte Excel de Checklists.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
+    let _permit = acquire_export_permit(
+        &CHECKLIST_EXCEL_EXPORT_SEMAPHORE,
+        Duration::from_secs(4),
+        "Checklists",
+    )
+    .await?;
+    let (mut cancel_guard, cancel_flag) = ExportCancelGuard::new();
 
     let mut binds = DynBindList::starting_at(1);
     let filter_sql = build_inspections_filter_sql(&mut binds, &auth_user, &params)?;
 
-    let inspections_sql = format!(
-        r#"
-        SELECT {INSPECTION_SUMMARY_SELECT}
-        {INSPECTION_SUMMARY_FROM}
-        WHERE 1=1 {filter_sql}
-        ORDER BY ci.inspection_date DESC, ci.created_at DESC
-        LIMIT 5000
-        "#
-    );
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("export_checklists_excel begin snapshot", e))?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("export_checklists_excel isolation", e))?;
 
-    let inspections = apply_dyn_binds_as::<ChecklistInspectionSummary>(
-        sqlx::query_as(&inspections_sql),
-        binds.values(),
-    )
-    .fetch_all(pool.as_ref())
-    .await
-    .map_err(|e| crate::errors::db_err("export_checklists_excel inspections", e))?;
+    let mut inspections: Vec<ChecklistInspectionSummary> = Vec::new();
+    let mut cursor: Option<(NaiveDate, DateTime<Utc>, Uuid)> = None;
+    loop {
+        check_export_not_cancelled_http(&cancel_flag)?;
+        let mut batch_binds = binds.clone();
+        let keyset_clause = if let Some((c_date, c_created, c_id)) = cursor {
+            let p1 = batch_binds.push_date(c_date);
+            let p2 = batch_binds.push_timestamptz(c_created);
+            let p3 = batch_binds.push_uuid(c_id);
+            format!(
+                "AND (ci.inspection_date, ci.created_at, ci.id) < ({p1}::date, {p2}::timestamptz, {p3}::uuid)"
+            )
+        } else {
+            String::new()
+        };
+        let lim_ph = batch_binds.push_i64(CHECKLIST_EXPORT_BATCH_SIZE);
+        let inspections_sql = format!(
+            r#"
+            SELECT {INSPECTION_SUMMARY_SELECT}
+            {INSPECTION_SUMMARY_FROM}
+            WHERE 1=1 {filter_sql}
+              {keyset_clause}
+            ORDER BY ci.inspection_date DESC, ci.created_at DESC, ci.id DESC
+            LIMIT {lim_ph}
+            "#
+        );
+
+        let batch = apply_dyn_binds_as::<ChecklistInspectionSummary>(
+            sqlx::query_as(&inspections_sql),
+            batch_binds.values(),
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("export_checklists_excel inspections batch", e))?;
+
+        let batch_len = batch.len();
+        if batch_len == 0 {
+            break;
+        }
+        if inspections.len() + batch_len > MAX_CHECKLIST_EXPORT_INSPECTIONS {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "El consolidado de Checklists supera el máximo permitido de {} inspecciones por libro Excel. Filtra por técnico, base o fechas.",
+                    MAX_CHECKLIST_EXPORT_INSPECTIONS
+                ),
+            ));
+        }
+        cursor = batch
+            .last()
+            .map(|r| (r.inspection_date, r.created_at, r.id));
+        inspections.extend(batch);
+        if (batch_len as i64) < CHECKLIST_EXPORT_BATCH_SIZE {
+            break;
+        }
+    }
 
     let ranking_sql = format!(
         r#"
@@ -4262,15 +4612,15 @@ pub async fn export_checklists_excel(
         sqlx::query_as(&ranking_sql),
         binds.values(),
     )
-    .fetch_all(pool.as_ref())
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("export_checklists_excel ranking", e))?;
 
     let insp_ids: Vec<Uuid> = inspections.iter().map(|i| i.id).collect();
-    let answer_rows = if insp_ids.is_empty() {
-        Vec::new()
-    } else {
-        sqlx::query_as::<_, ExportAnswerSqlRow>(
+    let mut answer_rows: Vec<ExportAnswerSqlRow> = Vec::new();
+    for id_chunk in insp_ids.chunks(2_000) {
+        check_export_not_cancelled_http(&cancel_flag)?;
+        let chunk_rows = sqlx::query_as::<_, ExportAnswerSqlRow>(
             r#"
             SELECT
                 cia.inspection_id,
@@ -4292,14 +4642,25 @@ pub async fn export_checklists_excel(
             JOIN checklist_inspections ci ON ci.id = cia.inspection_id
             LEFT JOIN bases b ON b.id = ci.base_id
             WHERE cia.inspection_id = ANY($1::uuid[])
-            ORDER BY ci.inspection_date DESC, ci.created_at DESC, cia.sort_order ASC
+            ORDER BY ci.inspection_date DESC, ci.created_at DESC, ci.id DESC, cia.sort_order ASC
             "#,
         )
-        .bind(&insp_ids)
-        .fetch_all(pool.as_ref())
+        .bind(id_chunk)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(|e| crate::errors::db_err("export_checklists_excel answers", e))?
-    };
+        .map_err(|e| crate::errors::db_err("export_checklists_excel answers", e))?;
+
+        if answer_rows.len() + chunk_rows.len() > MAX_CHECKLIST_EXPORT_ANSWERS {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "El detalle por ítem supera el máximo de {} respuestas por libro Excel. Filtra por fechas o plantilla.",
+                    MAX_CHECKLIST_EXPORT_ANSWERS
+                ),
+            ));
+        }
+        answer_rows.extend(chunk_rows);
+    }
 
     #[derive(sqlx::FromRow)]
     struct ConsolidatedPhotoSqlRow {
@@ -4312,14 +4673,15 @@ pub async fn export_checklists_excel(
         image_data: Vec<u8>,
     }
 
-    let (total_filtered_photos, consolidated_photos) = if insp_ids.is_empty() {
+    let (total_filtered_photos, mut consolidated_photos) = if insp_ids.is_empty() {
         (0i64, Vec::new())
     } else {
+        check_export_not_cancelled_http(&cancel_flag)?;
         let total_cnt: i64 = sqlx::query_scalar(
             "SELECT COUNT(*)::BIGINT FROM checklist_attachments WHERE inspection_id = ANY($1::uuid[])",
         )
         .bind(&insp_ids)
-        .fetch_one(pool.as_ref())
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("export_checklists_excel photos count", e))?;
 
@@ -4347,7 +4709,7 @@ pub async fn export_checklists_excel(
             "#,
         )
         .bind(&insp_ids)
-        .fetch_all(pool.as_ref())
+        .fetch_all(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("export_checklists_excel photos", e))?;
 
@@ -4365,12 +4727,23 @@ pub async fn export_checklists_excel(
             .collect();
         (total_cnt, mapped)
     };
+    drop(insp_ids);
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("export_checklists_excel commit snapshot", e))?;
 
     let generated_at = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
     let exporter_name = auth_user.full_name.clone();
 
-    let xlsx_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        let mut workbook = Workbook::new();
+    let cancel_blocking = cancel_flag.clone();
+    let xlsx_bytes = map_blocking_export_result(
+        tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+            let mut ranking = ranking;
+            let mut inspections = inspections;
+            let mut answer_rows = answer_rows;
+            check_export_not_cancelled(&cancel_blocking)?;
+            let mut workbook = Workbook::new();
 
         let title_fmt = Format::new()
             .set_bold()
@@ -4472,27 +4845,21 @@ pub async fn export_checklists_excel(
                 let row_idx = rank_start_row + 1 + i as u32;
                 ws1.write_number_with_format(row_idx, 0, (i + 1) as f64, &center_fmt)
                     .map_err(|e| e.to_string())?;
-                ws1.write_string_with_format(
-                    row_idx,
-                    1,
-                    &*sanitize_spreadsheet_cell(&r.technician_name),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws1.write_string_with_format(
+                write_safe_excel_text(ws1, row_idx, 1, &r.technician_name, &cell_fmt)?;
+                write_safe_excel_text(
+                    ws1,
                     row_idx,
                     2,
-                    &*sanitize_spreadsheet_cell(r.base_name.as_deref().unwrap_or("Sin base")),
+                    r.base_name.as_deref().unwrap_or("Sin base"),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws1.write_string_with_format(
+                )?;
+                write_safe_excel_text(
+                    ws1,
                     row_idx,
                     3,
-                    &*sanitize_spreadsheet_cell(r.contractor_name.as_deref().unwrap_or("Interno")),
+                    r.contractor_name.as_deref().unwrap_or("Interno"),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
                 ws1.write_number_with_format(row_idx, 4, r.inspections_count as f64, &center_fmt)
                     .map_err(|e| e.to_string())?;
                 ws1.write_number_with_format(row_idx, 5, r.avg_score_pct, &pct_fmt)
@@ -4528,6 +4895,9 @@ pub async fn export_checklists_excel(
         ws1.set_column_width(6, 13).map_err(|e| e.to_string())?;
         ws1.set_column_width(7, 13).map_err(|e| e.to_string())?;
         ws1.set_column_width(8, 16).map_err(|e| e.to_string())?;
+        ranking.clear();
+        ranking.shrink_to_fit();
+        check_export_not_cancelled(&cancel_blocking)?;
 
         // HOJA 2: Historial de Inspecciones
         let ws2 = workbook.add_worksheet();
@@ -4539,74 +4909,53 @@ pub async fn export_checklists_excel(
         } else {
             let end_row = inspections.len() as u32;
             for (i, item) in inspections.iter().enumerate() {
+                if i & 255 == 0 {
+                    check_export_not_cancelled(&cancel_blocking)?;
+                }
                 let row_idx = 1 + i as u32;
                 ws2.write_string_with_format(
                     row_idx,
                     0,
-                    &item.inspection_date.format("%Y-%m-%d").to_string(),
+                    item.inspection_date.format("%Y-%m-%d").to_string(),
                     &center_fmt,
                 )
                 .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
-                    row_idx,
-                    1,
-                    &*sanitize_spreadsheet_cell(&item.technician_name),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
+                write_safe_excel_text(ws2, row_idx, 1, &item.technician_name, &cell_fmt)?;
+                write_safe_excel_text(
+                    ws2,
                     row_idx,
                     2,
-                    &*sanitize_spreadsheet_cell(item.assistants_summary.as_deref().unwrap_or("Individual (0)")),
+                    item.assistants_summary.as_deref().unwrap_or("Individual (0)"),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
+                )?;
+                write_safe_excel_text(
+                    ws2,
                     row_idx,
                     3,
-                    &*sanitize_spreadsheet_cell(item.base_name.as_deref().unwrap_or("Sin base")),
+                    item.base_name.as_deref().unwrap_or("Sin base"),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
+                )?;
+                write_safe_excel_text(
+                    ws2,
                     row_idx,
                     4,
-                    &*sanitize_spreadsheet_cell(item.contractor_name.as_deref().unwrap_or("Interno")),
+                    item.contractor_name.as_deref().unwrap_or("Interno"),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
+                )?;
+                write_safe_excel_text(
+                    ws2,
                     row_idx,
                     5,
-                    &*sanitize_spreadsheet_cell(item.vehicle_plate.as_deref().unwrap_or("—")),
+                    item.vehicle_plate.as_deref().unwrap_or("—"),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
-                    row_idx,
-                    6,
-                    &*sanitize_spreadsheet_cell(&item.template_name),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
-                    row_idx,
-                    7,
-                    &*sanitize_spreadsheet_cell(&item.template_category_tag),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
-                    row_idx,
-                    8,
-                    &*sanitize_spreadsheet_cell(&item.inspector_name),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
+                write_safe_excel_text(ws2, row_idx, 6, &item.template_name, &cell_fmt)?;
+                write_safe_excel_text(ws2, row_idx, 7, &item.template_category_tag, &cell_fmt)?;
+                write_safe_excel_text(ws2, row_idx, 8, &item.inspector_name, &cell_fmt)?;
                 ws2.write_string_with_format(
                     row_idx,
                     9,
-                    &format!("{}/{}", item.earned_points, item.max_points),
+                    format!("{}/{}", item.earned_points, item.max_points),
                     &center_fmt,
                 )
                 .map_err(|e| e.to_string())?;
@@ -4628,13 +4977,13 @@ pub async fn export_checklists_excel(
                 .map_err(|e| e.to_string())?;
                 ws2.write_number_with_format(row_idx, 13, item.attachments_count as f64, &center_fmt)
                     .map_err(|e| e.to_string())?;
-                ws2.write_string_with_format(
+                write_safe_excel_text(
+                    ws2,
                     row_idx,
                     14,
-                    &*sanitize_spreadsheet_cell(item.general_notes.as_deref().unwrap_or("")),
+                    item.general_notes.as_deref().unwrap_or(""),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
             }
             let mut tbl = Table::new();
             tbl = tbl.set_style(TableStyle::Medium2).set_columns(&[
@@ -4676,6 +5025,9 @@ pub async fn export_checklists_excel(
         ] {
             ws2.set_column_width(col, w).map_err(|e| e.to_string())?;
         }
+        inspections.clear();
+        inspections.shrink_to_fit();
+        check_export_not_cancelled(&cancel_blocking)?;
 
         // HOJA 3: Detalle Ítem por Ítem
         let ws3 = workbook.add_worksheet();
@@ -4687,49 +5039,28 @@ pub async fn export_checklists_excel(
         } else {
             let end_row = answer_rows.len() as u32;
             for (i, a) in answer_rows.iter().enumerate() {
+                if i & 255 == 0 {
+                    check_export_not_cancelled(&cancel_blocking)?;
+                }
                 let row_idx = 1 + i as u32;
                 ws3.write_string_with_format(
                     row_idx,
                     0,
-                    &a.inspection_date.format("%Y-%m-%d").to_string(),
+                    a.inspection_date.format("%Y-%m-%d").to_string(),
                     &center_fmt,
                 )
                 .map_err(|e| e.to_string())?;
-                ws3.write_string_with_format(
-                    row_idx,
-                    1,
-                    &*sanitize_spreadsheet_cell(&a.technician_name),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws3.write_string_with_format(
+                write_safe_excel_text(ws3, row_idx, 1, &a.technician_name, &cell_fmt)?;
+                write_safe_excel_text(
+                    ws3,
                     row_idx,
                     2,
-                    &*sanitize_spreadsheet_cell(a.base_name.as_deref().unwrap_or("Sin base")),
+                    a.base_name.as_deref().unwrap_or("Sin base"),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws3.write_string_with_format(
-                    row_idx,
-                    3,
-                    &*sanitize_spreadsheet_cell(&a.template_name),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws3.write_string_with_format(
-                    row_idx,
-                    4,
-                    &*sanitize_spreadsheet_cell(&a.category_name),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
-                ws3.write_string_with_format(
-                    row_idx,
-                    5,
-                    &*sanitize_spreadsheet_cell(&a.item_label),
-                    &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
+                write_safe_excel_text(ws3, row_idx, 3, &a.template_name, &cell_fmt)?;
+                write_safe_excel_text(ws3, row_idx, 4, &a.category_name, &cell_fmt)?;
+                write_safe_excel_text(ws3, row_idx, 5, &a.item_label, &cell_fmt)?;
                 ws3.write_string_with_format(
                     row_idx,
                     6,
@@ -4747,38 +5078,38 @@ pub async fn export_checklists_excel(
                 ws3.write_string_with_format(
                     row_idx,
                     8,
-                    &format!("{:.0}/{}", a.points_earned, a.points_possible),
+                    format!("{:.0}/{}", a.points_earned, a.points_possible),
                     &center_fmt,
                 )
                 .map_err(|e| e.to_string())?;
                 ws3.write_string_with_format(
                     row_idx,
                     9,
-                    &a.expected_quantity.map(|v| v.to_string()).unwrap_or_else(|| "—".to_string()),
+                    a.expected_quantity.map(|v| v.to_string()).unwrap_or_else(|| "—".to_string()),
                     &center_fmt,
                 )
                 .map_err(|e| e.to_string())?;
                 ws3.write_string_with_format(
                     row_idx,
                     10,
-                    &a.actual_quantity.map(|v| v.to_string()).unwrap_or_else(|| "—".to_string()),
+                    a.actual_quantity.map(|v| v.to_string()).unwrap_or_else(|| "—".to_string()),
                     &center_fmt,
                 )
                 .map_err(|e| e.to_string())?;
                 ws3.write_string_with_format(
                     row_idx,
                     11,
-                    &a.quantity_diff.map(|v| if v > 0 { format!("+{v}") } else { v.to_string() }).unwrap_or_else(|| "—".to_string()),
+                    a.quantity_diff.map(|v| if v > 0 { format!("+{v}") } else { v.to_string() }).unwrap_or_else(|| "—".to_string()),
                     &center_fmt,
                 )
                 .map_err(|e| e.to_string())?;
-                ws3.write_string_with_format(
+                write_safe_excel_text(
+                    ws3,
                     row_idx,
                     12,
-                    &*sanitize_spreadsheet_cell(a.note.as_deref().unwrap_or("")),
+                    a.note.as_deref().unwrap_or(""),
                     &cell_fmt,
-                )
-                .map_err(|e| e.to_string())?;
+                )?;
                 let _ = a.inspection_id;
             }
             let mut tbl = Table::new();
@@ -4817,19 +5148,26 @@ pub async fn export_checklists_excel(
         ] {
             ws3.set_column_width(col, w).map_err(|e| e.to_string())?;
         }
+        answer_rows.clear();
+        answer_rows.shrink_to_fit();
 
         // HOJA 4: Evidencias Fotográficas Consolidadas
-        crate::services::checklist_excel::append_consolidated_photos_sheet(
+        crate::services::checklist_excel::append_consolidated_photos_sheet_with_cancel(
             &mut workbook,
             &consolidated_photos,
             total_filtered_photos,
+            Some(&cancel_blocking),
         )?;
+        consolidated_photos.clear();
+        consolidated_photos.shrink_to_fit();
+        check_export_not_cancelled(&cancel_blocking)?;
 
         workbook.save_to_buffer().map_err(|e| e.to_string())
     })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    .await,
+        "No fue posible generar el Excel consolidado de Checklists",
+    )?;
+    cancel_guard.mark_completed();
 
     let filename = format!(
         "Consolidado_Checklists_{}.xlsx",
@@ -4947,7 +5285,25 @@ pub async fn export_inspection_excel(
         "No tienes permiso para exportar el reporte Excel de Checklists.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
-    let detail = load_inspection_detail(pool.as_ref(), &auth_user, id).await?;
+    let _permit = acquire_export_permit(
+        &CHECKLIST_EXCEL_EXPORT_SEMAPHORE,
+        Duration::from_secs(4),
+        "Ficha Checklist",
+    )
+    .await?;
+    let (mut cancel_guard, cancel_flag) = ExportCancelGuard::new();
+    check_export_not_cancelled_http(&cancel_flag)?;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("export_inspection_excel begin snapshot", e))?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("export_inspection_excel isolation", e))?;
+
+    let detail = load_inspection_detail_on_conn(&mut tx, &auth_user, id).await?;
     if detail.inspection.workflow_status != "FINALIZADA" {
         return Err((
             StatusCode::CONFLICT,
@@ -4960,7 +5316,7 @@ pub async fn export_inspection_excel(
         "SELECT code FROM technicians WHERE id = $1",
     )
     .bind(detail.inspection.technician_id)
-    .fetch_optional(pool.as_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("export_inspection_excel tech code", e))?
     .flatten();
@@ -4976,7 +5332,7 @@ pub async fn export_inspection_excel(
             "SELECT id, code FROM technicians WHERE id = ANY($1::uuid[]) AND code IS NOT NULL",
         )
         .bind(&assistant_ids)
-        .fetch_all(pool.as_ref())
+        .fetch_all(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("export_inspection_excel assistant codes", e))?;
         for (tid, code_opt) in rows {
@@ -5004,9 +5360,13 @@ pub async fn export_inspection_excel(
         "#,
     )
     .bind(id)
-    .fetch_all(pool.as_ref())
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("export_inspection_excel attachments", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("export_inspection_excel commit snapshot", e))?;
 
     let attachments = raw_photos
         .into_iter()
@@ -5033,12 +5393,18 @@ pub async fn export_inspection_excel(
         attachments,
     };
 
-    let xlsx_bytes = tokio::task::spawn_blocking(move || {
-        crate::services::checklist_excel::build_individual_checklist_xlsx(&excel_input)
-    })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let cancel_blocking = cancel_flag.clone();
+    let xlsx_bytes = map_blocking_export_result(
+        tokio::task::spawn_blocking(move || {
+            crate::services::checklist_excel::build_individual_checklist_xlsx_with_cancel(
+                excel_input,
+                &cancel_blocking,
+            )
+        })
+        .await,
+        "No fue posible generar la ficha Excel del checklist",
+    )?;
+    cancel_guard.mark_completed();
 
     let mut response = Response::new(Body::from(xlsx_bytes));
     *response.status_mut() = StatusCode::OK;
@@ -5262,5 +5628,291 @@ mod tests {
             f2,
             "Limpieza_y_Orden_Vehicular_USUARIO_DE_PRUEBA_2026-12-23_F227.xlsx"
         );
+    }
+
+    #[tokio::test]
+    async fn wave7_blk3_checklist_exports_single_tx_semaphore_and_cancel() {
+        dotenvy::dotenv().ok();
+        let url = match std::env::var("TEST_DATABASE_URL").or_else(|_| std::env::var("DATABASE_URL")) {
+            Ok(v) if !v.trim().is_empty() => v,
+            _ => return,
+        };
+
+        let admin_pool = Arc::new(
+            sqlx::postgres::PgPoolOptions::new()
+                .max_connections(5)
+                .connect(&url)
+                .await
+                .expect("connect admin pool"),
+        );
+        crate::db::run_migrations(admin_pool.as_ref())
+            .await
+            .expect("migrations ok");
+
+        let tag = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+        let b_id = Uuid::new_v4();
+        let c_id = Uuid::new_v4();
+        let t_id = Uuid::new_v4();
+        let tpl_id = Uuid::new_v4();
+        let cat_id = Uuid::new_v4();
+        let item_id = Uuid::new_v4();
+        let mut insp_ids: Vec<Uuid> = Vec::new();
+
+        let res: Result<(), String> = async {
+            sqlx::query("INSERT INTO bases (id, code, name, is_active) VALUES ($1, $2, $3, TRUE)")
+                .bind(b_id)
+                .bind(format!("CB{}", &tag[..4]))
+                .bind(format!("Base Check {}", tag))
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO contractors (id, name, is_active, default_daily_limit, warranty_category_codes) VALUES ($1, $2, TRUE, 10, ARRAY[]::text[])")
+                .bind(c_id)
+                .bind(format!("Emp Check {}", tag))
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO technicians (id, code, full_name, base_id, contractor_id, is_active) VALUES ($1, $2, $3, $4, $5, TRUE)")
+                .bind(t_id)
+                .bind(format!("CT{}", &tag[..4]))
+                .bind(format!("Tech Check {}", tag))
+                .bind(b_id)
+                .bind(c_id)
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO checklist_templates (id, code, name, category_tag, pass_score_pct, max_photos, allow_na, is_active) VALUES ($1, $2, $3, 'HERRAMIENTAS', 85, 6, TRUE, TRUE)")
+                .bind(tpl_id)
+                .bind(format!("TPL_{}", tag))
+                .bind(format!("Plantilla Check {}", tag))
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO checklist_categories (id, template_id, name, sort_order) VALUES ($1, $2, 'Medición', 1)")
+                .bind(cat_id)
+                .bind(tpl_id)
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO checklist_items (id, template_id, category_id, label, points, is_critical, require_photo, is_active, sort_order) VALUES ($1, $2, $3, 'Power Meter', 100, TRUE, FALSE, TRUE, 1)")
+                .bind(item_id)
+                .bind(tpl_id)
+                .bind(cat_id)
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+
+            // Insertar 3 inspecciones FINALIZADAS con respuestas y 1 foto PNG válida
+            let tiny_png: Vec<u8> = {
+                let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 128, 255, 255]));
+                let mut buf = Vec::new();
+                image::DynamicImage::ImageRgba8(img)
+                    .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+                    .map_err(|e| e.to_string())?;
+                buf
+            };
+            for day_off in 0..3i64 {
+                let iid = Uuid::new_v4();
+                insp_ids.push(iid);
+                let dt = NaiveDate::from_ymd_opt(2026, 11, (10 + day_off) as u32).unwrap();
+                sqlx::query(
+                    r#"
+                    INSERT INTO checklist_inspections (
+                        id, template_id, template_name_snapshot, template_category_tag, pass_score_snapshot,
+                        technician_id, technician_name_snapshot, base_id, base_name_snapshot,
+                        contractor_id, contractor_name_snapshot, inspector_name_snapshot,
+                        inspection_date, earned_points, max_points, score_pct, result_status,
+                        workflow_status, concluded_at
+                    ) VALUES (
+                        $1, $2, $3, 'HERRAMIENTAS', 85,
+                        $4, $5, $6, $7,
+                        $8, $9, 'Supervisor Check',
+                        $10, 100, 100, 100.00, 'APROBADO',
+                        'FINALIZADA', NOW()
+                    )
+                    "#,
+                )
+                .bind(iid)
+                .bind(tpl_id)
+                .bind(format!("Plantilla Check {}", tag))
+                .bind(t_id)
+                .bind(format!("Tech Check {}", tag))
+                .bind(b_id)
+                .bind(format!("Base Check {}", tag))
+                .bind(c_id)
+                .bind(format!("Emp Check {}", tag))
+                .bind(dt)
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+
+                sqlx::query(
+                    r#"
+                    INSERT INTO checklist_inspection_answers (
+                        inspection_id, category_name, item_id, item_label,
+                        points_possible, points_earned, is_critical, require_photo, state, sort_order
+                    ) VALUES ($1, 'Medición', $2, 'Power Meter', 100, 100.0, TRUE, FALSE, 'pass', 1)
+                    "#,
+                )
+                .bind(iid)
+                .bind(item_id)
+                .execute(admin_pool.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
+
+                if day_off == 0 {
+                    sqlx::query(
+                        r#"
+                        INSERT INTO checklist_attachments (
+                            inspection_id, item_id, caption, mime_type,
+                            width_px, height_px, file_size_bytes, sha256_hex, image_data
+                        ) VALUES ($1, $2, 'Evidencia', 'image/png', 16, 16, $3, $4, $5)
+                        "#,
+                    )
+                    .bind(iid)
+                    .bind(item_id)
+                    .bind(tiny_png.len() as i32)
+                    .bind(format!("sha{}", tag))
+                    .bind(&tiny_png)
+                    .execute(admin_pool.as_ref())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+
+            let user = AuthenticatedUser {
+                session_id: Uuid::new_v4(),
+                user_id: Uuid::new_v4(),
+                username: "check_bench".to_string(),
+                full_name: "Supervisor Check".to_string(),
+                role_id: Uuid::new_v4(),
+                role_code: "SUPERVISOR_MCT".to_string(),
+                role_name: "Supervisor".to_string(),
+                department: "OPERACIONES".to_string(),
+                hierarchy_rank: 50,
+                can_view_security_module: false,
+                can_manage_roles: false,
+                can_manage_users: false,
+                can_assign_bases: false,
+                all_bases: false,
+                allowed_base_ids: vec![b_id],
+                all_systems: true,
+                allowed_system_ids: vec![],
+                allowed_system_codes: vec![],
+                must_change_password: false,
+                permissions: serde_json::json!({
+                    "can_view_checklists": true,
+                    "can_export_checklists": true
+                }),
+                resolved_flags: None,
+            };
+
+            let pool_1 = Arc::new(
+                sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(1)
+                    .acquire_timeout(std::time::Duration::from_millis(1200))
+                    .connect(&url)
+                    .await
+                    .expect("connect pool_1"),
+            );
+
+            // 1) Consolidado Checklists Excel sobre max_connections = 1
+            let q_params = ChecklistInspectionsQuery {
+                page: None,
+                page_size: None,
+                search: None,
+                bases: Some(format!("Base Check {}", tag)),
+                base_mode: Some("include".to_string()),
+                technician_id: None,
+                contractor_id: None,
+                audit_type_id: None,
+                template_id: Some(tpl_id),
+                result_status: None,
+                workflow_status: None,
+                date_from: None,
+                date_to: None,
+            };
+            let cons_resp = export_checklists_excel(
+                State(Some(pool_1.clone())),
+                Extension(user.clone()),
+                Query(q_params),
+            )
+            .await
+            .map_err(|(_, m)| m)?;
+            assert_eq!(cons_resp.status(), StatusCode::OK);
+            let cons_bytes = axum::body::to_bytes(cons_resp.into_body(), 20 * 1024 * 1024)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut cons_wb: calamine::Xlsx<_> = calamine::open_workbook_from_rs(
+                std::io::Cursor::new(cons_bytes.as_ref()),
+            )
+            .map_err(|e: calamine::XlsxError| e.to_string())?;
+            let hist_range = calamine::Reader::worksheet_range(&mut cons_wb, "Historial Inspecciones")
+                .map_err(|e| e.to_string())?;
+            // 1 encabezado + 3 filas = 4 filas
+            assert_eq!(hist_range.height(), 4, "expected 3 inspections in consolidated sheet");
+
+            // 2) Ficha Individual Excel sobre max_connections = 1
+            let indiv_resp = export_inspection_excel(
+                State(Some(pool_1.clone())),
+                Extension(user),
+                Path(insp_ids[0]),
+            )
+            .await
+            .map_err(|(_, m)| m)?;
+            assert_eq!(indiv_resp.status(), StatusCode::OK);
+            let indiv_bytes = axum::body::to_bytes(indiv_resp.into_body(), 20 * 1024 * 1024)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut indiv_wb: calamine::Xlsx<_> = calamine::open_workbook_from_rs(
+                std::io::Cursor::new(indiv_bytes.as_ref()),
+            )
+            .map_err(|e: calamine::XlsxError| e.to_string())?;
+            assert!(calamine::Reader::worksheet_range(&mut indiv_wb, "Ficha Auditoría").is_ok());
+
+            // 3) Saturación de semáforo CHECKLIST_EXCEL_EXPORT_SEMAPHORE -> 429
+            let held = CHECKLIST_EXCEL_EXPORT_SEMAPHORE
+                .clone()
+                .acquire_many_owned(3)
+                .await
+                .unwrap();
+            let overloaded = crate::services::export_security::acquire_export_permit(
+                &CHECKLIST_EXCEL_EXPORT_SEMAPHORE,
+                std::time::Duration::from_millis(40),
+                "Checklists",
+            )
+            .await;
+            drop(held);
+            assert_eq!(overloaded.err().map(|(s, _)| s), Some(StatusCode::TOO_MANY_REQUESTS));
+
+            pool_1.close().await;
+            Ok(())
+        }
+        .await;
+
+        for iid in insp_ids {
+            let _ = sqlx::query("DELETE FROM checklist_inspections WHERE id = $1")
+                .bind(iid)
+                .execute(admin_pool.as_ref())
+                .await;
+        }
+        let _ = sqlx::query("DELETE FROM checklist_templates WHERE id = $1")
+            .bind(tpl_id)
+            .execute(admin_pool.as_ref())
+            .await;
+        let _ = sqlx::query("DELETE FROM technicians WHERE id = $1")
+            .bind(t_id)
+            .execute(admin_pool.as_ref())
+            .await;
+        let _ = sqlx::query("DELETE FROM contractors WHERE id = $1")
+            .bind(c_id)
+            .execute(admin_pool.as_ref())
+            .await;
+        let _ = sqlx::query("DELETE FROM bases WHERE id = $1")
+            .bind(b_id)
+            .execute(admin_pool.as_ref())
+            .await;
+
+        res.expect("wave7_blk3_checklist_exports_single_tx_semaphore_and_cancel failed");
     }
 }

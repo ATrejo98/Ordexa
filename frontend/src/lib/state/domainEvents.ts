@@ -115,11 +115,36 @@ export type DomainEventMap = {
   'baseScope:changed': { activeView: string };
   'fieldVisibility:reload': undefined;
   'checklists:reload': undefined;
+  'accessControl:reload': undefined;
+  'backup:restored': {
+    restoreConfig: boolean;
+    restoreUsers: boolean;
+    restoreOrders: boolean;
+    restoreChecklists: boolean;
+  };
 };
 
 type Listener<K extends keyof DomainEventMap> = (payload: DomainEventMap[K]) => void;
 
 const listeners = new Map<keyof DomainEventMap, Set<Listener<any>>>();
+const CROSS_TAB_CHANNEL_NAME = 'ordexa_domain_sync_v1';
+const CROSS_TAB_STORAGE_KEY = 'jantrar-domain-sync';
+const TAB_INSTANCE_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+export type CrossTabSyncEvent =
+  | 'orders:reload'
+  | 'checklists:reload'
+  | 'fieldVisibility:reload'
+  | 'accessControl:reload'
+  | 'backup:restored';
+
+interface CrossTabEnvelope {
+  event: CrossTabSyncEvent;
+  payload: unknown;
+  tabId: string;
+  userId?: string | null;
+  ts: number;
+}
 
 export function onDomainEvent<K extends keyof DomainEventMap>(
   event: K,
@@ -146,4 +171,83 @@ export function emitDomainEvent<K extends keyof DomainEventMap>(
   for (const fn of Array.from(set)) {
     fn(payload);
   }
+}
+
+export function broadcastCrossTabDomainEvent<K extends CrossTabSyncEvent>(
+  event: K,
+  payload?: DomainEventMap[K],
+  userId?: string | null
+): void {
+  if (typeof window === 'undefined') return;
+  const envelope: CrossTabEnvelope = {
+    event,
+    payload: payload ?? null,
+    tabId: TAB_INSTANCE_ID,
+    userId: userId ?? null,
+    ts: Date.now(),
+  };
+
+  let sentViaBc = false;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(CROSS_TAB_CHANNEL_NAME);
+      ch.postMessage(envelope);
+      ch.close();
+      sentViaBc = true;
+    } catch {
+      // fallback a storage abajo
+    }
+  }
+
+  if (!sentViaBc && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(CROSS_TAB_STORAGE_KEY, JSON.stringify(envelope));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+export function subscribeCrossTabDomainEvents(
+  handler: (msg: { event: CrossTabSyncEvent; payload: unknown; userId?: string | null }) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  const dispatchIfForeign = (raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return;
+    const msg = raw as Partial<CrossTabEnvelope>;
+    if (!msg.event || msg.tabId === TAB_INSTANCE_ID) return;
+    handler({ event: msg.event, payload: msg.payload ?? null, userId: msg.userId ?? null });
+  };
+
+  let bc: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      bc = new BroadcastChannel(CROSS_TAB_CHANNEL_NAME);
+      bc.onmessage = (ev) => dispatchIfForeign(ev.data);
+    } catch {
+      bc = null;
+    }
+  }
+
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key !== CROSS_TAB_STORAGE_KEY || !ev.newValue) return;
+    try {
+      dispatchIfForeign(JSON.parse(ev.newValue));
+    } catch {
+      // ignore malformed payload
+    }
+  };
+  window.addEventListener('storage', onStorage);
+
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    if (bc) {
+      try {
+        bc.close();
+      } catch {
+        // ignore
+      }
+    }
+  };
 }

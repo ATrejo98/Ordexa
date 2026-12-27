@@ -21,7 +21,7 @@ pub use imports::{
     batch_exclude_preview_orders, commit_import_orders, get_last_sweep, get_sweeps_by_system,
     import_orders, preview_import_orders,
 };
-pub use logs::{add_order_log, list_order_logs};
+pub use logs::{add_order_log, get_order_logs_summary, list_order_logs};
 pub use queries::{
     get_mct_alerts, get_order_by_id, get_order_categories_summary, list_orders,
     lookup_order_versions,
@@ -100,6 +100,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: normalized_permissions(100, &serde_json::json!({})),
+            resolved_flags: None,
         };
 
         let res = batch_exclude_preview_orders(

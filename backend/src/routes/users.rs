@@ -1486,6 +1486,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: true,
             permissions: perms,
+            resolved_flags: None,
         };
 
         // 1. Intento de auto-promocion a GERENCIA_ENSE + quitar must_change_password -> 403
@@ -1705,6 +1706,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: perms_caller,
+            resolved_flags: None,
         };
 
         // 1. list_users no debe exponer target_uid de base b2

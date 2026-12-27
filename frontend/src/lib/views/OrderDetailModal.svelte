@@ -239,6 +239,7 @@
             <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
             <span>Ficha y Gestión</span>
           </button>
+          {#if appSession.canViewOrders}
           <button
             type="button"
             onclick={() => { store.detailDrawerTab = 'history'; }}
@@ -258,6 +259,7 @@
               {store.orderLogs.length}
             </span>
           </button>
+          {/if}
         </div>
 
         <span class={`text-[11px] truncate hidden sm:inline ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -265,7 +267,7 @@
         </span>
       </div>
 
-      {#if store.detailDrawerTab === 'history'}
+      {#if store.detailDrawerTab === 'history' && appSession.canViewOrders}
         <!-- PESTAÑA DEDICADA: HISTORIAL / LOGS DE LA OT -->
         <div class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
           <!-- RESUMEN RÁPIDO DEL CICLO DE VIDA DE LA OT -->
@@ -850,6 +852,11 @@
                   {/if}
                 </div>
                 <div class="inline-flex flex-wrap items-center gap-1.5">
+                  {#if !appSession.canAuditWarranties}
+                    <span class={`text-[10px] italic ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Solo lectura (requiere gestión de órdenes y permiso de garantías)
+                    </span>
+                  {:else}
                   {#if detailIsCatalogWarranty}
                     <button
                       type="button"
@@ -923,6 +930,7 @@
                     >
                       ↺
                     </button>
+                  {/if}
                   {/if}
                 </div>
               </div>
@@ -1258,8 +1266,9 @@
         </div>
         {/if}
 
-        <!-- 5. BITÁCORA RECIENTE COMPACTA -->
+        <!-- 5. BITÁCORA RECIENTE COMPACTA (SOLO CON PERMISO CONTROL DE ÓRDENES) / RESUMEN LIMITADO -->
         <div class={`space-y-2 pt-2 border-t ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          {#if appSession.canViewOrders}
           <div class="flex items-center justify-between gap-2">
             <span class={`font-semibold text-xs flex items-center gap-1.5 ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
               <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -1305,6 +1314,33 @@
                   </div>
                 </div>
               {/each}
+            </div>
+          {/if}
+          {:else}
+            <div class={`px-3.5 py-2.5 rounded-lg border text-xs space-y-1 ${
+              appSession.isDarkMode ? 'bg-[#060a14]/70 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+            }`}>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-semibold">Resumen operativo de actividad</span>
+                {#if store.logsLoading}
+                  <span class="text-sky-400 text-[10px]">Consultando...</span>
+                {:else if store.orderLogsSummary}
+                  <span class="font-mono text-[11px] text-[#0080FF] font-semibold">
+                    {store.orderLogsSummary.total_events} evento(s)
+                  </span>
+                {/if}
+              </div>
+              {#if store.orderLogsSummary?.last_action_label}
+                <div class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Última actualización: <strong>{store.orderLogsSummary.last_action_label}</strong>
+                  {#if store.orderLogsSummary.last_event_at}
+                    · <span class="font-mono">{formatExactLogDateTime(store.orderLogsSummary.last_event_at)}</span>
+                  {/if}
+                </div>
+              {/if}
+              <div class={`text-[10px] italic ${appSession.isDarkMode ? 'text-slate-500' : 'text-slate-500'}`}>
+                El historial detallado de bitácoras está restringido al módulo Control de Órdenes.
+              </div>
             </div>
           {/if}
         </div>

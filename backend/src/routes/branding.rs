@@ -804,6 +804,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: normalized_permissions(rank, &perms),
+            resolved_flags: None,
         }
     }
 

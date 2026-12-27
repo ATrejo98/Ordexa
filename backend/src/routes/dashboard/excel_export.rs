@@ -5,7 +5,7 @@ use axum::{
     response::Response,
     Extension,
 };
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_xlsxwriter::{
     Chart, ChartDataLabel, ChartFormat, ChartLegendPosition, ChartLine, ChartMarker,
     ChartMarkerType, ChartSolidFill, ChartType, Color, Format, FormatAlign, FormatBorder, Formula,
@@ -13,7 +13,9 @@ use rust_xlsxwriter::{
 };
 use sqlx::PgPool;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{atomic::AtomicBool, Arc, LazyLock};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::{require_perm, AuthenticatedUser};
@@ -24,14 +26,25 @@ use crate::routes::filters::{
     build_date_clause, build_scoped_base_clause, build_scoped_wo_clause, default_category_meta,
     normalize_filter_mode, parse_csv_items,
 };
-use crate::services::export_security::sanitize_spreadsheet_cell;
+use crate::services::export_security::{
+    acquire_export_permit, check_export_not_cancelled, check_export_not_cancelled_http,
+    map_blocking_export_result, write_safe_excel_text as write_safe_text, ExportCancelGuard,
+};
 
 use super::heatmap_png::{
     render_coverage_heatmap_png, HeatPointInput, HeatmapRenderInput, SectorPolygonInput,
 };
-use super::recurrence::compute_customer_recurrence_analytics;
+use super::recurrence::{compute_customer_recurrence_analytics_on_tx, RecurrenceComputeMode};
 
 const MAX_WORKSHEET_NAME_LEN: usize = 31;
+const DASHBOARD_ORDER_BATCH_SIZE: i64 = 2_500;
+const MAX_DASHBOARD_EXPORT_ORDERS: usize = 120_000;
+const MAX_DASHBOARD_EXPORT_WARRANTIES: usize = 25_000;
+const DASHBOARD_EXPORT_MAX_PERMITS: usize = 3;
+const DASHBOARD_EXPORT_SEM_WAIT: Duration = Duration::from_secs(4);
+
+static DASHBOARD_EXCEL_EXPORT_SEMAPHORE: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(DASHBOARD_EXPORT_MAX_PERMITS)));
 
 #[derive(sqlx::FromRow, Clone, Debug)]
 struct SubcategoryMetaRow {
@@ -77,6 +90,7 @@ struct ColoniaCoordSqlRow {
 #[derive(sqlx::FromRow, Clone, Debug)]
 struct ExportWorkOrderSqlRow {
     id: Uuid,
+    created_at: DateTime<Utc>,
     customer_code: String,
     customer_name: Option<String>,
     sequential: Option<String>,
@@ -498,20 +512,6 @@ fn excel_col(col: u16) -> String {
     out.into_iter().rev().collect()
 }
 
-fn write_safe_text(
-    sheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: &str,
-    fmt: &Format,
-) -> Result<(), String> {
-    let safe = sanitize_spreadsheet_cell(val);
-    sheet
-        .write_string_with_format(row, col, safe.as_ref(), fmt)
-        .map_err(|e| format!("excel write_string: {e}"))?;
-    Ok(())
-}
-
 fn build_excel_table(
     helper: &mut WorkbookHelper,
     sheet: &mut Worksheet,
@@ -714,6 +714,23 @@ pub async fn export_dashboard_excel(
     Extension(auth_user): Extension<AuthenticatedUser>,
     Query(params): Query<DashboardQueryParams>,
 ) -> Result<Response, (StatusCode, String)> {
+    export_dashboard_excel_with_semaphore(
+        pool,
+        auth_user,
+        params,
+        &DASHBOARD_EXCEL_EXPORT_SEMAPHORE,
+        DASHBOARD_EXPORT_SEM_WAIT,
+    )
+    .await
+}
+
+async fn export_dashboard_excel_with_semaphore(
+    pool: Option<Arc<PgPool>>,
+    auth_user: AuthenticatedUser,
+    params: DashboardQueryParams,
+    semaphore: &'static Arc<Semaphore>,
+    max_wait: Duration,
+) -> Result<Response, (StatusCode, String)> {
     require_perm(
         &auth_user,
         "can_view_dashboard",
@@ -726,23 +743,21 @@ pub async fn export_dashboard_excel(
     )?;
 
     let pool = crate::db::require_pool(&pool)?;
-    let input = load_dashboard_workbook_input(pool, &auth_user, &params).await?;
+    let _permit = acquire_export_permit(semaphore, max_wait, "Dashboard Estadístico").await?;
+    let (mut cancel_guard, cancel_flag) = ExportCancelGuard::new();
+
+    let input = load_dashboard_workbook_input(pool, &auth_user, &params, &cancel_flag).await?;
     let period_slug = input.filename_period_slug.clone();
 
-    let bytes = tokio::task::spawn_blocking(move || render_dashboard_workbook(&input))
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Error interno al preparar hilo de exportación Excel: {e}"),
-            )
-        })?
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("No fue posible generar el libro de Excel: {e}"),
-            )
-        })?;
+    let cancel_blocking = cancel_flag.clone();
+    let bytes = map_blocking_export_result(
+        tokio::task::spawn_blocking(move || {
+            render_dashboard_workbook_owned(input, &cancel_blocking)
+        })
+        .await,
+        "No fue posible generar el libro de Excel",
+    )?;
+    cancel_guard.mark_completed();
 
     let safe_slug: String = period_slug
         .chars()
@@ -776,10 +791,13 @@ async fn load_dashboard_workbook_input(
     pool: &PgPool,
     auth_user: &AuthenticatedUser,
     params: &DashboardQueryParams,
+    cancel_flag: &AtomicBool,
 ) -> Result<DashboardWorkbookInput, (StatusCode, String)> {
     let can_view_techs = auth_user.has_perm("can_view_dashboard_technicians");
     let can_view_recurrence = auth_user.has_perm("can_view_dashboard_recurrence");
     let can_view_warranties = auth_user.has_perm("can_view_dashboard_warranties");
+
+    check_export_not_cancelled_http(cancel_flag)?;
 
     let mut tx = pool
         .begin()
@@ -790,7 +808,7 @@ async fn load_dashboard_workbook_input(
         .await
         .map_err(|e| crate::errors::db_err("export_dashboard_excel isolation", e))?;
 
-    let non_ense_ot = crate::db::load_non_ense_order_types(pool).await?;
+    let non_ense_ot = crate::db::load_non_ense_order_types_on(&mut *tx).await?;
 
     let subcats: Vec<SubcategoryMetaRow> = sqlx::query_as(
         "SELECT code, name FROM operation_subcategories ORDER BY name ASC",
@@ -913,10 +931,11 @@ async fn load_dashboard_workbook_input(
     let catalog_clause =
         crate::db::build_ense_catalog_clause(non_ense_ot, &mut dyn_binds, "wo.order_type");
 
-    let orders_sql = format!(
+    let orders_sql_prefix = format!(
         r#"
         SELECT
             wo.id,
+            wo.created_at,
             COALESCE(NULLIF(TRIM(wo.customer_code), ''), 'SIN_CODIGO') AS customer_code,
             wo.customer_name,
             wo.sequential,
@@ -983,33 +1002,24 @@ async fn load_dashboard_workbook_input(
           {catalog_clause}
           {base_clause}
           {date_clause}
-        ORDER BY start_date DESC, wo.created_at DESC
         "#
     );
 
-    let sql_orders: Vec<ExportWorkOrderSqlRow> = crate::db::apply_dyn_binds_as(
-        sqlx::query_as::<_, ExportWorkOrderSqlRow>(&orders_sql),
-        dyn_binds.values(),
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| crate::errors::db_err("export_dashboard_excel orders", e))?;
-
     let mut subcat_name_map: HashMap<String, String> = HashMap::new();
-    for sc in &subcats {
+    for sc in subcats {
         let code = sc.code.trim().to_uppercase();
         if !code.is_empty() {
             subcat_name_map.insert(code, sc.name.trim().to_string());
         }
     }
 
-    let mut orders: Vec<ExportOrderRecord> = Vec::with_capacity(sql_orders.len());
-    let mut order_colonia_by_id: HashMap<Uuid, String> = HashMap::with_capacity(sql_orders.len());
+    let mut orders: Vec<ExportOrderRecord> = Vec::new();
+    let mut order_colonia_by_id: HashMap<Uuid, String> = HashMap::new();
     let mut active_cat_codes: HashSet<String> = HashSet::new();
     let mut order_type_map: HashMap<String, (String, String)> = HashMap::new();
     let mut raw_to_unified_upper: HashMap<String, String> = HashMap::new();
 
-    for otc in &ot_configs {
+    for otc in ot_configs {
         let raw_clean = otc.name.trim().to_string();
         let unified_clean = otc
             .unified_type_name
@@ -1031,86 +1041,144 @@ async fn load_dashboard_workbook_input(
         }
     }
 
-    for r in sql_orders {
-        let cat_code = if r.cat_code.trim().is_empty() {
-            "SIN_CATEGORIA".to_string()
+    let mut cursor: Option<(NaiveDate, DateTime<Utc>, Uuid)> = None;
+    loop {
+        check_export_not_cancelled_http(cancel_flag)?;
+        let mut batch_binds = dyn_binds.clone();
+        let keyset_clause = if let Some((c_start, c_created, c_id)) = cursor {
+            let p_d = batch_binds.push_date(c_start);
+            let p_t = batch_binds.push_timestamptz(c_created);
+            let p_id = batch_binds.push_uuid(c_id);
+            format!(
+                "AND (COALESCE(wo.origin_registered_at::date, wo.order_date, wo.created_at::date), wo.created_at, wo.id) < ({p_d}::date, {p_t}::timestamptz, {p_id}::uuid)"
+            )
         } else {
-            r.cat_code.trim().to_uppercase()
+            String::new()
         };
-        active_cat_codes.insert(cat_code.clone());
-        let ot_clean = r.order_type.trim().to_string();
-        let unified_clean = raw_to_unified_upper
-            .get(&ot_clean.to_uppercase())
-            .cloned()
-            .unwrap_or_else(|| ot_clean.clone());
-        order_type_map
-            .entry(ot_clean.clone())
-            .or_insert_with(|| (unified_clean.clone(), cat_code.clone()));
+        let limit_ph = batch_binds.push_i64(DASHBOARD_ORDER_BATCH_SIZE);
+        let batch_sql = format!(
+            "{orders_sql_prefix} {keyset_clause} ORDER BY start_date DESC, wo.created_at DESC, wo.id DESC LIMIT {limit_ph}"
+        );
 
-        let colonia_clean = r
-            .colonia
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("SIN COLONIA")
-            .to_string();
+        let sql_batch: Vec<ExportWorkOrderSqlRow> = crate::db::apply_dyn_binds_as(
+            sqlx::query_as::<_, ExportWorkOrderSqlRow>(&batch_sql),
+            batch_binds.values(),
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("export_dashboard_excel orders batch", e))?;
 
-        let sector_name = if let Some(ds) = r
-            .direct_sector_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            ds.to_string()
-        } else if let Some(mapped) = col_sector_map.get(&colonia_clean.to_uppercase()) {
-            mapped.clone()
-        } else {
-            "SIN ZONA".to_string()
-        };
+        let batch_len = sql_batch.len();
+        if batch_len == 0 {
+            break;
+        }
+        if orders.len() + batch_len > MAX_DASHBOARD_EXPORT_ORDERS {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "El reporte excede el límite seguro de {} órdenes por archivo Excel. Filtra por mes, rango de fechas o base para descargarlo por partes.",
+                    MAX_DASHBOARD_EXPORT_ORDERS
+                ),
+            ));
+        }
 
-        let wait_days = (r.end_date - r.start_date).num_days().max(0);
-        order_colonia_by_id.insert(r.id, colonia_clean.clone());
+        cursor = sql_batch
+            .last()
+            .map(|r| (r.start_date, r.created_at, r.id));
 
-        orders.push(ExportOrderRecord {
-            customer_code: r.customer_code.trim().to_string(),
-            customer_name: r
-                .customer_name
+        orders.reserve(batch_len);
+        if can_view_warranties {
+            order_colonia_by_id.reserve(batch_len);
+        }
+
+        for r in sql_batch {
+            let cat_code = if r.cat_code.trim().is_empty() {
+                "SIN_CATEGORIA".to_string()
+            } else {
+                r.cat_code.trim().to_uppercase()
+            };
+            active_cat_codes.insert(cat_code.clone());
+            let ot_clean = r.order_type.trim().to_string();
+            let unified_clean = raw_to_unified_upper
+                .get(&ot_clean.to_uppercase())
+                .cloned()
+                .unwrap_or_else(|| ot_clean.clone());
+            order_type_map
+                .entry(ot_clean.clone())
+                .or_insert_with(|| (unified_clean.clone(), cat_code.clone()));
+
+            let colonia_clean = r
+                .colonia
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("Sin Nombre")
-                .to_string(),
-            sequential: r
-                .sequential
+                .unwrap_or("SIN COLONIA")
+                .to_string();
+
+            let sector_name = if let Some(ds) = r
+                .direct_sector_name
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("—")
-                .to_string(),
-            order_type: ot_clean,
-            unified_type: unified_clean,
-            cat_code,
-            status_bucket: r.status_bucket,
-            status_label: r.status_label,
-            base_name: r.base_name,
-            month_key: r.order_month_date.format("%Y-%m").to_string(),
-            start_date: r.start_date,
-            end_date: r.end_date,
-            wait_days,
-            colonia: colonia_clean,
-            sector_name,
-            address_detail: r
-                .address_detail
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("—")
-                .to_string(),
-            tech_id: r.tech_id,
-            tech_name: r.tech_name,
-            contractor_name: r.contractor_name,
-        });
+            {
+                ds.to_string()
+            } else if let Some(mapped) = col_sector_map.get(&colonia_clean.to_uppercase()) {
+                mapped.clone()
+            } else {
+                "SIN ZONA".to_string()
+            };
+
+            let wait_days = (r.end_date - r.start_date).num_days().max(0);
+            if can_view_warranties {
+                order_colonia_by_id.insert(r.id, colonia_clean.clone());
+            }
+
+            orders.push(ExportOrderRecord {
+                customer_code: r.customer_code.trim().to_string(),
+                customer_name: r
+                    .customer_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Sin Nombre")
+                    .to_string(),
+                sequential: r
+                    .sequential
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("—")
+                    .to_string(),
+                order_type: ot_clean,
+                unified_type: unified_clean,
+                cat_code,
+                status_bucket: r.status_bucket,
+                status_label: r.status_label,
+                base_name: r.base_name,
+                month_key: r.order_month_date.format("%Y-%m").to_string(),
+                start_date: r.start_date,
+                end_date: r.end_date,
+                wait_days,
+                colonia: colonia_clean,
+                sector_name,
+                address_detail: r
+                    .address_detail
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("—")
+                    .to_string(),
+                tech_id: r.tech_id,
+                tech_name: r.tech_name,
+                contractor_name: r.contractor_name,
+            });
+        }
+
+        if (batch_len as i64) < DASHBOARD_ORDER_BATCH_SIZE {
+            break;
+        }
     }
+    drop(col_sector_map);
 
     // Construir catálogo ordenado de categorías: todas las de operation_subcategories + SIN_CATEGORIA si tiene OTs
     let mut cat_codes_set: HashSet<String> = subcat_name_map.keys().cloned().collect();
@@ -1185,9 +1253,16 @@ async fn load_dashboard_workbook_input(
             limit: Some(500),
         };
 
-        let rec_resp =
-            compute_customer_recurrence_analytics(pool, auth_user, &rec_params, Some(5000))
-                .await?;
+        let rec_resp = compute_customer_recurrence_analytics_on_tx(
+            &mut tx,
+            auth_user,
+            &rec_params,
+            RecurrenceComputeMode::WarrantyAuditOnly {
+                max_audit_items: MAX_DASHBOARD_EXPORT_WARRANTIES,
+            },
+            Some(cancel_flag),
+        )
+        .await?;
 
         let prev_ids: Vec<Uuid> = rec_resp
             .warranty_audit
@@ -1196,9 +1271,9 @@ async fn load_dashboard_workbook_input(
             .filter_map(|it| it.previous_order_id)
             .collect();
 
-        let prev_map: HashMap<Uuid, PrevOrderLookupRow> = if prev_ids.is_empty() {
-            HashMap::new()
-        } else {
+        let mut prev_map: HashMap<Uuid, PrevOrderLookupRow> = HashMap::with_capacity(prev_ids.len());
+        for chunk in prev_ids.chunks(2_500) {
+            check_export_not_cancelled_http(cancel_flag)?;
             let prev_rows: Vec<PrevOrderLookupRow> = sqlx::query_as(
                 r#"
                 SELECT
@@ -1213,13 +1288,15 @@ async fn load_dashboard_workbook_input(
                 WHERE wo.id = ANY($1)
                 "#,
             )
-            .bind(&prev_ids)
+            .bind(chunk)
             .fetch_all(&mut *tx)
             .await
-            .unwrap_or_default();
+            .map_err(|e| crate::errors::db_err("export_dashboard_excel prev_orders lookup", e))?;
 
-            prev_rows.into_iter().map(|p| (p.id, p)).collect()
-        };
+            for p in prev_rows {
+                prev_map.insert(p.id, p);
+            }
+        }
 
         let lookup = ConsolidatedLookup::build(&order_types, &orders);
         for item in rec_resp.warranty_audit.items {
@@ -1231,6 +1308,7 @@ async fn load_dashboard_workbook_input(
                 &lookup,
             ));
         }
+        drop(prev_map);
 
         for ti in rec_resp.warranty_audit.tech_impacts {
             let total_imp = ti.confirmed_warranties + ti.hidden_warranties_deducted;
@@ -1249,8 +1327,12 @@ async fn load_dashboard_workbook_input(
             }
         }
     }
+    drop(order_colonia_by_id);
+    drop(raw_to_unified_upper);
 
-    tx.commit().await.ok();
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("export_dashboard_excel commit snapshot", e))?;
 
     let (period_label, filename_period_slug) = resolve_period_display(params);
     let bases_label = resolve_bases_display(params);
@@ -1463,7 +1545,16 @@ struct TechsSheetRef {
     rep_last_row: u32,
 }
 
+#[cfg(test)]
 fn render_dashboard_workbook(input: &DashboardWorkbookInput) -> Result<Vec<u8>, String> {
+    render_dashboard_workbook_owned(input.clone(), &AtomicBool::new(false))
+}
+
+fn render_dashboard_workbook_owned(
+    mut input: DashboardWorkbookInput,
+    cancel_flag: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    check_export_not_cancelled(cancel_flag)?;
     let mut workbook = Workbook::new();
     let styles = WorkbookStyles::new();
     let mut helper = WorkbookHelper::new();
@@ -1479,37 +1570,54 @@ fn render_dashboard_workbook(input: &DashboardWorkbookInput) -> Result<Vec<u8>, 
         dash_ws.set_active(true);
     }
 
-    let summary_ref = write_summary_sheet(&mut workbook, &mut helper, &styles, input)?;
+    check_export_not_cancelled(cancel_flag)?;
+    let summary_ref = write_summary_sheet(&mut workbook, &mut helper, &styles, &input)?;
 
     let mut cat_refs = Vec::with_capacity(input.categories.len());
     for cat in &input.categories {
+        check_export_not_cancelled(cancel_flag)?;
         cat_refs.push(write_category_sheet(
             &mut workbook,
             &mut helper,
             &styles,
-            input,
+            &input,
             cat,
             &consolidated,
+            cancel_flag,
         )?);
     }
 
-    write_canceled_sheet(&mut workbook, &mut helper, &styles, input, &consolidated)?;
+    check_export_not_cancelled(cancel_flag)?;
+    write_canceled_sheet(&mut workbook, &mut helper, &styles, &input, &consolidated)?;
 
+    check_export_not_cancelled(cancel_flag)?;
     let techs_ref = if input.can_view_techs {
         Some(write_technicians_sheet(
             &mut workbook,
             &mut helper,
             &styles,
-            input,
+            &input,
         )?)
     } else {
         None
     };
 
+    // Liberación progresiva de memoria: garantías e impactos ya fueron escritos en categorías y técnicos
+    input.warranties = Vec::new();
+    input.warranty_tech_impacts = Vec::new();
+
     if input.can_view_recurrence {
-        write_recurrence_sheet(&mut workbook, &mut helper, &styles, input)?;
+        check_export_not_cancelled(cancel_flag)?;
+        write_recurrence_sheet(
+            &mut workbook,
+            &mut helper,
+            &styles,
+            &input,
+            cancel_flag,
+        )?;
     }
 
+    check_export_not_cancelled(cancel_flag)?;
     let dash_ws = workbook
         .worksheet_from_index(0)
         .map_err(|e| format!("dash worksheet index: {e}"))?;
@@ -1517,12 +1625,26 @@ fn render_dashboard_workbook(input: &DashboardWorkbookInput) -> Result<Vec<u8>, 
         dash_ws,
         &mut helper,
         &styles,
-        input,
-        &summary_ref,
-        &cat_refs,
-        techs_ref.as_ref(),
+        &input,
+        DashboardSheetRefs {
+            summary: &summary_ref,
+            categories: &cat_refs,
+            techs: techs_ref.as_ref(),
+        },
+        cancel_flag,
     )?;
 
+    // Liberar todas las colecciones fuente antes de comprimir/serializar el libro XLSX en memoria
+    input.orders = Vec::new();
+    input.order_types = Vec::new();
+    input.categories = Vec::new();
+    input.contractors = Vec::new();
+    input.sectors_geo = Vec::new();
+    input.col_coords = HashMap::new();
+    drop(consolidated);
+    drop(cat_refs);
+
+    check_export_not_cancelled(cancel_flag)?;
     workbook
         .save_to_buffer()
         .map_err(|e| format!("excel save_to_buffer: {e}"))
@@ -1855,6 +1977,7 @@ struct OrderDetailTableSpec<'a> {
     empty_msg: &'a str,
     date_end_col_hdr: &'a str,
     days_col_hdr: &'a str,
+    cancel_flag: &'a AtomicBool,
 }
 
 fn write_order_detail_table(
@@ -1879,7 +2002,10 @@ fn write_order_detail_table(
         }
         cur += 1;
     } else {
-        for o in rows {
+        for (idx, o) in rows.iter().enumerate() {
+            if idx & 255 == 0 {
+                check_export_not_cancelled(spec.cancel_flag)?;
+            }
             let sys_list = consolidated.systems_for(&o.cat_code, &o.unified_type, &o.order_type);
             write_safe_text(
                 sheet,
@@ -2064,6 +2190,7 @@ fn write_category_sheet(
     input: &DashboardWorkbookInput,
     cat: &ExportCategoryInfo,
     consolidated: &ConsolidatedLookup,
+    cancel_flag: &AtomicBool,
 ) -> Result<CategorySheetRef, String> {
     let sheet_name = helper.unique_sheet_name(&cat.sheet_title);
     let sheet = workbook.add_worksheet();
@@ -2363,6 +2490,7 @@ fn write_category_sheet(
             empty_msg: "Sin órdenes ejecutadas con demora > 5 días en el período",
             date_end_col_hdr: "Fecha Finalización",
             days_col_hdr: "Días de Espera",
+            cancel_flag,
         },
         consolidated,
     )?;
@@ -2741,6 +2869,7 @@ fn write_category_sheet(
             empty_msg: "Sin órdenes anuladas en esta categoría",
             date_end_col_hdr: "Fecha Anulación / Cierre",
             days_col_hdr: "Días Transcurridos",
+            cancel_flag,
         },
         consolidated,
     )?;
@@ -3765,15 +3894,25 @@ fn quote_excel_sheet(name: &str) -> String {
     format!("'{}'", name.replace('\'', "''"))
 }
 
+struct DashboardSheetRefs<'a> {
+    summary: &'a SummarySheetRef,
+    categories: &'a [CategorySheetRef],
+    techs: Option<&'a TechsSheetRef>,
+}
+
 fn populate_dashboard_sheet(
     sheet: &mut Worksheet,
     helper: &mut WorkbookHelper,
     styles: &WorkbookStyles,
     input: &DashboardWorkbookInput,
-    summary_ref: &SummarySheetRef,
-    cat_refs: &[CategorySheetRef],
-    techs_ref: Option<&TechsSheetRef>,
+    refs: DashboardSheetRefs<'_>,
+    cancel_flag: &AtomicBool,
 ) -> Result<(), String> {
+    let DashboardSheetRefs {
+        summary: summary_ref,
+        categories: cat_refs,
+        techs: techs_ref,
+    } = refs;
     let _ = write_sheet_banner(
         sheet,
         styles,
@@ -4221,7 +4360,9 @@ fn populate_dashboard_sheet(
         })
     };
 
+    check_export_not_cancelled(cancel_flag)?;
     let inst_heat_png = build_cat_heatmap("INSTALACION", "MAPA DE CALOR — INSTALACIONES");
+    check_export_not_cancelled(cancel_flag)?;
     let rep_heat_png = build_cat_heatmap("REPARACION", "MAPA DE CALOR — REPARACIONES");
 
     if inst_heat_png.is_some() || rep_heat_png.is_some() {
@@ -4255,6 +4396,7 @@ fn write_recurrence_sheet(
     helper: &mut WorkbookHelper,
     styles: &WorkbookStyles,
     input: &DashboardWorkbookInput,
+    cancel_flag: &AtomicBool,
 ) -> Result<(), String> {
     let sheet_name = helper.unique_sheet_name("Reincidencias");
     let sheet = workbook.add_worksheet();
@@ -4474,7 +4616,10 @@ fn write_recurrence_sheet(
         }
         cur_d += 1;
     } else {
-        for rec in &qualifying {
+        for (rec_idx, rec) in qualifying.iter().enumerate() {
+            if rec_idx & 255 == 0 {
+                check_export_not_cancelled(cancel_flag)?;
+            }
             let cnt = rec.orders.len() as f64;
             for o in &rec.orders {
                 let cat_lbl = cat_name_map
@@ -5165,6 +5310,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: serde_json::json!({ "can_view_dashboard": true }),
+            resolved_flags: None,
         };
         assert!(require_perm(&low_rank_user, "can_view_dashboard", "denied").is_ok());
         assert!(require_perm(&low_rank_user, "can_export_dashboard_excel", "denied").is_err());
@@ -5501,6 +5647,7 @@ mod tests {
                     "can_view_dashboard_recurrence": true,
                     "can_view_dashboard_warranties": true
                 }),
+                resolved_flags: None,
             };
 
             let q_params = DashboardQueryParams {
@@ -5708,5 +5855,418 @@ mod tests {
             .await;
 
         setup_and_assert.expect("export excel integration test failed");
+    }
+
+    #[tokio::test]
+    async fn wave7_blk3_excel_pool_batching_semaphore_and_cancel_guarantees() {
+        dotenvy::dotenv().ok();
+        let url = std::env::var("TEST_DATABASE_URL")
+            .or_else(|_| std::env::var("DATABASE_URL"))
+            .expect("TEST_DATABASE_URL or DATABASE_URL must be set");
+        let admin_pool = Arc::new(
+            sqlx::postgres::PgPoolOptions::new()
+                .max_connections(10)
+                .connect(&url)
+                .await
+                .expect("connect admin pool"),
+        );
+        crate::db::run_migrations(admin_pool.as_ref())
+            .await
+            .expect("migrations ok");
+
+        let tag = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+        let b_id = Uuid::new_v4();
+        let c_id = Uuid::new_v4();
+        let t_id = Uuid::new_v4();
+        let sec_id = Uuid::new_v4();
+        let b_code = format!("BNB{}", &tag[..4]);
+        let b_name = format!("Base Bench {}", tag);
+        let c_name = format!("Empresa Bench {}", tag);
+        let t_name = format!("Tech Bench {}", tag);
+        let col_name = format!("Colonia Bench {}", tag);
+        let ot_inst = format!("OT_BN_INST_{}", tag);
+        let ot_rep = format!("OT_BN_REP_{}", tag);
+        let ot_gar = format!("OT_BN_GAR_{}", tag);
+
+        let setup_res: Result<(), String> = async {
+            sqlx::query("INSERT INTO bases (id, code, name, is_active) VALUES ($1, $2, $3, TRUE)")
+                .bind(b_id).bind(&b_code).bind(&b_name)
+                .execute(admin_pool.as_ref()).await.map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO contractors (id, name, is_active, default_daily_limit, warranty_category_codes) VALUES ($1, $2, TRUE, 50, ARRAY['GARANTIA_DE_SERVICIOS']::text[])")
+                .bind(c_id).bind(&c_name)
+                .execute(admin_pool.as_ref()).await.map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO technicians (id, code, full_name, base_id, contractor_id, is_active) VALUES ($1, $2, $3, $4, $5, TRUE)")
+                .bind(t_id).bind(format!("BNT{}", &tag[..4])).bind(&t_name).bind(b_id).bind(c_id)
+                .execute(admin_pool.as_ref()).await.map_err(|e| e.to_string())?;
+            let poly_json = serde_json::json!({
+                "type": "Polygon",
+                "coordinates": [[[-88.06, 15.48], [-87.98, 15.48], [-87.98, 15.55], [-88.06, 15.55], [-88.06, 15.48]]]
+            });
+            sqlx::query("INSERT INTO sectors (id, name, code, base_id, is_active, polygon_geojson) VALUES ($1, $2, $3, $4, TRUE, $5)")
+                .bind(sec_id).bind(format!("SECTOR_BN_{}", tag)).bind(format!("SB{}", &tag[..4])).bind(b_id).bind(&poly_json)
+                .execute(admin_pool.as_ref()).await.map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO jireh_colonia_sectors (colonia_name, sector_id) VALUES ($1, $2)")
+                .bind(&col_name).bind(sec_id)
+                .execute(admin_pool.as_ref()).await.map_err(|e| e.to_string())?;
+            sqlx::query("INSERT INTO colonia_locations (colonia_name, base_id, latitude, longitude, source) VALUES ($1, $2, 15.512, -88.021, 'MANUAL')")
+                .bind(&col_name).bind(b_id)
+                .execute(admin_pool.as_ref()).await.map_err(|e| e.to_string())?;
+            sqlx::query(
+                "INSERT INTO order_type_configs (name, is_ense_applicable, operation_category, unified_type_name) VALUES \
+                 ($1, TRUE, 'INSTALACION', 'Instalación GPON'), \
+                 ($2, TRUE, 'REPARACION', 'Sin Internet'), \
+                 ($3, TRUE, 'GARANTIA_DE_SERVICIOS', 'Garantía Servicio')"
+            )
+            .bind(&ot_inst).bind(&ot_rep).bind(&ot_gar)
+            .execute(admin_pool.as_ref()).await.map_err(|e| e.to_string())?;
+
+            // 3,200 órdenes sintéticas (incluyendo 2,700 ABIERTA programadas para comprobar eliminación del LIMIT 2500)
+            sqlx::query(
+                r#"
+                INSERT INTO work_orders (
+                    id, customer_code, customer_name, sequential, order_type,
+                    resolved_category, resolved_tab, jireh_official_status, base_id, colonia, address_detail,
+                    order_date, origin_registered_at, scheduled_date, jireh_completed_at, jireh_official_tech,
+                    scheduled_technician_id, resolved_jireh_tech_id, is_excluded_from_ense, created_at, updated_at
+                )
+                SELECT
+                    gen_random_uuid(),
+                    CASE WHEN g <= 500 THEN 'BNC_' || $1 || '_' || ((g - 1) % 250 + 1)::text
+                         ELSE 'BNC_' || $1 || '_' || (250 + g)::text END,
+                    'Cliente Bench ' || g::text,
+                    'BN' || $1 || LPAD(g::text, 5, '0'),
+                    CASE WHEN g % 10 = 0 THEN $4
+                         WHEN g % 3 = 0 THEN $3
+                         ELSE $2 END,
+                    CASE WHEN g % 10 = 0 THEN 'GARANTIA_DE_SERVICIOS'
+                         WHEN g % 3 = 0 THEN 'REPARACION'
+                         ELSE 'INSTALACION' END,
+                    CASE WHEN g <= 2700 THEN 'ABIERTA'
+                         WHEN g <= 3050 THEN 'EJECUTADA'
+                         ELSE 'ANULADA' END,
+                    CASE WHEN g <= 2700 THEN 'Pendiente'
+                         WHEN g <= 3050 THEN 'Terminado'
+                         ELSE 'Anulada' END,
+                    $5,
+                    $6,
+                    'Calle Bench #' || g::text,
+                    DATE '2026-11-01' + ((g % 25) * INTERVAL '1 day'),
+                    (DATE '2026-11-01' + ((g % 25) * INTERVAL '1 day'))::timestamptz + INTERVAL '9 hours',
+                    CASE WHEN g <= 2700 THEN DATE '2026-11-28' ELSE NULL END,
+                    CASE WHEN g > 2700 THEN (DATE '2026-11-01' + (((g % 25) + (g % 7)) * INTERVAL '1 day'))::timestamptz + INTERVAL '16 hours' ELSE NULL END,
+                    NULL,
+                    $7,
+                    $7,
+                    FALSE,
+                    (DATE '2026-11-01' + ((g % 25) * INTERVAL '1 day'))::timestamptz + ((g % 600) * INTERVAL '1 second'),
+                    NOW()
+                FROM generate_series(1, 3200) AS g
+                "#,
+            )
+            .bind(&tag)
+            .bind(&ot_inst)
+            .bind(&ot_rep)
+            .bind(&ot_gar)
+            .bind(b_id)
+            .bind(&col_name)
+            .bind(t_id)
+            .execute(admin_pool.as_ref())
+            .await
+            .map_err(|e| format!("insert bench wos: {e}"))?;
+
+            let user = AuthenticatedUser {
+                session_id: Uuid::new_v4(),
+                user_id: Uuid::new_v4(),
+                username: "bench_ger".to_string(),
+                full_name: "Bench Gerente".to_string(),
+                role_id: Uuid::new_v4(),
+                role_code: "GERENTE".to_string(),
+                role_name: "Gerente".to_string(),
+                department: "GERENCIA".to_string(),
+                hierarchy_rank: 90,
+                can_view_security_module: true,
+                can_manage_roles: true,
+                can_manage_users: true,
+                can_assign_bases: true,
+                all_bases: false,
+                allowed_base_ids: vec![b_id],
+                all_systems: true,
+                allowed_system_ids: vec![],
+                allowed_system_codes: vec![],
+                must_change_password: false,
+                permissions: serde_json::json!({
+                    "can_view_dashboard": true,
+                    "can_export_dashboard_excel": true,
+                    "can_view_dashboard_technicians": true,
+                    "can_view_dashboard_recurrence": true,
+                    "can_view_dashboard_warranties": true,
+                    "can_view_field_visibility": true,
+                    "can_export_field_visibility": true
+                }),
+                resolved_flags: None,
+            };
+            let mk_params = || DashboardQueryParams {
+                base: None,
+                bases: Some(b_name.clone()),
+                base_mode: Some("include".to_string()),
+                limit: None,
+                category: None,
+                date_from: None,
+                date_to: None,
+                month: Some("2026-11".to_string()),
+            };
+
+            println!(
+                "AFTER_STRUCT_SIZES ExportWorkOrderSqlRow={}B ExportOrderRecord={}B ExportWarrantyRecord={}B",
+                std::mem::size_of::<ExportWorkOrderSqlRow>(),
+                std::mem::size_of::<ExportOrderRecord>(),
+                std::mem::size_of::<ExportWarrantyRecord>(),
+            );
+
+            // 1) Pool con 1 sola conexión: ANTES fallaba con 503; AHORA debe completar 200 OK
+            //    tanto Dashboard Excel (incl. Reincidencia/Garantías) como Visibilidad en Campo.
+            let pool_1 = Arc::new(
+                sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(1)
+                    .acquire_timeout(std::time::Duration::from_millis(1200))
+                    .connect(&url)
+                    .await
+                    .expect("connect pool_1"),
+            );
+            let t1 = std::time::Instant::now();
+            let res_1 = export_dashboard_excel(
+                State(Some(pool_1.clone())),
+                Extension(user.clone()),
+                Query(mk_params()),
+            )
+            .await
+            .expect("export_dashboard_excel MUST succeed with max_connections = 1");
+            assert_eq!(res_1.status(), StatusCode::OK);
+            let xlsx_1_bytes = axum::body::to_bytes(res_1.into_body(), 20 * 1024 * 1024)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!(
+                "AFTER_MAX_CONN_1 status=OK(200) elapsed_ms={} xlsx_bytes={}",
+                t1.elapsed().as_millis(),
+                xlsx_1_bytes.len()
+            );
+
+            // Verificar exactitud de números y fórmulas en Resumen del libro generado con max_connections = 1
+            let mut wb1: calamine::Xlsx<_> = calamine::open_workbook_from_rs(
+                Cursor::new(xlsx_1_bytes.as_ref()),
+            )
+            .map_err(|e: calamine::XlsxError| e.to_string())?;
+            let sum_range = calamine::Reader::worksheet_range(&mut wb1, "Resumen")
+                .map_err(|e| e.to_string())?;
+            let sum_formulas = calamine::Reader::worksheet_formula(&mut wb1, "Resumen")
+                .map_err(|e| e.to_string())?;
+            let mut found_total_3200 = false;
+            for r in sum_range.rows() {
+                let c0 = cell_as_text(r.first());
+                let c2 = cell_as_text(r.get(2));
+                let c3 = cell_as_text(r.get(3));
+                let c4 = cell_as_text(r.get(4));
+                if c0 == "Total Consolidado" && c2 == "2700" && c3 == "350" && c4 == "150" {
+                    found_total_3200 = true;
+                    break;
+                }
+            }
+            let has_sum_formula = sum_formulas
+                .rows()
+                .any(|fr| fr.iter().any(|f| f.contains("SUM(") || f.contains('+')));
+            if !found_total_3200 || !has_sum_formula {
+                return Err(format!(
+                    "expected exact batch-aggregated KPIs (2700/350/150) and formulas in Resumen: found={found_total_3200} formulas={has_sum_formula}"
+                ));
+            }
+
+            // Visibilidad en Campo con max_connections = 1 y 2,700 filas (sin LIMIT 2500 silencioso)
+            let fv_params = crate::models::FieldVisibilityQueryParams {
+                bases: Some(b_name.clone()),
+                base_mode: Some("include".to_string()),
+                ..Default::default()
+            };
+            let t_fv = std::time::Instant::now();
+            let fv_resp = crate::routes::orders::export_field_visibility_excel(
+                State(Some(pool_1.clone())),
+                Extension(user.clone()),
+                Query(fv_params),
+            )
+            .await
+            .map_err(|(_, m)| m)?;
+            let fv_bytes = axum::body::to_bytes(fv_resp.into_body(), 20 * 1024 * 1024)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut fv_wb: calamine::Xlsx<_> = calamine::open_workbook_from_rs(
+                Cursor::new(fv_bytes.as_ref()),
+            )
+            .map_err(|e: calamine::XlsxError| e.to_string())?;
+            let detail_range = calamine::Reader::worksheet_range(&mut fv_wb, "Asignaciones en Campo")
+                .map_err(|e| e.to_string())?;
+            let mut data_rows = 0usize;
+            for r in detail_range.rows() {
+                for c in r {
+                    if cell_as_text(Some(c)).starts_with(&format!("BNC_{}_", tag)) {
+                        data_rows += 1;
+                        break;
+                    }
+                }
+            }
+            println!(
+                "AFTER_FIELD_VIS_2700_ORDERS exported_detail_rows={} elapsed_ms={} xlsx_bytes={}",
+                data_rows,
+                t_fv.elapsed().as_millis(),
+                fv_bytes.len()
+            );
+            if data_rows != 2700 {
+                return Err(format!(
+                    "Field Visibility Excel must export all 2700 matching rows without LIMIT 2500, got {data_rows}"
+                ));
+            }
+            pool_1.close().await;
+
+            // 2) Tiempos desglosados en pool normal + consumo de input por valor
+            let pool_20 = Arc::new(
+                sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(20)
+                    .connect(&url)
+                    .await
+                    .expect("connect pool_20"),
+            );
+            let cancel_none = AtomicBool::new(false);
+            let t_load = std::time::Instant::now();
+            let loaded_input = load_dashboard_workbook_input(
+                pool_20.as_ref(),
+                &user,
+                &mk_params(),
+                &cancel_none,
+            )
+            .await
+            .map_err(|(_, m)| m)?;
+            let load_ms = t_load.elapsed().as_millis();
+            let ord_len = loaded_input.orders.len();
+            let war_len = loaded_input.warranties.len();
+            let sec_len = loaded_input.sectors_geo.len();
+            assert_eq!(ord_len, 3200);
+            let t_render = std::time::Instant::now();
+            let rendered = render_dashboard_workbook_owned(loaded_input, &cancel_none)?;
+            let render_ms = t_render.elapsed().as_millis();
+            println!(
+                "AFTER_SINGLE orders={} warranties={} sectors={} load_ms={} render_ms={} total_ms={} xlsx_bytes={}",
+                ord_len,
+                war_len,
+                sec_len,
+                load_ms,
+                render_ms,
+                load_ms + render_ms,
+                rendered.len()
+            );
+            drop(rendered);
+            pool_20.close().await;
+
+            // 3) 6 exportaciones simultáneas en pool restringido (max_connections = 4):
+            //    ANTES fallaban 3/6 con 503; AHORA semáforo (3) + 1 conexión/export -> 6/6 OK
+            let pool_4 = Arc::new(
+                sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(4)
+                    .acquire_timeout(std::time::Duration::from_secs(3))
+                    .connect(&url)
+                    .await
+                    .expect("connect pool_4"),
+            );
+            let t_conc = std::time::Instant::now();
+            let mut handles = Vec::new();
+            for _ in 0..6 {
+                let p = pool_4.clone();
+                let u = user.clone();
+                let qp = mk_params();
+                handles.push(tokio::spawn(async move {
+                    let s = std::time::Instant::now();
+                    let r = export_dashboard_excel(State(Some(p)), Extension(u), Query(qp)).await;
+                    (r.map(|resp| resp.status()), s.elapsed().as_millis())
+                }));
+            }
+            let mut ok_cnt = 0usize;
+            let mut err_cnt = 0usize;
+            let mut max_lat = 0u128;
+            for h in handles {
+                match h.await.unwrap() {
+                    (Ok(_), ms) => {
+                        ok_cnt += 1;
+                        max_lat = max_lat.max(ms);
+                    }
+                    (Err((st, msg)), ms) => {
+                        err_cnt += 1;
+                        max_lat = max_lat.max(ms);
+                        println!("AFTER_CONC_ERR status={} ms={} msg={}", st, ms, msg);
+                    }
+                }
+            }
+            println!(
+                "AFTER_6_CONCURRENT_MAX_CONN_4 ok={} err={} wall_ms={} max_req_ms={}",
+                ok_cnt,
+                err_cnt,
+                t_conc.elapsed().as_millis(),
+                max_lat
+            );
+            assert_eq!(ok_cnt, 6, "all 6 concurrent exports must succeed without pool exhaustion");
+            assert_eq!(err_cnt, 0);
+
+            // 4) Saturación explícita del semáforo -> HTTP 429 comprensible (sin bloquear ni tumbar pool)
+            let held = DASHBOARD_EXCEL_EXPORT_SEMAPHORE
+                .clone()
+                .acquire_many_owned(DASHBOARD_EXPORT_MAX_PERMITS as u32)
+                .await
+                .expect("acquire all dashboard export permits");
+            let rejected = export_dashboard_excel_with_semaphore(
+                Some(pool_4.clone()),
+                user.clone(),
+                mk_params(),
+                &DASHBOARD_EXCEL_EXPORT_SEMAPHORE,
+                std::time::Duration::from_millis(60),
+            )
+            .await;
+            drop(held);
+            let (rej_status, rej_msg) = rejected.expect_err("saturated semaphore must return 429");
+            assert_eq!(rej_status, StatusCode::TOO_MANY_REQUESTS);
+            assert!(rej_msg.contains("demasiadas exportaciones"));
+
+            // 5) Cancelación segura ante interrupción de cliente (Drop de ExportCancelGuard)
+            let (guard, cancel_flag) = ExportCancelGuard::new();
+            assert!(!cancel_flag.load(std::sync::atomic::Ordering::Acquire));
+            drop(guard);
+            assert!(cancel_flag.load(std::sync::atomic::Ordering::Acquire));
+            let cancelled_load = load_dashboard_workbook_input(
+                pool_4.as_ref(),
+                &user,
+                &mk_params(),
+                &cancel_flag,
+            )
+            .await;
+            assert_eq!(cancelled_load.err().map(|(s, _)| s), Some(StatusCode::REQUEST_TIMEOUT));
+
+            pool_4.close().await;
+            Ok(())
+        }
+        .await;
+
+        let _ = sqlx::query("DELETE FROM work_orders WHERE base_id = $1")
+            .bind(b_id).execute(admin_pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM colonia_locations WHERE colonia_name = $1")
+            .bind(&col_name).execute(admin_pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM jireh_colonia_sectors WHERE colonia_name = $1")
+            .bind(&col_name).execute(admin_pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM order_type_configs WHERE name IN ($1, $2, $3)")
+            .bind(&ot_inst).bind(&ot_rep).bind(&ot_gar).execute(admin_pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM sectors WHERE id = $1")
+            .bind(sec_id).execute(admin_pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM technicians WHERE id = $1")
+            .bind(t_id).execute(admin_pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM contractors WHERE id = $1")
+            .bind(c_id).execute(admin_pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM bases WHERE id = $1")
+            .bind(b_id).execute(admin_pool.as_ref()).await;
+
+        setup_res.expect("wave7_blk3_excel_pool_batching_semaphore_and_cancel_guarantees failed");
     }
 }

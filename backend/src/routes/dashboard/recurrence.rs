@@ -7,9 +7,10 @@ use axum::{
 use chrono::{NaiveDate, Utc};
 use sqlx::PgPool;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{atomic::AtomicBool, Arc};
 use uuid::Uuid;
 use crate::auth::{require_any_perm, AuthenticatedUser};
+use crate::services::export_security::check_export_not_cancelled_http;
 use crate::models::{
     DashboardCustomerRecurrenceQueryParams, DashboardCustomerRecurrenceResponse,
     RecurrenceCategoryOption, RecurrenceCustomerGroup, RecurrenceOrderBrief,
@@ -68,7 +69,7 @@ impl<T: Ord> BoundedTopK<T> {
     pub(super) fn new(limit: usize) -> Self {
         Self {
             limit,
-            heap: std::collections::BinaryHeap::with_capacity(limit.saturating_add(1)),
+            heap: std::collections::BinaryHeap::with_capacity(limit.min(512).saturating_add(1)),
         }
     }
 
@@ -1286,20 +1287,22 @@ pub async fn get_dashboard_customer_recurrence(
         .map(Json)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RecurrenceComputeMode {
+    Standard {
+        audit_limit_override: Option<usize>,
+    },
+    WarrantyAuditOnly {
+        max_audit_items: usize,
+    },
+}
+
 pub(super) async fn compute_customer_recurrence_analytics(
     pool: &PgPool,
     auth_user: &AuthenticatedUser,
     params: &DashboardCustomerRecurrenceQueryParams,
     audit_limit_override: Option<usize>,
 ) -> Result<DashboardCustomerRecurrenceResponse, (StatusCode, String)> {
-    const EARLY_WINDOW_DAYS: i64 = 2;
-
-    let (period_start, period_end) = resolve_optional_period_bounds(
-        params.date_from.as_deref(),
-        params.date_to.as_deref(),
-        params.month.as_deref(),
-    );
-
     // Ejecutar toda lectura (catálogos, Fase 1 y Fase 2) bajo un único snapshot MVCC REPEATABLE READ READ ONLY
     // para evitar inconsistencias entre selección e hidratación ante ediciones/eliminaciones concurrentes.
     let mut tx = pool
@@ -1311,7 +1314,41 @@ pub(super) async fn compute_customer_recurrence_analytics(
         .await
         .map_err(|e| crate::errors::db_err("get_customer_recurrence_analytics isolation", e))?;
 
-    let warranty_cfg = match crate::routes::settings::load_warranty_rules_config_readonly(&mut tx).await {
+    let resp = compute_customer_recurrence_analytics_on_tx(
+        &mut tx,
+        auth_user,
+        params,
+        RecurrenceComputeMode::Standard {
+            audit_limit_override,
+        },
+        None,
+    )
+    .await?;
+
+    let _ = tx.commit().await;
+    Ok(resp)
+}
+
+pub(super) async fn compute_customer_recurrence_analytics_on_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    auth_user: &AuthenticatedUser,
+    params: &DashboardCustomerRecurrenceQueryParams,
+    mode: RecurrenceComputeMode,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<DashboardCustomerRecurrenceResponse, (StatusCode, String)> {
+    const EARLY_WINDOW_DAYS: i64 = 2;
+
+    if let Some(flag) = cancel_flag {
+        check_export_not_cancelled_http(flag)?;
+    }
+
+    let (period_start, period_end) = resolve_optional_period_bounds(
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+        params.month.as_deref(),
+    );
+
+    let warranty_cfg = match crate::routes::settings::load_warranty_rules_config_readonly(tx).await {
         Ok(cfg) => cfg,
         Err(_) => crate::models::WarrantyRulesConfigResponse {
             policy: WarrantyPolicySettings {
@@ -1335,7 +1372,7 @@ pub(super) async fn compute_customer_recurrence_analytics(
     let cat_rows: Vec<RecurrenceCatRow> = sqlx::query_as(
         "SELECT code, name, color FROM operation_subcategories ORDER BY name ASC",
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
     .unwrap_or_default();
 
@@ -1344,7 +1381,7 @@ pub(super) async fn compute_customer_recurrence_analytics(
         cat_meta.insert(cr.code.trim().to_uppercase(), (cr.name, cr.color));
     }
     let mut cat_catalog = CompactCatCatalog::new(cat_meta);
-    let mut actor_catalog = CompactActorCatalog::load(&mut tx, &mut cat_catalog).await?;
+    let mut actor_catalog = CompactActorCatalog::load(tx, &mut cat_catalog).await?;
 
     let mut tab_interner = CompactInterner::new(&[
         "ABIERTA",
@@ -1571,9 +1608,13 @@ pub(super) async fn compute_customer_recurrence_analytics(
         sqlx::query_as(&query_str),
         rec_binds.values(),
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| crate::errors::db_err("get_customer_recurrence_analytics orders", e))?;
+
+    if let Some(flag) = cancel_flag {
+        check_export_not_cancelled_http(flag)?;
+    }
 
     let mut actor_acc_map: HashMap<CompactActorGroupKey, CompactActorAcc> =
         HashMap::new();
@@ -1828,7 +1869,7 @@ pub(super) async fn compute_customer_recurrence_analytics(
             sqlx::query_as(&actor_query_str),
             actor_binds.values(),
         )
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await
         .map_err(|e| crate::errors::db_err("get_customer_recurrence_analytics actors", e))?;
 
@@ -1941,10 +1982,18 @@ pub(super) async fn compute_customer_recurrence_analytics(
     let mut hidden_suspects_count: i64 = 0;
     let mut hidden_dismissed_count: i64 = 0;
 
-    let audit_limit = audit_limit_override.unwrap_or(limit);
-    let mut trans_heap = BoundedTopK::<TransitionWinner>::new(limit);
-    let mut cust_heap = BoundedTopK::<CustomerWinner>::new(limit);
-    let mut case_heap = BoundedTopK::<CaseWinner>::new(limit);
+    let (topk_limit, audit_limit, warranty_only_cap): (usize, usize, Option<usize>) = match mode {
+        RecurrenceComputeMode::Standard { audit_limit_override } => {
+            (limit, audit_limit_override.unwrap_or(limit), None)
+        }
+        RecurrenceComputeMode::WarrantyAuditOnly { max_audit_items } => {
+            (0, max_audit_items, Some(max_audit_items))
+        }
+    };
+    let mut matched_audit_items_count: usize = 0;
+    let mut trans_heap = BoundedTopK::<TransitionWinner>::new(topk_limit);
+    let mut cust_heap = BoundedTopK::<CustomerWinner>::new(topk_limit);
+    let mut case_heap = BoundedTopK::<CaseWinner>::new(topk_limit);
     let mut audit_heap = BoundedTopK::<AuditItemWinner>::new(audit_limit);
 
     // Reusable per-customer scratch buffers
@@ -1958,6 +2007,11 @@ pub(super) async fn compute_customer_recurrence_analytics(
     let mut categories_seq: Vec<String> = Vec::new();
 
     for (cust_idx_usize, (norm_code, cust_rows)) in cust_buckets.iter_mut().enumerate() {
+        if cust_idx_usize & 255 == 0
+            && let Some(flag) = cancel_flag
+        {
+            check_export_not_cancelled_http(flag)?;
+        }
         let has_in_period = cust_rows.iter().any(|r| r.in_selected_period);
         if !has_in_period {
             continue;
@@ -2254,6 +2308,19 @@ pub(super) async fn compute_customer_recurrence_analytics(
                         4u8
                     };
 
+                    matched_audit_items_count += 1;
+                    if let Some(max_cap) = warranty_only_cap
+                        && matched_audit_items_count > max_cap
+                    {
+                        return Err((
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            format!(
+                                "El reporte de garantías excede el límite seguro de {} registros por archivo Excel. Acota el período o filtra por base para exportarlo.",
+                                max_cap
+                            ),
+                        ));
+                    }
+
                     audit_heap.push(AuditItemWinner {
                         cust_idx,
                         cust_code: cust_code.clone(),
@@ -2496,9 +2563,12 @@ pub(super) async fn compute_customer_recurrence_analytics(
         winner_cust_set.insert(w.cust_idx);
     }
 
+    if let Some(flag) = cancel_flag {
+        check_export_not_cancelled_http(flag)?;
+    }
+
     let (hydrated_map, winner_cust_names) =
-        hydrate_winning_orders_map(&mut tx, &cust_buckets, &winner_cust_set).await?;
-    let _ = tx.commit().await;
+        hydrate_winning_orders_map(tx, &cust_buckets, &winner_cust_set).await?;
 
     let transitions_out: Vec<RecurrenceTransitionPair> = trans_winners
         .into_iter()

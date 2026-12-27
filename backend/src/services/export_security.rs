@@ -1,4 +1,110 @@
+use axum::http::StatusCode;
+use rust_xlsxwriter::{Format, Worksheet};
 use std::borrow::Cow;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// Prefijo interno para distinguir cancelaciones por desconexión del cliente de errores reales.
+pub const EXCEL_CANCEL_ERR_PREFIX: &str = "ORDEXA_EXPORT_CANCELLED";
+
+/// Guardia RAII que marca automáticamente la bandera de cancelación si la petición HTTP
+/// asociada se interrumpe (cliente desconectado / timeout) antes de finalizar el renderizado.
+pub struct ExportCancelGuard {
+    flag: Arc<AtomicBool>,
+    completed: bool,
+}
+
+impl ExportCancelGuard {
+    pub fn new() -> (Self, Arc<AtomicBool>) {
+        let flag = Arc::new(AtomicBool::new(false));
+        (
+            Self {
+                flag: flag.clone(),
+                completed: false,
+            },
+            flag,
+        )
+    }
+
+    pub fn mark_completed(&mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for ExportCancelGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.flag.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// Adquiere un permiso acotado del semáforo de exportación con tiempo de espera controlado,
+/// rechazando explícitamente sobrecargas con HTTP 429 en lugar de saturar CPU, RAM o el pool PostgreSQL.
+pub async fn acquire_export_permit(
+    semaphore: &'static Arc<Semaphore>,
+    max_wait: Duration,
+    module_label: &str,
+) -> Result<OwnedSemaphorePermit, (StatusCode, String)> {
+    match tokio::time::timeout(max_wait, semaphore.clone().acquire_owned()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) | Err(_) => Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "Hay demasiadas exportaciones Excel de {module_label} en curso en este momento. Espera unos segundos e intenta de nuevo."
+            ),
+        )),
+    }
+}
+
+/// Verifica de forma ligera si la tarea de exportación fue cancelada en hilo bloqueante.
+#[inline]
+pub fn check_export_not_cancelled(flag: &AtomicBool) -> Result<(), String> {
+    if flag.load(Ordering::Acquire) {
+        Err(format!("{EXCEL_CANCEL_ERR_PREFIX}: exportación cancelada por el cliente."))
+    } else {
+        Ok(())
+    }
+}
+
+/// Verifica cancelación en fase async devolviendo error HTTP semántico.
+#[inline]
+pub fn check_export_not_cancelled_http(flag: &AtomicBool) -> Result<(), (StatusCode, String)> {
+    if flag.load(Ordering::Acquire) {
+        Err((
+            StatusCode::REQUEST_TIMEOUT,
+            "La exportación Excel fue cancelada antes de completarse.".to_string(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Normaliza el resultado de `tokio::task::spawn_blocking` para exportaciones Excel.
+pub fn map_blocking_export_result(
+    join_res: Result<Result<Vec<u8>, String>, tokio::task::JoinError>,
+    failure_prefix: &str,
+) -> Result<Vec<u8>, (StatusCode, String)> {
+    match join_res {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(err)) if err.starts_with(EXCEL_CANCEL_ERR_PREFIX) => Err((
+            StatusCode::REQUEST_TIMEOUT,
+            "La exportación Excel fue cancelada al interrumpirse la solicitud.".to_string(),
+        )),
+        Ok(Err(err)) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("{failure_prefix}: {err}"),
+        )),
+        Err(join_err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Error interno al ejecutar hilo de exportación Excel: {join_err}"),
+        )),
+    }
+}
 
 /// Caracteres que Excel, LibreOffice Calc y Google Sheets pueden interpretar como inicio de fórmula
 /// o comando DDE si aparecen al principio de una celda (incluso precedidos por caracteres de control
@@ -75,6 +181,21 @@ pub fn escape_csv_cell(value: &str) -> String {
     } else {
         safe.into_owned()
     }
+}
+
+/// Sanitiza una celda de texto contra inyección de fórmulas y la escribe en una hoja XLSX.
+pub fn write_safe_excel_text(
+    sheet: &mut Worksheet,
+    row: u32,
+    col: u16,
+    val: &str,
+    fmt: &Format,
+) -> Result<(), String> {
+    let safe = sanitize_spreadsheet_cell(val);
+    sheet
+        .write_string_with_format(row, col, safe.as_ref(), fmt)
+        .map_err(|e| format!("excel write_string: {e}"))?;
+    Ok(())
 }
 
 /// Sanitiza una fila completa de celdas antes de serializar un reporte tabular.

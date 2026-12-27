@@ -304,6 +304,15 @@ pub struct WorkOrderLog {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OrderLogsSummaryResponse {
+    pub work_order_id: Uuid,
+    pub total_events: i64,
+    pub last_event_at: Option<DateTime<Utc>>,
+    pub last_action_type: Option<String>,
+    pub last_action_label: Option<String>,
+}
+
 
 #[derive(Debug, Deserialize)]
 pub struct AddLogRequest {

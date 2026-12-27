@@ -1037,6 +1037,14 @@ export interface WorkOrderLog {
   created_at: string;
 }
 
+export interface OrderLogsSummary {
+  work_order_id: string;
+  total_events: number;
+  last_event_at: string | null;
+  last_action_type: string | null;
+  last_action_label: string | null;
+}
+
 export type SystemLogModule =
   | 'ORDENES'
   | 'IMPORTACION'
@@ -1726,6 +1734,7 @@ export interface RolePermissions {
   can_view_dashboard_technicians?: boolean;
   can_view_dashboard_recurrence?: boolean;
   can_view_dashboard_warranties?: boolean;
+  can_manage_dashboard_warranties?: boolean;
   can_view_import: boolean;
   can_view_technicians_monitor: boolean;
   can_view_field_visibility?: boolean;
@@ -2020,6 +2029,10 @@ export interface BackupEntityCounts {
   priority_configs: number;
   warranty_scheme_rules: number;
   brand_logos: number;
+  checklist_audit_types?: number;
+  checklist_templates?: number;
+  checklist_categories?: number;
+  checklist_items?: number;
   roles: number;
   users: number;
   user_bases: number;
@@ -2031,6 +2044,11 @@ export interface BackupEntityCounts {
   outside_ense_requests: number;
   technician_route_history: number;
   technician_daily_assignments: number;
+  checklist_inspections?: number;
+  checklist_inspection_answers?: number;
+  checklist_inspection_assistants?: number;
+  checklist_attachments?: number;
+  checklist_inspection_logs?: number;
 }
 
 export interface BackupManifest {
@@ -2043,6 +2061,7 @@ export interface BackupManifest {
   includes_config_catalogs: boolean;
   includes_users_roles: boolean;
   includes_work_orders: boolean;
+  includes_checklists?: boolean;
   payload_sha256: string;
   assets_sha256: Record<string, string>;
   counts: BackupEntityCounts;
@@ -2054,6 +2073,10 @@ export interface BackupTargetCounts {
   technicians: number;
   sectors: number;
   users: number;
+  checklist_templates?: number;
+  checklist_inspections?: number;
+  existing_aux_orders_count?: number;
+  existing_aux_checklists_count?: number;
 }
 
 export interface BackupInspectResponse {
@@ -2071,7 +2094,9 @@ export interface BackupRestoreResponse {
   restored_config: boolean;
   restored_users: boolean;
   restored_orders: boolean;
+  restored_checklists?: boolean;
   replaced_existing_orders: boolean;
+  replaced_existing_checklists?: boolean;
   counts: BackupEntityCounts;
 }
 
@@ -2362,6 +2387,7 @@ export interface ChecklistInspectionSummary {
   na_count: number;
   attachments_count: number;
   general_notes: string | null;
+  version: number;
   created_at: string;
 }
 

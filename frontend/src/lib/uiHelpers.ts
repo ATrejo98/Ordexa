@@ -784,3 +784,52 @@ export function buildChecklistTechSelectItem(
     badges,
   };
 }
+
+export interface EffectiveOrdersWarrantyAccess {
+  canViewOrders: boolean;
+  canManageOrders: boolean;
+  canViewDashWarranties: boolean;
+  canManageDashWarranties: boolean;
+  canAuditWarranties: boolean;
+}
+
+export function resolveEffectiveOrdersAndWarrantyAccess(
+  permissions: Partial<Record<string, boolean>> | null | undefined,
+  hierarchyRank: number
+): EffectiveOrdersWarrantyAccess {
+  const raw = permissions || {};
+  const rv = typeof raw.can_view_orders === 'boolean' ? Boolean(raw.can_view_orders) : undefined;
+  const rm = typeof raw.can_manage_orders === 'boolean' ? Boolean(raw.can_manage_orders) : undefined;
+
+  const canViewOrders = rv === false ? false : rm === true ? true : (rv ?? true);
+  const canManageOrders = !canViewOrders
+    ? false
+    : rm !== undefined
+      ? rm
+      : rv === true
+        ? false
+        : true;
+
+  const dashDefault = hierarchyRank >= 50;
+  const canViewDashBase =
+    typeof raw.can_view_dashboard === 'boolean' ? Boolean(raw.can_view_dashboard) : dashDefault;
+  const canViewDashWarranties =
+    canViewDashBase &&
+    (typeof raw.can_view_dashboard_warranties === 'boolean'
+      ? Boolean(raw.can_view_dashboard_warranties)
+      : canViewDashBase);
+  const canManageDashWarranties =
+    canViewDashWarranties &&
+    (typeof raw.can_manage_dashboard_warranties === 'boolean'
+      ? Boolean(raw.can_manage_dashboard_warranties)
+      : dashDefault);
+  const canAuditWarranties = canManageOrders && canManageDashWarranties;
+
+  return {
+    canViewOrders,
+    canManageOrders,
+    canViewDashWarranties,
+    canManageDashWarranties,
+    canAuditWarranties,
+  };
+}

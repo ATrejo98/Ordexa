@@ -12,6 +12,7 @@
   import {
     generateFieldVisibilityPngFiles,
     generatePerCompanyPngFiles,
+    isPngGenerationAbortError,
     type GeneratedPngFile,
   } from '../fieldVisibilityPng';
   import {
@@ -56,6 +57,9 @@
   let copiedKey = $state<string | null>(null);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let activeAbortCtrl: AbortController | null = null;
+  let pngExportAbortCtrl: AbortController | null = null;
+  let excelExportAbortCtrl: AbortController | null = null;
+  const activeDownloadUrls = new Set<string>();
 
   const getOrderTypeBadgeStyle = (orderTypeName?: string | null) =>
     uiOrderTypeBadgeStyle(orderTypeName, catalogsStore.orderTypes, catalogsStore.subcategories, appSession.isDarkMode);
@@ -229,17 +233,39 @@
 
   function triggerBlobDownload(blob: Blob, filename: string) {
     const url = URL.createObjectURL(blob);
+    activeDownloadUrls.add(url);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+      activeDownloadUrls.delete(url);
+    }, 4000);
   }
 
-  async function triggerSequentialPngDownloads(files: GeneratedPngFile[]) {
+  function revokeAllPendingDownloadUrls() {
+    for (const url of activeDownloadUrls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+    activeDownloadUrls.clear();
+  }
+
+  async function triggerSequentialPngDownloads(
+    files: GeneratedPngFile[],
+    signal?: AbortSignal,
+    startGen?: number
+  ) {
     for (let i = 0; i < files.length; i++) {
+      if (signal?.aborted || (startGen !== undefined && appSession.sessionGeneration !== startGen)) {
+        return;
+      }
       triggerBlobDownload(files[i].blob, files[i].filename);
       if (i + 1 < files.length) {
         await new Promise((r) => setTimeout(r, 220));
@@ -248,7 +274,11 @@
   }
 
   async function handleDownloadPng() {
-    if (!appSession.canExportFieldVisibility || !data || sortedOrders.length === 0 || exportingPng) return;
+    if (!appSession.canExportFieldVisibility || !data || sortedOrders.length === 0 || exportingPng || exportingCompPngs) return;
+    if (pngExportAbortCtrl) pngExportAbortCtrl.abort('superseded');
+    const ctrl = new AbortController();
+    pngExportAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
     exportingPng = true;
     try {
       const files = await generateFieldVisibilityPngFiles({
@@ -262,8 +292,11 @@
         totalOrders: data.total_orders,
         totalTechnicians: data.total_technicians,
         totalCompanies: data.total_companies,
+        signal: ctrl.signal,
       });
-      await triggerSequentialPngDownloads(files);
+      if (ctrl.signal.aborted || appSession.sessionGeneration !== startGen) return;
+      await triggerSequentialPngDownloads(files, ctrl.signal, startGen);
+      if (ctrl.signal.aborted || appSession.sessionGeneration !== startGen) return;
       appSession.showNotification(
         files.length > 1
           ? `Se generaron ${files.length} imágenes PNG de Visibilidad en Campo.`
@@ -272,14 +305,23 @@
         'PNG Generado'
       );
     } catch (err: any) {
-      appSession.showNotification(err?.message || 'Error al generar la imagen PNG', 'error');
+      if (!isPngGenerationAbortError(err) && !ctrl.signal.aborted) {
+        appSession.showNotification(err?.message || 'Error al generar la imagen PNG', 'error');
+      }
     } finally {
-      exportingPng = false;
+      if (pngExportAbortCtrl === ctrl) {
+        pngExportAbortCtrl = null;
+        exportingPng = false;
+      }
     }
   }
 
   async function handleDownloadPngPerCompany() {
-    if (!appSession.canExportFieldVisibility || !data || sortedOrders.length === 0 || exportingCompPngs) return;
+    if (!appSession.canExportFieldVisibility || !data || sortedOrders.length === 0 || exportingCompPngs || exportingPng) return;
+    if (pngExportAbortCtrl) pngExportAbortCtrl.abort('superseded');
+    const ctrl = new AbortController();
+    pngExportAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
     exportingCompPngs = true;
     try {
       const files = await generatePerCompanyPngFiles({
@@ -293,28 +335,44 @@
         totalOrders: data.total_orders,
         totalTechnicians: data.total_technicians,
         totalCompanies: data.total_companies,
+        signal: ctrl.signal,
       });
-      await triggerSequentialPngDownloads(files);
+      if (ctrl.signal.aborted || appSession.sessionGeneration !== startGen) return;
+      await triggerSequentialPngDownloads(files, ctrl.signal, startGen);
+      if (ctrl.signal.aborted || appSession.sessionGeneration !== startGen) return;
       appSession.showNotification(
         `Se descargaron ${files.length} imagen(es) PNG organizadas por empresa y técnico.`,
         'success',
         'PNG por Empresa Listo'
       );
     } catch (err: any) {
-      appSession.showNotification(err?.message || 'Error al generar PNG por empresa', 'error');
+      if (!isPngGenerationAbortError(err) && !ctrl.signal.aborted) {
+        appSession.showNotification(err?.message || 'Error al generar PNG por empresa', 'error');
+      }
     } finally {
-      exportingCompPngs = false;
+      if (pngExportAbortCtrl === ctrl) {
+        pngExportAbortCtrl = null;
+        exportingCompPngs = false;
+      }
     }
   }
 
   async function handleDownloadExcel() {
     if (!appSession.canExportFieldVisibility || exportingExcel) return;
+    if (excelExportAbortCtrl) excelExportAbortCtrl.abort('superseded');
+    const ctrl = new AbortController();
+    excelExportAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
     exportingExcel = true;
     try {
-      const { blob, filename } = await exportFieldVisibilityExcelFile({
-        ...buildParams(),
-        tzOffsetMinutes: -new Date().getTimezoneOffset(),
-      });
+      const { blob, filename } = await exportFieldVisibilityExcelFile(
+        {
+          ...buildParams(),
+          tzOffsetMinutes: -new Date().getTimezoneOffset(),
+        },
+        { signal: ctrl.signal }
+      );
+      if (ctrl.signal.aborted || appSession.sessionGeneration !== startGen) return;
       triggerBlobDownload(blob, filename);
       appSession.showNotification(
         `Archivo Excel "${filename}" generado con el detalle plano y resumen por empresa.`,
@@ -322,11 +380,14 @@
         'Excel Descargado'
       );
     } catch (err: any) {
-      if (!isIgnorableSessionOrAbortError(err)) {
+      if (!isIgnorableSessionOrAbortError(err) && appSession.sessionGeneration === startGen) {
         appSession.showNotification(err?.message || 'No se pudo exportar Excel', 'error');
       }
     } finally {
-      exportingExcel = false;
+      if (excelExportAbortCtrl === ctrl) {
+        excelExportAbortCtrl = null;
+        exportingExcel = false;
+      }
     }
   }
 
@@ -344,6 +405,34 @@
     }
   }
 
+  let lastSeenSessionGen = appSession.sessionGeneration;
+
+  $effect(() => {
+    const gen = appSession.sessionGeneration;
+    if (gen !== lastSeenSessionGen) {
+      lastSeenSessionGen = gen;
+      if (activeAbortCtrl) activeAbortCtrl.abort('session_reset');
+      if (pngExportAbortCtrl) pngExportAbortCtrl.abort('session_reset');
+      if (excelExportAbortCtrl) excelExportAbortCtrl.abort('session_reset');
+      revokeAllPendingDownloadUrls();
+      exportingPng = false;
+      exportingCompPngs = false;
+      exportingExcel = false;
+      data = null;
+      errorText = null;
+      datePreset = 'all';
+      customSchedFrom = '';
+      customSchedTo = '';
+      searchQuery = '';
+      selectedCompanies = new Set();
+      companyMode = 'include';
+      selectedTechnicians = new Set();
+      technicianMode = 'include';
+      selectedOrderTypes = new Set();
+      orderTypeMode = 'include';
+    }
+  });
+
   onMount(() => {
     void loadVisibility();
     const unsub = onDomainEvent('fieldVisibility:reload', () => {
@@ -352,6 +441,9 @@
     return () => {
       unsub();
       if (activeAbortCtrl) activeAbortCtrl.abort('unmount');
+      if (pngExportAbortCtrl) pngExportAbortCtrl.abort('unmount');
+      if (excelExportAbortCtrl) excelExportAbortCtrl.abort('unmount');
+      revokeAllPendingDownloadUrls();
       if (copyTimer) clearTimeout(copyTimer);
     };
   });
@@ -456,7 +548,7 @@
             type="button"
             data-testid="fv-download-png-btn"
             onclick={() => void handleDownloadPng()}
-            disabled={loading || exportingPng || sortedOrders.length === 0}
+            disabled={loading || exportingPng || exportingCompPngs || sortedOrders.length === 0}
             class="h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
             title="Descargar imagen PNG de la vista actual con los filtros aplicados"
           >
@@ -471,7 +563,7 @@
               type="button"
               data-testid="fv-download-png-companies-btn"
               onclick={() => void handleDownloadPngPerCompany()}
-              disabled={loading || exportingCompPngs || sortedOrders.length === 0}
+              disabled={loading || exportingCompPngs || exportingPng || sortedOrders.length === 0}
               class={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${
                 appSession.isDarkMode
                   ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300 hover:bg-indigo-500/25'

@@ -1,10 +1,15 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import ModalShell from './ModalShell.svelte';
   import {
+    ApiHttpError,
     exportStateBackupFile,
     inspectStateBackupFile,
+    isIgnorableSessionOrAbortError,
     restoreStateBackupFile,
   } from '../api';
+  import { clearChecklistDraftFromStorage, isConcurrencyConflictStatus } from '../checklistScoring';
+  import { broadcastCrossTabDomainEvent, emitDomainEvent } from '../state/domainEvents';
   import type {
     BackupInspectResponse,
     BackupRestoreResponse,
@@ -12,6 +17,7 @@
   import { alertsStore } from '../state/alertsStore.svelte';
   import { appSession } from '../state/appSession.svelte';
   import { catalogsStore } from '../state/catalogsStore.svelte';
+  import { checklistsStore } from '../state/checklistsStore.svelte';
   import { dashboardStore } from '../state/dashboardStore.svelte';
   import { importStore } from '../state/importStore.svelte';
   import { ordersStore } from '../state/ordersStore.svelte';
@@ -19,6 +25,7 @@
   // Opciones de exportación
   let includeUsers = $state<boolean>(false);
   let includeOrders = $state<boolean>(false);
+  let includeChecklists = $state<boolean>(false);
   let exportPassword = $state<string>('');
   let showExportPassword = $state<boolean>(false);
   let isExporting = $state<boolean>(false);
@@ -34,7 +41,9 @@
   let restoreConfig = $state<boolean>(true);
   let restoreUsers = $state<boolean>(false);
   let restoreOrders = $state<boolean>(false);
+  let restoreChecklists = $state<boolean>(false);
   let replaceExistingOrders = $state<boolean>(false);
+  let replaceExistingChecklists = $state<boolean>(false);
 
   let isRestoreModalOpen = $state<boolean>(false);
   let restorePassword = $state<string>('');
@@ -43,6 +52,85 @@
   let restoreModalError = $state<string | null>(null);
   let lastRestoreResult = $state<BackupRestoreResponse | null>(null);
   let fileInputEl = $state<HTMLInputElement | null>(null);
+
+  let exportAbortCtrl: AbortController | null = null;
+  let inspectAbortCtrl: AbortController | null = null;
+  let restoreAbortCtrl: AbortController | null = null;
+  let inspectSeq = 0;
+  let lastSeenGen = appSession.sessionGeneration;
+  const activeDownloadUrls = new Map<string, number>();
+
+  function abortBackupRequests(reason: string): void {
+    if (exportAbortCtrl) {
+      exportAbortCtrl.abort(reason);
+      exportAbortCtrl = null;
+    }
+    if (inspectAbortCtrl) {
+      inspectAbortCtrl.abort(reason);
+      inspectAbortCtrl = null;
+    }
+    if (restoreAbortCtrl) {
+      restoreAbortCtrl.abort(reason);
+      restoreAbortCtrl = null;
+    }
+  }
+
+  function revokeActiveDownloadUrls(): void {
+    for (const [url, timerId] of activeDownloadUrls.entries()) {
+      window.clearTimeout(timerId);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignorar
+      }
+    }
+    activeDownloadUrls.clear();
+  }
+
+  function resetBackupPanelState(): void {
+    inspectSeq += 1;
+    abortBackupRequests('session-reset');
+    revokeActiveDownloadUrls();
+    isExporting = false;
+    exportPassword = '';
+    showExportPassword = false;
+    exportError = null;
+    lastExportFilename = null;
+    selectedFile = null;
+    isInspecting = false;
+    inspectError = null;
+    inspectData = null;
+    restoreConfig = true;
+    restoreUsers = false;
+    restoreOrders = false;
+    restoreChecklists = false;
+    replaceExistingOrders = false;
+    replaceExistingChecklists = false;
+    isRestoreModalOpen = false;
+    restorePassword = '';
+    showRestorePassword = false;
+    isRestoring = false;
+    restoreModalError = null;
+    lastRestoreResult = null;
+    if (fileInputEl) {
+      fileInputEl.value = '';
+    }
+  }
+
+  $effect(() => {
+    const gen = appSession.sessionGeneration;
+    if (gen !== lastSeenGen) {
+      lastSeenGen = gen;
+      resetBackupPanelState();
+    }
+  });
+
+  onMount(() => {
+    return () => {
+      abortBackupRequests('unmount');
+      revokeActiveDownloadUrls();
+    };
+  });
 
   let cardBg = $derived(
     appSession.isDarkMode
@@ -64,19 +152,34 @@
     Boolean(
       selectedFile &&
         inspectData?.compatible &&
-        (restoreConfig || restoreUsers || restoreOrders) &&
+        (restoreConfig || restoreUsers || restoreOrders || restoreChecklists) &&
         !isInspecting &&
         !isRestoring
     )
   );
 
-  let needsOrderReplaceNotice = $derived(
+  let hasTargetOrderData = $derived(
     Boolean(
       inspectData &&
-        inspectData.target_current_counts.work_orders > 0 &&
-        restoreOrders &&
-        !replaceExistingOrders
+        (inspectData.target_current_counts.work_orders > 0 ||
+          (inspectData.target_current_counts.existing_aux_orders_count ?? 0) > 0)
     )
+  );
+
+  let hasTargetChecklistData = $derived(
+    Boolean(
+      inspectData &&
+        ((inspectData.target_current_counts.checklist_inspections ?? 0) > 0 ||
+          (inspectData.target_current_counts.existing_aux_checklists_count ?? 0) > 0)
+    )
+  );
+
+  let needsOrderReplaceNotice = $derived(
+    Boolean(hasTargetOrderData && restoreOrders && !replaceExistingOrders)
+  );
+
+  let needsChecklistReplaceNotice = $derived(
+    Boolean(hasTargetChecklistData && restoreChecklists && !replaceExistingChecklists)
   );
 
   async function handleExportBackup(e: SubmitEvent): Promise<void> {
@@ -87,23 +190,44 @@
       return;
     }
 
+    if (exportAbortCtrl) {
+      exportAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    exportAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
+
     isExporting = true;
     exportError = null;
     try {
-      const { blob, filename } = await exportStateBackupFile({
-        includeUsers,
-        includeOrders,
-        confirmPassword: exportPassword,
-      });
+      const { blob, filename } = await exportStateBackupFile(
+        {
+          includeUsers,
+          includeOrders,
+          includeChecklists,
+          confirmPassword: exportPassword,
+        },
+        { signal: ctrl.signal }
+      );
+      if (ctrl.signal.aborted || startGen !== appSession.sessionGeneration) return;
 
       const url = URL.createObjectURL(blob);
+      const timerId = window.setTimeout(() => {
+        activeDownloadUrls.delete(url);
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignorar
+        }
+      }, 4000);
+      activeDownloadUrls.set(url, timerId);
+
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
 
       lastExportFilename = filename;
       exportPassword = '';
@@ -114,13 +238,31 @@
         'Respaldo Portátil Generado'
       );
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       exportError = err?.message || 'No se pudo generar el respaldo portátil.';
     } finally {
-      isExporting = false;
+      if (exportAbortCtrl === ctrl) {
+        exportAbortCtrl = null;
+        isExporting = false;
+      }
     }
   }
 
   async function inspectSelectedFile(file: File): Promise<void> {
+    if (inspectAbortCtrl) {
+      inspectAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    inspectAbortCtrl = ctrl;
+    const seq = ++inspectSeq;
+    const startGen = appSession.sessionGeneration;
+
     selectedFile = file;
     inspectData = null;
     inspectError = null;
@@ -128,17 +270,42 @@
     isInspecting = true;
 
     try {
-      const info = await inspectStateBackupFile(file);
+      const info = await inspectStateBackupFile(file, { signal: ctrl.signal });
+      if (
+        ctrl.signal.aborted ||
+        seq !== inspectSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       inspectData = info;
       restoreConfig = true;
       restoreUsers = info.manifest.includes_users_roles;
       restoreOrders = info.manifest.includes_work_orders;
+      restoreChecklists = Boolean(info.manifest.includes_checklists);
       replaceExistingOrders =
-        info.target_current_counts.work_orders > 0 && info.manifest.includes_work_orders;
+        (info.target_current_counts.work_orders > 0 ||
+          (info.target_current_counts.existing_aux_orders_count ?? 0) > 0) &&
+        info.manifest.includes_work_orders;
+      replaceExistingChecklists =
+        ((info.target_current_counts.checklist_inspections ?? 0) > 0 ||
+          (info.target_current_counts.existing_aux_checklists_count ?? 0) > 0) &&
+        Boolean(info.manifest.includes_checklists);
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        seq !== inspectSeq ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
       inspectError = err?.message || 'No se pudo leer ni validar el archivo de respaldo.';
     } finally {
-      isInspecting = false;
+      if (inspectAbortCtrl === ctrl) {
+        inspectAbortCtrl = null;
+        isInspecting = false;
+      }
     }
   }
 
@@ -184,12 +351,26 @@
     restoreModalError = null;
   }
 
-  async function reloadStoresAfterRestore(): Promise<void> {
+  async function reloadStoresAfterRestore(
+    startGen: number,
+    flags: {
+      restoreConfig: boolean;
+      restoreUsers: boolean;
+      restoreOrders: boolean;
+      restoreChecklists: boolean;
+    }
+  ): Promise<void> {
+    if (startGen !== appSession.sessionGeneration) return;
+    clearChecklistDraftFromStorage(typeof sessionStorage !== 'undefined' ? sessionStorage : null);
     appSession.clearConflictReview();
     ordersStore.reset();
     importStore.reset();
     dashboardStore.reset();
+    checklistsStore.reset(true);
     alertsStore.reset(false);
+
+    await appSession.refreshCurrentProfile();
+    if (startGen !== appSession.sessionGeneration || !appSession.currentUser) return;
 
     await Promise.allSettled([
       appSession.loadActiveBranding(),
@@ -213,10 +394,23 @@
       catalogsStore.loadBrandLogos(),
       ordersStore.loadOrders(),
       alertsStore.loadMctAlerts(),
+      appSession.canViewChecklists ? checklistsStore.loadAuditTypes() : Promise.resolve(),
+      appSession.canViewChecklists ? checklistsStore.loadTemplates() : Promise.resolve(),
+      appSession.canViewChecklists ? checklistsStore.loadInspections(true) : Promise.resolve(),
       appSession.canViewDashboard
         ? dashboardStore.loadAllDashboardData()
         : Promise.resolve(),
     ]);
+
+    if (startGen !== appSession.sessionGeneration) return;
+    emitDomainEvent('accessControl:reload');
+    emitDomainEvent('fieldVisibility:reload');
+    emitDomainEvent('checklists:reload');
+    emitDomainEvent('orders:reload');
+    emitDomainEvent('dashboard:reload');
+    emitDomainEvent('mctAlerts:reload');
+    emitDomainEvent('backup:restored', flags);
+    broadcastCrossTabDomainEvent('backup:restored', flags, appSession.currentUser?.id);
   }
 
   async function handleConfirmRestore(e: SubmitEvent): Promise<void> {
@@ -227,27 +421,45 @@
       return;
     }
 
+    if (restoreAbortCtrl) {
+      restoreAbortCtrl.abort('superseded');
+    }
+    const ctrl = new AbortController();
+    restoreAbortCtrl = ctrl;
+    const startGen = appSession.sessionGeneration;
+    const restoredFlags = {
+      restoreConfig,
+      restoreUsers,
+      restoreOrders,
+      restoreChecklists,
+    };
+
     isRestoring = true;
     restoreModalError = null;
     try {
-      const res = await restoreStateBackupFile({
-        file: selectedFile,
-        restoreConfig,
-        restoreUsers,
-        restoreOrders,
-        replaceExistingOrders,
-        confirmPassword: restorePassword,
-      });
+      const res = await restoreStateBackupFile(
+        {
+          file: selectedFile,
+          restoreConfig,
+          restoreUsers,
+          restoreOrders,
+          restoreChecklists,
+          replaceExistingOrders,
+          replaceExistingChecklists,
+          confirmPassword: restorePassword,
+        },
+        { signal: ctrl.signal }
+      );
+      if (ctrl.signal.aborted || startGen !== appSession.sessionGeneration) return;
 
       lastRestoreResult = res;
       isRestoreModalOpen = false;
       restorePassword = '';
       showRestorePassword = false;
 
-      await reloadStoresAfterRestore();
-      if (selectedFile) {
-        void inspectSelectedFile(selectedFile);
-      }
+      clearSelectedFile();
+      await reloadStoresAfterRestore(startGen, restoredFlags);
+      if (startGen !== appSession.sessionGeneration) return;
 
       appSession.showNotification(
         res.message,
@@ -255,10 +467,23 @@
         'Respaldo Restaurado Correctamente'
       );
     } catch (err: any) {
+      if (
+        isIgnorableSessionOrAbortError(err) ||
+        ctrl.signal.aborted ||
+        startGen !== appSession.sessionGeneration
+      ) {
+        return;
+      }
+      if (err instanceof ApiHttpError && isConcurrencyConflictStatus(err.status) && selectedFile) {
+        void inspectSelectedFile(selectedFile);
+      }
       restoreModalError =
         err?.message || 'No se pudo completar la restauración del respaldo.';
     } finally {
-      isRestoring = false;
+      if (restoreAbortCtrl === ctrl) {
+        restoreAbortCtrl = null;
+        isRestoring = false;
+      }
     }
   }
 </script>
@@ -304,9 +529,9 @@
             <label class={`flex items-start gap-2.5 p-2.5 rounded-lg border ${appSession.isDarkMode ? 'bg-slate-950/50 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-800'}`}>
               <input type="checkbox" checked disabled class="mt-0.5 accent-[#0080FF]" />
               <div>
-                <div class="font-semibold">Configuración, Catálogos, Mapeos y Marca</div>
+                <div class="font-semibold">Configuración, Catálogos, Mapeos, Plantillas y Marca</div>
                 <div class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Bases, sucursales, contratistas, cuotas, técnicos, sectores GeoJSON, colonias, caché geocodificación, sistemas, mapeos de columnas/estados, tipos de orden, SLA, prioridades, garantías y logos ORDEXA.
+                  Bases, sucursales, contratistas, cuotas, técnicos, sectores GeoJSON, colonias, caché geocodificación, sistemas, mapeos, tipos de orden, SLA, prioridades, garantías, plantillas de checklist y logos ORDEXA.
                 </div>
               </div>
             </label>
@@ -322,6 +547,21 @@
                 <div class="font-semibold">Incluir Órdenes de Trabajo e Historial Operativo</div>
                 <div class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                   Todas las OTs actuales, lotes importados, bitácoras, solicitudes Fuera de Área y rutas/turnos diarios.
+                </div>
+              </div>
+            </label>
+
+            <label class={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer ${appSession.isDarkMode ? 'bg-slate-950/50 border-slate-800 text-slate-200 hover:border-slate-700' : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300'}`}>
+              <input
+                type="checkbox"
+                data-testid="backup-export-include-checklists"
+                bind:checked={includeChecklists}
+                class="mt-0.5 accent-[#0080FF] cursor-pointer"
+              />
+              <div>
+                <div class="font-semibold">Incluir Inspecciones, Fotos y Bitácoras de Checklists</div>
+                <div class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Auditorías de campo, respuestas por ítem, auxiliares de cuadrilla, fotografías WebP/JPEG y bitácoras inmutables.
                 </div>
               </div>
             </label>
@@ -488,7 +728,7 @@
               </div>
               <p class="opacity-85">{inspectData.compatibility_note}</p>
 
-              <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 font-mono text-[10px]">
+              <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5 font-mono text-[10px]">
                 <div class="p-1.5 rounded bg-black/15">Bases: <strong>{inspectData.manifest.counts.bases}</strong></div>
                 <div class="p-1.5 rounded bg-black/15">Sistemas: <strong>{inspectData.manifest.counts.external_systems}</strong></div>
                 <div class="p-1.5 rounded bg-black/15">Técnicos: <strong>{inspectData.manifest.counts.technicians}</strong></div>
@@ -497,13 +737,15 @@
                 <div class="p-1.5 rounded bg-black/15">Logos: <strong>{inspectData.manifest.counts.brand_logos}</strong></div>
                 <div class="p-1.5 rounded bg-black/15">Usuarios: <strong>{inspectData.manifest.counts.users}</strong></div>
                 <div class="p-1.5 rounded bg-black/15">Órdenes: <strong>{inspectData.manifest.counts.work_orders}</strong></div>
+                <div class="p-1.5 rounded bg-black/15">Plantillas: <strong>{inspectData.manifest.counts.checklist_templates ?? 0}</strong></div>
+                <div class="p-1.5 rounded bg-black/15">Checklists: <strong>{inspectData.manifest.counts.checklist_inspections ?? 0}</strong></div>
               </div>
 
               {#if inspectData.compatible}
                 <div class="space-y-1.5 pt-2 border-t border-slate-700/30">
                   <label class="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" bind:checked={restoreConfig} class="accent-[#0080FF]" />
-                    <span>Restaurar Configuración, Catálogos, Mapeos y Logos</span>
+                    <span>Restaurar Configuración, Catálogos, Mapeos, Plantillas y Logos</span>
                   </label>
 
                   {#if inspectData.manifest.includes_users_roles}
@@ -520,7 +762,14 @@
                     </label>
                   {/if}
 
-                  {#if inspectData.target_current_counts.work_orders > 0}
+                  {#if inspectData.manifest.includes_checklists}
+                    <label class="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" bind:checked={restoreChecklists} class="accent-[#0080FF]" />
+                      <span>Restaurar Inspecciones de Checklists ({inspectData.manifest.counts.checklist_inspections ?? 0}, {inspectData.manifest.counts.checklist_attachments ?? 0} fotos)</span>
+                    </label>
+                  {/if}
+
+                  {#if hasTargetOrderData && restoreOrders}
                     <label class={`flex items-start gap-2 p-2 rounded-lg border cursor-pointer ${
                       appSession.isDarkMode ? 'bg-amber-950/30 border-amber-500/35 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'
                     }`}>
@@ -530,7 +779,22 @@
                         class="mt-0.5 accent-amber-500"
                       />
                       <span>
-                        Reemplazar las <strong>{inspectData.target_current_counts.work_orders}</strong> órdenes existentes en este servidor antes de restaurar (permite clonar exactamente catálogos y OTs sin conflictos).
+                        Reemplazar las <strong>{inspectData.target_current_counts.work_orders}</strong> órdenes y <strong>{inspectData.target_current_counts.existing_aux_orders_count ?? 0}</strong> registros operativos auxiliares existentes antes de restaurar (permite clonar exactamente catálogos y OTs sin conflictos).
+                      </span>
+                    </label>
+                  {/if}
+
+                  {#if hasTargetChecklistData && restoreChecklists}
+                    <label class={`flex items-start gap-2 p-2 rounded-lg border cursor-pointer ${
+                      appSession.isDarkMode ? 'bg-amber-950/30 border-amber-500/35 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}>
+                      <input
+                        type="checkbox"
+                        bind:checked={replaceExistingChecklists}
+                        class="mt-0.5 accent-amber-500"
+                      />
+                      <span>
+                        Reemplazar las <strong>{inspectData.target_current_counts.checklist_inspections ?? 0}</strong> inspecciones de checklist existentes antes de restaurar (evidencias y bitácoras).
                       </span>
                     </label>
                   {/if}
@@ -538,6 +802,11 @@
                   {#if needsOrderReplaceNotice}
                     <div class="text-[11px] text-amber-400 font-semibold">
                       Debes marcar "Reemplazar las órdenes existentes" para poder importar órdenes sobre una base con OTs previas.
+                    </div>
+                  {/if}
+                  {#if needsChecklistReplaceNotice}
+                    <div class="text-[11px] text-amber-400 font-semibold">
+                      Debes marcar "Reemplazar las inspecciones existentes" para restaurar checklists sobre una base con auditorías previas.
                     </div>
                   {/if}
                 </div>
@@ -556,7 +825,7 @@
           <button
             type="button"
             data-testid="backup-open-restore-modal-btn"
-            disabled={!canOpenRestoreModal || needsOrderReplaceNotice}
+            disabled={!canOpenRestoreModal || needsOrderReplaceNotice || needsChecklistReplaceNotice}
             onclick={openRestoreModal}
             class="w-full px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold shadow-md transition cursor-pointer"
           >
@@ -593,10 +862,19 @@
         <div>• Configuración y Catálogos: <strong>{restoreConfig ? 'Sí' : 'No'}</strong></div>
         <div>• Roles y Usuarios: <strong>{restoreUsers ? `Sí (${inspectData.manifest.counts.users})` : 'No'}</strong></div>
         <div>• Órdenes de Trabajo: <strong>{restoreOrders ? `Sí (${inspectData.manifest.counts.work_orders})` : 'No'}</strong></div>
+        {#if inspectData.manifest.includes_checklists}
+          <div>• Inspecciones de Checklists: <strong>{restoreChecklists ? `Sí (${inspectData.manifest.counts.checklist_inspections ?? 0})` : 'No'}</strong></div>
+        {/if}
         {#if inspectData.target_current_counts.work_orders > 0}
           <div>
             • Órdenes previas en destino ({inspectData.target_current_counts.work_orders}):
-            <strong>{replaceExistingOrders ? 'Se reemplazarán limpiamente' : 'Se conservan (sincronización segura)'}</strong>
+            <strong>{restoreOrders && replaceExistingOrders ? 'Se reemplazarán limpiamente' : 'Se conservan intactas (sincronización segura)'}</strong>
+          </div>
+        {/if}
+        {#if (inspectData.target_current_counts.checklist_inspections ?? 0) > 0}
+          <div>
+            • Checklists previos en destino ({inspectData.target_current_counts.checklist_inspections}):
+            <strong>{restoreChecklists && replaceExistingChecklists ? 'Se reemplazarán limpiamente' : 'Se conservan intactos'}</strong>
           </div>
         {/if}
       </div>

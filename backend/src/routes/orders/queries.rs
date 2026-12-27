@@ -265,7 +265,29 @@ impl<'a> OrdersFilterContext<'a> {
             .unwrap_or_default();
         let priority_mode = params.priority_mode.as_deref().unwrap_or("include");
 
-        let admin_patterns = crate::db::load_admin_origin_patterns(pool).await?;
+        let admin_fut = crate::db::load_admin_origin_patterns(pool);
+        let search_fut = async {
+            if let Some(ref pat) = search_pattern {
+                let (t_res, s_res) = tokio::join!(
+                    sqlx::query_scalar::<_, Uuid>(
+                        "SELECT id FROM technicians WHERE full_name ILIKE $1 ESCAPE '\\'",
+                    )
+                    .bind(pat)
+                    .fetch_all(pool),
+                    sqlx::query_scalar::<_, Uuid>(
+                        "SELECT id FROM sectors WHERE name ILIKE $1 ESCAPE '\\'",
+                    )
+                    .bind(pat)
+                    .fetch_all(pool),
+                );
+                (t_res.unwrap_or_default(), s_res.unwrap_or_default())
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        };
+        let (admin_res, (search_tech_ids, search_sector_ids)) =
+            tokio::join!(admin_fut, search_fut);
+        let admin_patterns = admin_res?;
 
         let tech_audit_items = crate::routes::filters::parse_csv_items(
             params.tech_audits.as_deref(),
@@ -286,27 +308,6 @@ impl<'a> OrdersFilterContext<'a> {
         let has_technician_filter = !technicians_list.is_empty() || params.technician_id.is_some();
         let has_sector_filter = !sectors_list.is_empty() || params.sector_id.is_some() || params.sector.is_some();
         let has_mct_status_filter = !mct_statuses_list.is_empty() || status_filter.is_some();
-
-        let (search_tech_ids, search_sector_ids): (Vec<Uuid>, Vec<Uuid>) = if let Some(ref pat) = search_pattern {
-            let tids = sqlx::query_scalar::<_, Uuid>(
-                "SELECT id FROM technicians WHERE full_name ILIKE $1 ESCAPE '\\'",
-            )
-            .bind(pat)
-            .fetch_all(pool)
-            .await
-            .unwrap_or_default();
-
-            let sids = sqlx::query_scalar::<_, Uuid>(
-                "SELECT id FROM sectors WHERE name ILIKE $1 ESCAPE '\\'",
-            )
-            .bind(pat)
-            .fetch_all(pool)
-            .await
-            .unwrap_or_default();
-            (tids, sids)
-        } else {
-            (Vec::new(), Vec::new())
-        };
 
         let needs_b_join = !bases_list.is_empty() || base_filter.is_some();
         let needs_jtc_join = !company_uuids.is_empty();
@@ -746,30 +747,29 @@ async fn fetch_unlinked_branch_warnings(
     all_bases: bool,
     sys_scope: &str,
 ) -> (i64, i64, Vec<String>) {
-    let unlinked_branches: Vec<String> = if all_bases {
-        let q = format!(
-            r#"
-            SELECT CONCAT(COALESCE(NULLIF(TRIM(wo.source_system), ''), 'JIREH'), ': ', UPPER(TRIM(wo.jireh_sucursal)))
-            FROM work_orders wo
-            WHERE wo.base_id IS NULL AND NOT wo.is_excluded_from_ense {}
-            "#,
-            sys_scope
-        );
-        sqlx::query_scalar::<_, String>(&q)
-            .fetch_all(pool)
-            .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
-    let unlinked_orders_count = unlinked_branches.len() as i64;
-    let mut distinct_unlinked_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for label in unlinked_branches {
-        distinct_unlinked_set.insert(label);
+    if !all_bases {
+        return (0, 0, Vec::new());
     }
-    let unlinked_bases_count = distinct_unlinked_set.len() as i64;
-    let unlinked_names: Vec<String> = distinct_unlinked_set.into_iter().take(5).collect();
+    let q = format!(
+        r#"
+        SELECT
+            CONCAT(COALESCE(NULLIF(TRIM(wo.source_system), ''), 'JIREH'), ': ', UPPER(TRIM(wo.jireh_sucursal))) AS branch_label,
+            COUNT(*)::bigint AS orders_count
+        FROM work_orders wo
+        WHERE wo.base_id IS NULL AND NOT wo.is_excluded_from_ense {}
+        GROUP BY 1
+        ORDER BY 1 ASC
+        "#,
+        sys_scope
+    );
+    let rows: Vec<(String, i64)> = sqlx::query_as(&q)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+    let unlinked_orders_count: i64 = rows.iter().map(|(_, cnt)| *cnt).sum();
+    let unlinked_bases_count = rows.len() as i64;
+    let unlinked_names: Vec<String> = rows.into_iter().take(5).map(|(label, _)| label).collect();
     (unlinked_bases_count, unlinked_orders_count, unlinked_names)
 }
 
@@ -974,13 +974,19 @@ pub async fn list_orders(
         tab_shared_where = tab_shared_where
     );
 
-    let tab_counts = crate::db::apply_dyn_binds_as(
+    let tab_counts_fut = crate::db::apply_dyn_binds_as(
         sqlx::query_as::<_, TabCounts>(&tab_counts_query).bind(&ctx.search_pattern),
         tab_binds.values(),
     )
-    .fetch_one(pool.as_ref())
-    .await
-    .unwrap_or(TabCounts {
+    .fetch_one(pool.as_ref());
+
+    let sla_settings_fut = sqlx::query_as::<_, crate::models::SlaThresholdSettings>(
+        "SELECT id, green_max_days, yellow_max_days, red_min_days, enabled_tabs, created_at, updated_at FROM sla_threshold_settings LIMIT 1",
+    )
+    .fetch_optional(pool.as_ref());
+
+    let (tab_counts_res, sla_settings_res) = tokio::join!(tab_counts_fut, sla_settings_fut);
+    let tab_counts = tab_counts_res.unwrap_or(TabCounts {
         cnt_pendientes: 0,
         cnt_programadas: 0,
         cnt_finalizadas: 0,
@@ -1000,12 +1006,7 @@ pub async fn list_orders(
         _ => "AND NOT wo.is_excluded_from_ense AND wo.resolved_tab = 'ABIERTA' AND wo.scheduled_technician_id IS NULL",
     };
 
-    let sla_settings = sqlx::query_as::<_, crate::models::SlaThresholdSettings>(
-        "SELECT id, green_max_days, yellow_max_days, red_min_days, enabled_tabs, created_at, updated_at FROM sla_threshold_settings LIMIT 1",
-    )
-    .fetch_optional(pool.as_ref())
-    .await
-    .unwrap_or(None);
+    let sla_settings = sla_settings_res.unwrap_or(None);
 
     let green_max = sla_settings.as_ref().map(|s| s.green_max_days).unwrap_or(1);
     let yellow_max = sla_settings.as_ref().map(|s| s.yellow_max_days).unwrap_or(3);
@@ -1041,15 +1042,15 @@ pub async fn list_orders(
         "($1::date IS NULL OR TRUE)"
     };
 
-    let count_query = if can_reuse_tab_count {
-        match ctx.tab {
+    let count_plan = if can_reuse_tab_count {
+        Err(match ctx.tab {
             "fuera_ense" => tab_counts.cnt_fuera_ense,
             "programadas" | "con_tecnico" => tab_counts.cnt_programadas,
             "finalizadas" | "ejecutadas" => tab_counts.cnt_finalizadas,
             "anuladas" => tab_counts.cnt_anuladas,
             "todas" => tab_counts.cnt_todas,
             _ => tab_counts.cnt_pendientes,
-        }
+        })
     } else {
         let mut count_binds = crate::db::DynBindList::starting_at(3);
         let count_shared_sql = ctx.build_shared_sql(&auth_user, &mut count_binds, "$2", true);
@@ -1072,16 +1073,7 @@ pub async fn list_orders(
             tab_clause = tab_clause,
             count_tech_audit_clause = count_tech_audit_clause
         );
-
-        crate::db::apply_dyn_binds_scalar(
-            sqlx::query_scalar::<_, i64>(&count_query_str)
-                .bind(params.scheduled_date)
-                .bind(&ctx.search_pattern),
-            count_binds.values(),
-        )
-        .fetch_one(pool.as_ref())
-        .await
-        .map_err(|e| crate::errors::db_err("orders_list_count", e))?
+        Ok((count_query_str, count_binds))
     };
 
     let (order_by_clause, outer_order_by_clause) =
@@ -1214,7 +1206,22 @@ pub async fn list_orders(
         outer_order_by_clause = outer_order_by_clause
     );
 
-    let orders = crate::db::apply_dyn_binds_as(
+    let count_fut = async {
+        match &count_plan {
+            Err(cached) => Ok(*cached),
+            Ok((count_query_str, count_binds)) => crate::db::apply_dyn_binds_scalar(
+                sqlx::query_scalar::<_, i64>(count_query_str)
+                    .bind(params.scheduled_date)
+                    .bind(&ctx.search_pattern),
+                count_binds.values(),
+            )
+            .fetch_one(pool.as_ref())
+            .await
+            .map_err(|e| crate::errors::db_err("orders_list_count", e)),
+        }
+    };
+
+    let orders_fut = crate::db::apply_dyn_binds_as(
         sqlx::query_as::<_, WorkOrder>(&orders_query_str)
             .bind(params.scheduled_date)
             .bind(&ctx.search_pattern)
@@ -1222,24 +1229,28 @@ pub async fn list_orders(
             .bind(offset),
         orders_binds.values(),
     )
-    .fetch_all(pool.as_ref())
-    .await
-    .map_err(|e| crate::errors::db_err("orders_list_fetch", e))?;
+    .fetch_all(pool.as_ref());
 
     let sys_scope = auth_user.sql_system_scope_clause("wo.source_system");
-    let unlinked_info =
-        fetch_unlinked_branch_warnings(pool.as_ref(), auth_user.all_bases, &sys_scope).await;
-    let (unlinked_statuses_count, unlinked_status_names) =
-        fetch_unlinked_status_warnings(pool.as_ref(), &auth_user, &sys_scope).await;
-
-    let excluded_scope_pairs: Vec<(Uuid, i32)> = sqlx::query_as(&format!(
+    let excluded_query_str = format!(
         "SELECT id, version FROM work_orders WHERE is_excluded_from_ense = TRUE {} {} ORDER BY id ASC",
         auth_user.sql_base_scope_clause("base_id"),
         auth_user.sql_system_scope_clause("source_system")
-    ))
-    .fetch_all(pool.as_ref())
-    .await
-    .map_err(|e| crate::errors::db_err("orders_list_excluded_snapshot", e))?;
+    );
+
+    let (count_res, orders_res, unlinked_info, (unlinked_statuses_count, unlinked_status_names), excluded_res) =
+        tokio::join!(
+            count_fut,
+            orders_fut,
+            fetch_unlinked_branch_warnings(pool.as_ref(), auth_user.all_bases, &sys_scope),
+            fetch_unlinked_status_warnings(pool.as_ref(), &auth_user, &sys_scope),
+            sqlx::query_as::<_, (Uuid, i32)>(&excluded_query_str).fetch_all(pool.as_ref()),
+        );
+
+    let count_query = count_res?;
+    let orders = orders_res.map_err(|e| crate::errors::db_err("orders_list_fetch", e))?;
+    let excluded_scope_pairs =
+        excluded_res.map_err(|e| crate::errors::db_err("orders_list_excluded_snapshot", e))?;
     let excluded_scope_count = excluded_scope_pairs.len() as i64;
     let excluded_snapshot_hash = compute_excluded_snapshot_hash(&excluded_scope_pairs);
 
@@ -1355,7 +1366,7 @@ pub(super) async fn fetch_work_order_by_id(
     )
     .fetch_optional(pool)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    .map_err(|e| crate::errors::db_err("get_order_by_id", e))
 }
 
 pub async fn get_order_by_id(
@@ -1370,6 +1381,8 @@ pub async fn get_order_by_id(
             "can_view_technicians_monitor",
             "can_view_field_visibility",
             "can_view_dashboard",
+            "can_view_dashboard_recurrence",
+            "can_view_dashboard_warranties",
             "can_view_coverage_map",
             "can_view_import",
             "can_move_out_of_ense",

@@ -9,18 +9,36 @@ use uuid::Uuid;
 
 use crate::auth::{require_any_perm, require_perm, AuthenticatedUser};
 
-use crate::models::{AddLogRequest, WorkOrderLog};
+use crate::models::{AddLogRequest, OrderLogsSummaryResponse, WorkOrderLog};
 use super::dispatch::{
     cleanup_empty_auto_daily_role, remove_route_history, upsert_route_history,
     validate_and_apply_dispatch_rules, DispatchRuleParams, RouteHistoryEntry,
 };
 use super::scope::*;
 
-pub async fn list_order_logs(
+fn safe_summary_action_label(action_type: &str) -> &'static str {
+    match action_type.trim().to_uppercase().as_str() {
+        "PROGRAMACION" | "ASIGNACION" | "DESASIGNACION" | "DESASIGNACION_MASIVA" => {
+            "Programación de ruta"
+        }
+        "GESTION_MCT" => "Gestión operativa MCT",
+        "CAMBIO_SITUACION" => "Cambio de situación MCT",
+        "CAMBIO_PRIORIDAD" => "Actualización de prioridad",
+        "AUDITORIA_GARANTIA" => "Auditoría de garantía",
+        "SOLICITUD_FUERA_ENSE"
+        | "TRASLADO_FUERA_ENSE"
+        | "RECHAZO_FUERA_ENSE"
+        | "CANCELACION_SOLICITUD_FUERA_ENSE" => "Gestión Fuera de Área",
+        "IMPORTACION" | "CREACION" | "ACTUALIZACION_ORIGEN" => "Sincronización de origen",
+        _ => "Actualización operativa",
+    }
+}
+
+pub async fn get_order_logs_summary(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(auth_user): Extension<AuthenticatedUser>,
     Path(order_id): Path<Uuid>,
-) -> Result<Json<Vec<WorkOrderLog>>, (StatusCode, String)> {
+) -> Result<Json<OrderLogsSummaryResponse>, (StatusCode, String)> {
     require_any_perm(
         &auth_user,
         &[
@@ -28,12 +46,63 @@ pub async fn list_order_logs(
             "can_view_technicians_monitor",
             "can_view_field_visibility",
             "can_view_dashboard",
+            "can_view_dashboard_recurrence",
+            "can_view_dashboard_warranties",
             "can_view_coverage_map",
             "can_view_import",
             "can_move_out_of_ense",
             "can_view_activity_logs",
         ],
-        "No tienes permiso para consultar la bitácora de órdenes.",
+        "No tienes permiso para consultar el resumen operativo de la orden.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+
+    ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
+
+    let stats_row: (i64, Option<chrono::DateTime<chrono::Utc>>, Option<String>) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM work_order_logs WHERE work_order_id = $1) AS total_events,
+            last_ev.created_at,
+            last_ev.action_type
+        FROM (SELECT 1) AS dummy
+        LEFT JOIN LATERAL (
+            SELECT created_at, action_type
+            FROM work_order_logs
+            WHERE work_order_id = $1
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+        ) last_ev ON TRUE
+        "#,
+    )
+    .bind(order_id)
+    .fetch_one(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_order_logs_summary", e))?;
+
+    let last_label = stats_row
+        .2
+        .as_deref()
+        .map(|a| safe_summary_action_label(a).to_string());
+
+    Ok(Json(OrderLogsSummaryResponse {
+        work_order_id: order_id,
+        total_events: stats_row.0,
+        last_event_at: stats_row.1,
+        last_action_type: stats_row.2,
+        last_action_label: last_label,
+    }))
+}
+
+pub async fn list_order_logs(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Path(order_id): Path<Uuid>,
+) -> Result<Json<Vec<WorkOrderLog>>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_view_orders",
+        "No tienes permiso para consultar el historial completo de bitácoras de órdenes.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
@@ -62,7 +131,7 @@ pub async fn list_order_logs(
     .bind(order_id)
     .fetch_all(pool.as_ref())
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
 
     Ok(Json(logs))
 }
@@ -83,18 +152,27 @@ pub async fn add_order_log(
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
 
     if let Some(tid) = payload.scheduled_technician_id {
-        let tech_row = sqlx::query_as::<_, (Uuid, Option<Uuid>, bool, String)>(
-            "SELECT id, base_id, is_active, full_name FROM technicians WHERE id = $1",
+        let tech_row = sqlx::query_as::<_, (Uuid, Option<Uuid>, bool, String, String)>(
+            "SELECT id, base_id, is_active, full_name, crew_role FROM technicians WHERE id = $1",
         )
         .bind(tid)
         .fetch_optional(pool.as_ref())
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/logs operation", e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico seleccionado no encontrado.".to_string()))?;
         if !tech_row.2 {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "El técnico seleccionado está inactivo y no puede ser asignado.".to_string(),
+            ));
+        }
+        if !tech_row.4.trim().eq_ignore_ascii_case("LIDER") {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "El técnico '{}' tiene rol AUXILIAR y no puede ser asignado como responsable de órdenes. Solo los técnicos LÍDER reciben órdenes.",
+                    tech_row.3
+                ),
             ));
         }
         if !auth_user.can_access_base(tech_row.1) {
@@ -125,7 +203,7 @@ pub async fn add_order_log(
     )
     .fetch_optional(pool.as_ref())
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::errors::db_err("orders/logs operation", e))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Orden de trabajo no encontrada".to_string()))?;
 
     if let Some(new_date) = payload.scheduled_date
@@ -184,12 +262,10 @@ pub async fn add_order_log(
         "Bitácora MCT"
     });
 
-    let mut tx = pool.begin().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error iniciando transacción: {}", e),
-        )
-    })?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("create_order_log begin tx", e))?;
 
     let prev_wo_row = sqlx::query!(
         "SELECT scheduled_technician_id, scheduled_date FROM work_orders WHERE id = $1 FOR UPDATE",
@@ -197,7 +273,7 @@ pub async fn add_order_log(
     )
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::errors::db_err("orders/logs operation", e))?
     .ok_or_else(|| (StatusCode::NOT_FOUND, "Orden no encontrada".to_string()))?;
 
     let mutates_order_state = payload.mct_status_code.is_some()
@@ -220,7 +296,7 @@ pub async fn add_order_log(
         )
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::errors::db_err("orders/logs operation", e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Situación MCT no encontrada".to_string()))?;
 
         if status_code == "POR_PROGRAMAR" && payload.scheduled_technician_id.is_none() {
@@ -247,7 +323,7 @@ pub async fn add_order_log(
             .bind(order_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
         } else {
             sqlx::query!(
                 r#"
@@ -265,7 +341,7 @@ pub async fn add_order_log(
             )
             .execute(&mut *tx)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
         }
     } else if payload.scheduled_date.is_some() || payload.scheduled_technician_id.is_some() {
         sqlx::query!(
@@ -282,7 +358,7 @@ pub async fn add_order_log(
         )
         .execute(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
     }
 
     if let Some(prio) = payload.priority_level.filter(|p| (1..=4).contains(p)) {
@@ -293,7 +369,7 @@ pub async fn add_order_log(
         )
         .execute(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
     }
 
     let post_wo = sqlx::query!(
@@ -307,7 +383,7 @@ pub async fn add_order_log(
     )
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
 
     let notes_opt = if final_notes.trim().is_empty() {
         None
@@ -391,7 +467,7 @@ pub async fn add_order_log(
                 .bind(order_id)
                 .execute(&mut *tx)
                 .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
             }
             upsert_route_history(
                 &mut tx,
@@ -446,18 +522,15 @@ pub async fn add_order_log(
     .bind(&effective_notes)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
 
     log.user_name = Some(auth_user.full_name.clone());
     log.user_username = Some(auth_user.username.clone());
     log.user_role_name = Some(auth_user.role_name.clone());
 
-    tx.commit().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error confirmando bitácora: {}", e),
-        )
-    })?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("create_order_log commit", e))?;
 
     Ok(Json(log))
 }

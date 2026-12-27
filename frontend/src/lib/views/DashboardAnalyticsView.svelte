@@ -499,7 +499,7 @@
                   >
                     <div class="flex items-center justify-between gap-1">
                       <span class={`text-[11px] font-semibold flex items-center gap-1.5 truncate ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                        <span class="w-2 h-2 rounded-full inline-block flex-shrink-0" style={`background-color: ${st.color_hex};`}></span>
+                        <span class="w-2 h-2 rounded-full inline-block flex-shrink-0" style={`background-color: ${sanitizeHexColor(st.color_hex, '#0080FF')};`}></span>
                         <span class="truncate">{st.name}</span>
                       </span>
                       <span
@@ -619,14 +619,14 @@
                         }`}>
                           <div 
                             class="w-full rounded-t transition-all duration-300 ease-out"
-                            style={`height: ${Math.max(barPct, st.count > 0 ? 8 : 4)}%; background-color: ${st.color_hex};`}
+                            style={`height: ${Math.max(barPct, st.count > 0 ? 8 : 4)}%; background-color: ${sanitizeHexColor(st.color_hex, '#0080FF')};`}
                           ></div>
                         </div>
 
                         <!-- Etiqueta Inferior -->
                         <div class="mt-2 sm:mt-2.5 flex flex-col items-center text-center w-full min-w-0">
                           <span class={`text-[10px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 max-w-full ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                            <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full inline-block shrink-0" style={`background-color: ${st.color_hex};`}></span>
+                            <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full inline-block shrink-0" style={`background-color: ${sanitizeHexColor(st.color_hex, '#0080FF')};`}></span>
                             <span class="truncate">{st.name}</span>
                           </span>
                           <span class={`text-[9px] sm:text-[10px] font-medium mt-1 px-1 sm:px-1.5 py-0.5 rounded transition-colors flex items-center justify-center gap-0.5 sm:gap-1 max-w-full ${
@@ -700,7 +700,7 @@
                         class="flex items-center gap-1.5 hover:underline cursor-pointer"
                         title={`Ir a ${st.target_tab}`}
                       >
-                        <span class="w-2 h-2 rounded-full" style={`background-color: ${st.color_hex};`}></span>
+                        <span class="w-2 h-2 rounded-full" style={`background-color: ${sanitizeHexColor(st.color_hex, '#0080FF')};`}></span>
                         <span class={`font-medium ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>{st.name}</span>
                       </button>
                     {/each}
@@ -746,7 +746,7 @@
                       >
                         <div class="flex items-center justify-between gap-2 mb-1.5">
                           <span class={`text-xs font-semibold flex items-center gap-1.5 truncate ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
-                            <span class="w-2 h-2 rounded-full inline-block flex-shrink-0" style={`background-color: ${cat.color};`}></span>
+                            <span class="w-2 h-2 rounded-full inline-block flex-shrink-0" style={`background-color: ${sanitizeHexColor(cat.color, '#0080FF')};`}></span>
                             <span class="truncate">{cat.name}</span>
                           </span>
                           <span class={`text-[11px] px-1.5 py-0.5 rounded font-mono font-semibold flex-shrink-0 tabular-nums leading-none ${
@@ -849,7 +849,7 @@
                           type="button"
                           data-win98-progress-segment="true"
                           class="h-full rounded-xs transition-opacity hover:opacity-85 cursor-pointer relative group focus:outline-none"
-                          style={`width: ${cat.percentage}%; background-color: ${cat.color}; min-width: 6px;`}
+                          style={`width: ${cat.percentage}%; background-color: ${sanitizeHexColor(cat.color, '#0080FF')}; min-width: 6px;`}
                           title={`${cat.name}: ${cat.total} OTs (${cat.percentage}%)`}
                           onclick={() => store.selectedTopCategoryFilter = (store.selectedTopCategoryFilter === cat.code ? 'ALL' : cat.code)}
                         ></button>
@@ -867,9 +867,9 @@
                           store.selectedTopCategoryFilter === cat.code ? 'font-semibold underline' : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        <span class="w-2.5 h-2.5 rounded-full inline-block" style={`background-color: ${cat.color};`}></span>
+                        <span class="w-2.5 h-2.5 rounded-full inline-block" style={`background-color: ${sanitizeHexColor(cat.color, '#0080FF')};`}></span>
                         <span class={appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}>{cat.name}:</span>
-                        <strong class="font-mono" style={`color: ${cat.color};`}>{cat.total} ({cat.percentage}%)</strong>
+                        <strong class="font-mono" style={`color: ${sanitizeHexColor(cat.color, '#0080FF')};`}>{cat.total} ({cat.percentage}%)</strong>
                       </button>
                     {/each}
                   </div>
@@ -913,7 +913,7 @@
                               : appSession.isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-800/60' : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                           }`}
                         >
-                          <span class="w-2 h-2 rounded-full inline-block" style={`background-color: ${cat.color};`}></span>
+                          <span class="w-2 h-2 rounded-full inline-block" style={`background-color: ${sanitizeHexColor(cat.color, '#0080FF')};`}></span>
                           <span>{cat.name}</span>
                           <span class={`text-[10px] px-1.5 py-0.5 rounded font-mono tabular-nums leading-none ${
                             store.selectedTopCategoryFilter === cat.code
@@ -936,7 +936,7 @@
                         <!-- Cabecera del Panel de Categoría -->
                         <div class={`flex items-center justify-between pb-3 mb-3 border-b ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
                           <div class="flex items-center gap-2.5">
-                            <span class="w-3 h-3 rounded inline-block" style={`background-color: ${cat.color};`}></span>
+                            <span class="w-3 h-3 rounded inline-block" style={`background-color: ${sanitizeHexColor(cat.color, '#0080FF')};`}></span>
                             <div>
                               <h4 class={`text-xs font-semibold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
                                 Top {catalogsStore.dashboardTopLimit} en {cat.name}
@@ -946,7 +946,7 @@
                               </span>
                             </div>
                           </div>
-                          <span class="text-[11px] px-2 py-0.5 rounded font-mono font-semibold tabular-nums" style={`background-color: ${cat.color}20; color: ${cat.color}; border: 1px solid ${cat.color}40;`}>
+                          <span class="text-[11px] px-2 py-0.5 rounded font-mono font-semibold tabular-nums" style={`background-color: ${sanitizeHexColor(cat.color, '#0080FF')}20; color: ${sanitizeHexColor(cat.color, '#0080FF')}; border: 1px solid ${sanitizeHexColor(cat.color, '#0080FF')}40;`}>
                             {cat.top_types.length} tipos
                           </span>
                         </div>
@@ -996,7 +996,7 @@
                                       <div 
                                         data-win98-progress-fill="true"
                                         class="h-full rounded-sm transition-all duration-300"
-                                        style={`width: ${pctOfCat}%; background-color: ${cat.color};`}
+                                        style={`width: ${pctOfCat}%; background-color: ${sanitizeHexColor(cat.color, '#0080FF')};`}
                                       ></div>
                                     </div>
                                   </div>

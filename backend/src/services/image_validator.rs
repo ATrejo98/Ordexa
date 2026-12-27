@@ -128,6 +128,79 @@ fn parse_webp_dims(bytes: &[u8], label: &str) -> Result<(u32, u32), (StatusCode,
                     format!("Archivo WebP VP8X truncado en {}.", label),
                 ));
             }
+            let vp8x_len = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+            if vp8x_len < 10 || 20usize.saturating_add(vp8x_len) > bytes.len() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("Sub-chunk VP8X inválido o truncado en {}.", label),
+                ));
+            }
+            let mut offset = 20usize.saturating_add(vp8x_len + (vp8x_len & 1));
+            let mut has_bitstream_chunk = false;
+            while let Some(hdr) = bytes.get(offset..offset + 8) {
+                let tag = &hdr[0..4];
+                let chunk_len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+                let data_start = offset + 8;
+                let Some(data_end) = data_start.checked_add(chunk_len) else {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("Sub-chunk WebP desbordado en {}.", label),
+                    ));
+                };
+                if data_end > bytes.len() {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("Sub-chunk WebP truncado en {}.", label),
+                    ));
+                }
+                let payload = &bytes[data_start..data_end];
+                match tag {
+                    b"VP8L" => {
+                        if payload.len() < 5 || payload[0] != 0x2F {
+                            return Err((
+                                StatusCode::BAD_REQUEST,
+                                format!("Bitstream VP8L inválido dentro de WebP VP8X en {}.", label),
+                            ));
+                        }
+                        has_bitstream_chunk = true;
+                    }
+                    b"VP8 " => {
+                        if payload.len() < 10
+                            || ((payload[0] & 1) == 0
+                                && (payload[3] != 0x9D || payload[4] != 0x01 || payload[5] != 0x2A))
+                        {
+                            return Err((
+                                StatusCode::BAD_REQUEST,
+                                format!("Bitstream VP8 inválido dentro de WebP VP8X en {}.", label),
+                            ));
+                        }
+                        has_bitstream_chunk = true;
+                    }
+                    b"ANMF" if payload.len() >= 16 => {
+                        has_bitstream_chunk = true;
+                    }
+                    _ => {}
+                }
+                let padded_len = chunk_len.checked_add(chunk_len & 1).ok_or_else(|| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        format!("Tamaño de sub-chunk WebP inválido en {}.", label),
+                    )
+                })?;
+                let next_offset = data_start.checked_add(padded_len).ok_or_else(|| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        format!("Offset WebP inválido en {}.", label),
+                    )
+                })?;
+                offset = next_offset;
+            }
+            if !has_bitstream_chunk {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("Archivo WebP VP8X sin bitstream de imagen válido en {}.", label),
+                ));
+            }
             let w = 1 + (u32::from(bytes[24])
                 | (u32::from(bytes[25]) << 8)
                 | (u32::from(bytes[26]) << 16));
@@ -261,10 +334,34 @@ mod tests {
     }
 
     fn minimal_webp_vp8x(w: u32, h: u32) -> Vec<u8> {
+        let mut out = vec![0u8; 30 + 34];
+        out[0..4].copy_from_slice(b"RIFF");
+        out[8..12].copy_from_slice(b"WEBP");
+        out[12..16].copy_from_slice(b"VP8X");
+        out[16..20].copy_from_slice(&10u32.to_le_bytes());
+        let wm1 = w - 1;
+        let hm1 = h - 1;
+        out[24] = wm1 as u8;
+        out[25] = (wm1 >> 8) as u8;
+        out[26] = (wm1 >> 16) as u8;
+        out[27] = hm1 as u8;
+        out[28] = (hm1 >> 8) as u8;
+        out[29] = (hm1 >> 16) as u8;
+        // Sub-chunk VP8L con bitstream real válido
+        out[30..34].copy_from_slice(b"VP8L");
+        out[34..38].copy_from_slice(&26u32.to_le_bytes());
+        out[38] = 0x2F;
+        let packed = (w - 1) | ((h - 1) << 14);
+        out[39..43].copy_from_slice(&packed.to_le_bytes());
+        out
+    }
+
+    fn bogus_webp_vp8x_stub(w: u32, h: u32) -> Vec<u8> {
         let mut out = vec![0u8; 30];
         out[0..4].copy_from_slice(b"RIFF");
         out[8..12].copy_from_slice(b"WEBP");
         out[12..16].copy_from_slice(b"VP8X");
+        out[16..20].copy_from_slice(&10u32.to_le_bytes());
         let wm1 = w - 1;
         let hm1 = h - 1;
         out[24] = wm1 as u8;
@@ -292,6 +389,9 @@ mod tests {
         let webp_x = validate_checklist_image(&minimal_webp_vp8x(1280, 960), "foto_1").unwrap();
         assert_eq!(webp_x.mime_type, "image/webp");
         assert_eq!((webp_x.width_px, webp_x.height_px), (1280, 960));
+
+        // Rechaza stub VP8X truncado o sin sub-chunk bitstream real (VP8/VP8L/ANMF)
+        assert!(validate_checklist_image(&bogus_webp_vp8x_stub(1280, 960), "stub_vp8x").is_err());
 
         let webp_l = validate_checklist_image(&minimal_webp_vp8l(800, 600), "foto_2").unwrap();
         assert_eq!(webp_l.mime_type, "image/webp");

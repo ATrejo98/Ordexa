@@ -12,11 +12,11 @@ use uuid::Uuid;
 
 use crate::auth::{
     append_clear_session_cookies, append_session_cookies, create_user_session,
-    create_user_session_with_options, extract_cookie_value, generate_session_token, hash_token,
-    load_auth_user_profile, normalize_tab_order, resolve_client_ip, validate_csrf_origin_headers,
-    validate_password_policy, validate_username, AuthenticatedUser, LoginRateLimiter,
-    OptionalPeerIp, DEFAULT_DASHBOARD_TAB_ORDER, DEFAULT_ORDERS_TAB_ORDER, SESSION_COOKIE_NAME,
-    SESSION_MAX_TTL_SECS,
+    create_user_session_with_options, effective_cookie_secure, extract_cookie_value,
+    generate_session_token, hash_token, load_auth_user_profile, normalize_tab_order,
+    resolve_client_ip, validate_csrf_origin_headers, validate_password_policy, validate_username,
+    AuthenticatedUser, LoginRateLimiter, OptionalPeerIp, DEFAULT_DASHBOARD_TAB_ORDER,
+    DEFAULT_ORDERS_TAB_ORDER, SESSION_COOKIE_NAME, SESSION_MAX_TTL_SECS,
 };
 use crate::config::Config;
 use crate::models::{
@@ -58,10 +58,11 @@ pub async fn bootstrap_status(
 pub async fn bootstrap_gerente(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(config): Extension<Config>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
     headers: HeaderMap,
     Json(payload): Json<BootstrapGerenteRequest>,
 ) -> Result<(HeaderMap, Json<LoginResponse>), (StatusCode, String)> {
-    validate_csrf_origin_headers(&config, &headers)?;
+    validate_csrf_origin_headers(&config, peer_ip, &headers)?;
 
     let pool = crate::db::require_pool(&pool)?;
 
@@ -179,7 +180,12 @@ pub async fn bootstrap_gerente(
         .ok_or_else(|| crate::errors::internal_msg("bootstrap_gerente profile missing", "No se pudo cargar el perfil recién creado.", "created user missing"))?;
 
     let mut resp_headers = HeaderMap::new();
-    append_session_cookies(&mut resp_headers, &token, config.cookie_secure, false);
+    append_session_cookies(
+        &mut resp_headers,
+        &token,
+        effective_cookie_secure(&config, peer_ip, &headers),
+        false,
+    );
 
     Ok((
         resp_headers,
@@ -212,7 +218,7 @@ async fn login_inner(
     headers: HeaderMap,
     payload: LoginRequest,
 ) -> Result<(HeaderMap, Json<LoginResponse>), Box<Response>> {
-    if let Err(err) = validate_csrf_origin_headers(&config, &headers) {
+    if let Err(err) = validate_csrf_origin_headers(&config, peer_ip, &headers) {
         return Err(Box::new(err.into_response()));
     }
 
@@ -438,7 +444,12 @@ async fn login_inner(
     .await;
 
     let mut resp_headers = HeaderMap::new();
-    append_session_cookies(&mut resp_headers, &token, config.cookie_secure, remember_session);
+    append_session_cookies(
+        &mut resp_headers,
+        &token,
+        effective_cookie_secure(&config, peer_ip, &headers),
+        remember_session,
+    );
 
     Ok((
         resp_headers,
@@ -469,15 +480,25 @@ pub async fn me(
 }
 
 pub async fn touch_session_activity(
-    Extension(_auth_user): Extension<AuthenticatedUser>,
-) -> Json<serde_json::Value> {
-    Json(json!({ "ok": true }))
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let pool = crate::db::require_pool(&pool)?;
+    sqlx::query("UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = $1")
+        .bind(auth_user.session_id)
+        .execute(pool.as_ref())
+        .await
+        .map_err(|e| crate::errors::db_err("touch_session_activity", e))?;
+
+    Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn logout(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(config): Extension<Config>,
     Extension(auth_user): Extension<AuthenticatedUser>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
     let pool = crate::db::require_pool(&pool)?;
 
@@ -514,7 +535,10 @@ pub async fn logout(
         .map_err(|e| crate::errors::db_err("logout commit", e))?;
 
     let mut resp_headers = HeaderMap::new();
-    append_clear_session_cookies(&mut resp_headers, config.cookie_secure);
+    append_clear_session_cookies(
+        &mut resp_headers,
+        effective_cookie_secure(&config, peer_ip, &headers),
+    );
 
     Ok((resp_headers, Json(json!({ "ok": true }))))
 }
@@ -523,6 +547,7 @@ pub async fn change_password(
     State(pool): State<Option<Arc<PgPool>>>,
     Extension(config): Extension<Config>,
     Extension(auth_user): Extension<AuthenticatedUser>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
     headers: HeaderMap,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
@@ -633,7 +658,12 @@ pub async fn change_password(
         .map_err(|e| crate::errors::db_err("change_password load profile", e))?;
 
     let mut resp_headers = HeaderMap::new();
-    append_session_cookies(&mut resp_headers, &new_token, config.cookie_secure, remember_session);
+    append_session_cookies(
+        &mut resp_headers,
+        &new_token,
+        effective_cookie_secure(&config, peer_ip, &headers),
+        remember_session,
+    );
 
     Ok((
         resp_headers,

@@ -635,6 +635,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: normalized_permissions(90, &json!({})),
+            resolved_flags: None,
         };
 
         let res = create_role(
@@ -759,6 +760,7 @@ mod tests {
             allowed_system_codes: Vec::new(),
             must_change_password: false,
             permissions: normalized_permissions(100, &json!({})),
+            resolved_flags: None,
         };
 
         let upd = update_role(

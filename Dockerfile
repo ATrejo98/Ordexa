@@ -35,6 +35,8 @@ ENV SERVER_HOST=0.0.0.0 \
     FRONTEND_DIST_DIR=/app/frontend/dist \
     RUST_LOG=backend=info,tower_http=info
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/app/backend-server", "--healthcheck"]
+
 EXPOSE 8080
 USER ordexa
 ENTRYPOINT ["/app/backend-server"]

@@ -1,16 +1,17 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
+use std::sync::atomic::AtomicBool;
 
 use chrono::{DateTime, Utc};
 use image::codecs::jpeg::JpegEncoder;
-use image::ImageFormat;
+use image::{ImageFormat, ImageReader, Limits};
 use rust_xlsxwriter::{
     Color, Format, FormatAlign, FormatBorder, Image, Workbook, Worksheet,
 };
 use uuid::Uuid;
 
 use crate::models::{ChecklistInspectionAnswerView, ChecklistInspectionDetail};
-use crate::services::export_security::sanitize_spreadsheet_cell;
+use crate::services::export_security::{check_export_not_cancelled, sanitize_spreadsheet_cell};
 
 const COMPANY_BANNER_PNG: &[u8] = include_bytes!("../../assets/checklist-company-banner.png");
 
@@ -41,6 +42,14 @@ pub struct IndividualChecklistExcelInput {
     pub attachments: Vec<ChecklistExcelAttachment>,
 }
 
+fn excel_image_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    limits
+}
+
 /// Convierte cualquier imagen válida de checklist (especialmente WebP) a JPEG/PNG soportado
 /// nativamente por Microsoft Excel y `rust_xlsxwriter`.
 pub fn normalize_image_for_xlsx(bytes: &[u8], mime_type: &str) -> Result<Vec<u8>, String> {
@@ -58,12 +67,23 @@ pub fn normalize_image_for_xlsx(bytes: &[u8], mime_type: &str) -> Result<Vec<u8>
         _ => None,
     };
 
+    let decode_with_limits = |fmt_opt: Option<ImageFormat>| -> Result<image::DynamicImage, String> {
+        let cursor = Cursor::new(bytes);
+        let mut reader = match fmt_opt {
+            Some(fmt) => ImageReader::with_format(cursor, fmt),
+            None => ImageReader::new(cursor)
+                .with_guessed_format()
+                .map_err(|e| format!("No se pudo detectar formato de imagen {}: {}", mime_type, e))?,
+        };
+        reader.limits(excel_image_limits());
+        reader
+            .decode()
+            .map_err(|e| format!("No se pudo decodificar imagen {}: {}", mime_type, e))
+    };
+
     let decoded = match guessed_fmt {
-        Some(fmt) => image::load_from_memory_with_format(bytes, fmt)
-            .or_else(|_| image::load_from_memory(bytes))
-            .map_err(|e| format!("No se pudo decodificar imagen {}: {}", mime_type, e))?,
-        None => image::load_from_memory(bytes)
-            .map_err(|e| format!("Formato de imagen no soportado ({}): {}", mime_type, e))?,
+        Some(fmt) => decode_with_limits(Some(fmt)).or_else(|_| decode_with_limits(None))?,
+        None => decode_with_limits(None)?,
     };
 
     let rgb = decoded.to_rgb8();
@@ -566,9 +586,31 @@ fn build_header_banner(
 
 /// Construye el libro Excel corporativo (Hoja 1: Ficha Imprimible + Hoja 2: Evidencias Fotográficas)
 /// adaptado dinámicamente a cualquier plantilla de checklist.
+#[cfg(test)]
 pub fn build_individual_checklist_xlsx(
     input: &IndividualChecklistExcelInput,
 ) -> Result<Vec<u8>, String> {
+    build_individual_checklist_xlsx_impl(input, None, None)
+}
+
+/// Variante de exportación productiva con soporte de cancelación segura y liberación temprana de anexos
+/// antes de comprimir/serializar el libro XLSX en memoria.
+pub fn build_individual_checklist_xlsx_with_cancel(
+    mut input: IndividualChecklistExcelInput,
+    cancel_flag: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let drained_attachments = std::mem::take(&mut input.attachments);
+    build_individual_checklist_xlsx_impl(&input, Some(drained_attachments), Some(cancel_flag))
+}
+
+fn build_individual_checklist_xlsx_impl(
+    input: &IndividualChecklistExcelInput,
+    mut owned_attachments: Option<Vec<ChecklistExcelAttachment>>,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<Vec<u8>, String> {
+    if let Some(flag) = cancel_flag {
+        check_export_not_cancelled(flag)?;
+    }
     let styles = SheetStyles::new();
     let insp = &input.detail.inspection;
     let answers = &input.detail.answers;
@@ -633,14 +675,14 @@ pub fn build_individual_checklist_xlsx(
     for (l_lbl, l_val, r_lbl, r_val) in &meta_rows {
         let h = estimate_wrapped_height(&[(l_val, 28), (r_val, 28)], 21.0, 42.0);
         ws1.set_row_height(row, h).map_err(|e| e.to_string())?;
-        write_or_merge(ws1, row, 0, row, 1, *l_lbl, &styles.label_cell)?;
+        write_or_merge(ws1, row, 0, row, 1, l_lbl, &styles.label_cell)?;
         let val_fmt = if l_val.is_empty() {
             &styles.writable_box
         } else {
             &styles.value_cell
         };
         write_or_merge(ws1, row, 2, row, left_val_end, l_val, val_fmt)?;
-        write_or_merge(ws1, row, right_lbl_col, row, right_lbl_col, *r_lbl, &styles.label_cell)?;
+        write_or_merge(ws1, row, right_lbl_col, row, right_lbl_col, r_lbl, &styles.label_cell)?;
         write_or_merge(ws1, row, right_val_start, row, last_col, r_val, &styles.value_cell)?;
         row += 1;
     }
@@ -683,7 +725,7 @@ pub fn build_individual_checklist_xlsx(
     for (rol, full_name, dni, obs) in &crew_rows {
         let h = estimate_wrapped_height(&[(full_name, 36), (dni, 18)], 20.0, 36.0);
         ws1.set_row_height(row, h).map_err(|e| e.to_string())?;
-        write_or_merge(ws1, row, 0, row, 0, *rol, &styles.cell_bold_center)?;
+        write_or_merge(ws1, row, 0, row, 0, rol, &styles.cell_bold_center)?;
         write_or_merge(ws1, row, name_c1, row, name_c2, full_name, &styles.value_cell)?;
         write_or_merge(
             ws1,
@@ -788,15 +830,13 @@ pub fn build_individual_checklist_xlsx(
 
         for ans in cat_items {
             let mut note_parts: Vec<String> = Vec::new();
-            if track_qty {
-                if let Some(diff) = ans.quantity_diff {
-                    if diff < 0 {
-                        missing_qty_items += 1;
-                        missing_units_total += -diff;
-                        note_parts.push(format!("Faltan {}", -diff));
-                    } else if diff > 0 {
-                        note_parts.push(format!("+{} u.", diff));
-                    }
+            if track_qty && let Some(diff) = ans.quantity_diff {
+                if diff < 0 {
+                    missing_qty_items += 1;
+                    missing_units_total += -diff;
+                    note_parts.push(format!("Faltan {}", -diff));
+                } else if diff > 0 {
+                    note_parts.push(format!("+{} u.", diff));
                 }
             }
             if let Some(n) = ans.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1131,9 +1171,16 @@ pub fn build_individual_checklist_xlsx(
         }
     }
 
+    if let Some(flag) = cancel_flag {
+        check_export_not_cancelled(flag)?;
+    }
+
     // =========================================================================
     // HOJA 2: EVIDENCIAS FOTOGRÁFICAS INCRUSTADAS (GRILLA 2 POR FILA)
     // =========================================================================
+    let attachments_slice: &[ChecklistExcelAttachment] = owned_attachments
+        .as_deref()
+        .unwrap_or(&input.attachments);
     let ws2 = workbook.add_worksheet();
     ws2.set_name("Evidencias Fotográficas")
         .map_err(|e| e.to_string())?;
@@ -1166,7 +1213,7 @@ pub fn build_individual_checklist_xlsx(
     )
     .map_err(|e| e.to_string())?;
 
-    if input.attachments.is_empty() {
+    if attachments_slice.is_empty() {
         ws2.set_row_height(3, 28.0).map_err(|e| e.to_string())?;
         ws2.merge_range(
             3,
@@ -1184,7 +1231,10 @@ pub fn build_individual_checklist_xlsx(
             .collect();
 
         let mut p_row: u32 = 3;
-        for (chunk_idx, pair) in input.attachments.chunks(2).enumerate() {
+        for (chunk_idx, pair) in attachments_slice.chunks(2).enumerate() {
+            if let Some(flag) = cancel_flag {
+                check_export_not_cancelled(flag)?;
+            }
             let hdr_row = p_row;
             let img_row = p_row + 1;
             let meta_row = p_row + 2;
@@ -1227,7 +1277,7 @@ pub fn build_individual_checklist_xlsx(
                         ws2.write_string_with_format(
                             img_row,
                             col,
-                            &format!("[No se pudo incrustar imagen: {}]", err_msg),
+                            format!("[No se pudo incrustar imagen: {}]", err_msg),
                             &styles.cell_center,
                         )
                         .map_err(|e| e.to_string())?;
@@ -1271,16 +1321,27 @@ pub fn build_individual_checklist_xlsx(
         }
     }
 
+    if let Some(mut atts) = owned_attachments.take() {
+        atts.clear();
+        atts.shrink_to_fit();
+    }
+    if let Some(flag) = cancel_flag {
+        check_export_not_cancelled(flag)?;
+    }
     let _ = (&input.detail.attachments, &input.detail.logs);
     workbook.save_to_buffer().map_err(|e| e.to_string())
 }
 
-/// Agrega la pestaña de Evidencias Fotográficas al reporte Excel consolidado.
-pub fn append_consolidated_photos_sheet(
+/// Agrega la pestaña de Evidencias Fotográficas al reporte Excel consolidado con soporte opcional de cancelación.
+pub fn append_consolidated_photos_sheet_with_cancel(
     workbook: &mut Workbook,
     photos: &[ConsolidatedChecklistPhoto],
     total_photos_in_filter: i64,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Result<(), String> {
+    if let Some(flag) = cancel_flag {
+        check_export_not_cancelled(flag)?;
+    }
     let styles = SheetStyles::new();
     let ws = workbook.add_worksheet();
     ws.set_name("Evidencias Fotográficas")
@@ -1329,6 +1390,9 @@ pub fn append_consolidated_photos_sheet(
 
     let mut p_row: u32 = 3;
     for (chunk_idx, pair) in photos.chunks(2).enumerate() {
+        if let Some(flag) = cancel_flag {
+            check_export_not_cancelled(flag)?;
+        }
         let hdr_row = p_row;
         let img_row = p_row + 1;
         let meta_row = p_row + 2;
@@ -1473,6 +1537,7 @@ mod tests {
             na_count: 0,
             attachments_count: 1,
             general_notes: Some("Falta calibración de equipo secundario.".to_string()),
+            version: 1,
             created_at: Utc::now(),
         };
 
@@ -1598,6 +1663,7 @@ mod tests {
             na_count: 0,
             attachments_count: 0,
             general_notes: None,
+            version: 1,
             created_at: Utc::now(),
         };
 
@@ -1690,6 +1756,7 @@ mod tests {
             na_count: 0,
             attachments_count: 0,
             general_notes: None,
+            version: 1,
             created_at: Utc::now(),
         };
 

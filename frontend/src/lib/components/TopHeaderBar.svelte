@@ -6,6 +6,7 @@
     FORMAL_THEMES,
     SPECIAL_THEMES,
   } from '../themeConfig';
+  import { sanitizeHexColor } from '../filterUtils';
   import { alertsStore } from '../state/alertsStore.svelte';
   import { appCoordinator } from '../state/appCoordinator.svelte';
   import { appSession } from '../state/appSession.svelte';
@@ -827,7 +828,7 @@
             aria-label={`Cuenta de ${appSession.currentUser?.full_name || 'Usuario'}`}
             title={`${appSession.currentUser?.full_name || ''} · ${appSession.currentUser?.job_title || appSession.currentUser?.role_name || ''}`}
             class="w-8 h-8 rounded-full text-white font-bold text-xs flex items-center justify-center cursor-pointer ring-2 ring-transparent hover:ring-[#0080FF]/60 transition-shadow flex-shrink-0"
-            style={`background-color: ${appSession.currentUser?.role_color_hex || '#0080FF'};`}
+            style={`background-color: ${sanitizeHexColor(appSession.currentUser?.role_color_hex, '#0080FF')};`}
           >
             {(appSession.currentUser?.full_name || 'U')
               .split(' ')
@@ -849,7 +850,7 @@
                 <div
                   data-avatar-badge="true"
                   class="w-10 h-10 rounded-full text-white flex items-center justify-center font-bold text-sm flex-shrink-0"
-                  style={`background-color: ${appSession.currentUser?.role_color_hex || '#0080FF'};`}
+                  style={`background-color: ${sanitizeHexColor(appSession.currentUser?.role_color_hex, '#0080FF')};`}
                 >
                   {(appSession.currentUser?.full_name || 'U')
                     .split(' ')
@@ -869,7 +870,7 @@
                     <span
                       data-role-pill="true"
                       class="px-1.5 py-0.5 rounded text-[10px] font-semibold"
-                      style={`background-color: ${(appSession.currentUser?.role_color_hex || '#0080FF')}22; color: ${appSession.isDarkMode ? '#e2e8f0' : '#0f172a'};`}
+                      style={`background-color: ${sanitizeHexColor(appSession.currentUser?.role_color_hex, '#0080FF')}22; color: ${appSession.isDarkMode ? '#e2e8f0' : '#0f172a'};`}
                     >
                       {appSession.currentUser?.job_title || appSession.currentUser?.role_name} · {appSession.currentUser?.department}
                     </span>

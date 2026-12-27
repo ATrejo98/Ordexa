@@ -520,7 +520,11 @@
                   {/if}
                 </div>
 
-                {#if ord.is_catalog_warranty}
+                {#if !appSession.canAuditWarranties}
+                  <span class={`text-[10px] italic ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Solo lectura
+                  </span>
+                {:else if ord.is_catalog_warranty}
                   <div class="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
@@ -861,6 +865,10 @@
               {:else if isAnulada}
                 <span class={`text-[11px] italic ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                   Orden anulada (no auditable como garantía)
+                </span>
+              {:else if !appSession.canAuditWarranties}
+                <span class={`text-[11px] italic ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Solo lectura (requiere gestión de órdenes y autorización de garantías)
                 </span>
               {:else}
                 <div class="flex flex-wrap items-center gap-1.5">
