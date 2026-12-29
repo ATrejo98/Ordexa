@@ -1,25 +1,39 @@
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, HeaderValue, StatusCode},
+    response::Response,
     Extension, Json,
 };
 use chrono::NaiveDate;
 use sqlx::PgPool;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::{require_any_perm, require_governance_admin, require_perm, AuthenticatedUser};
 use crate::routes::filters::{build_base_clause, build_uuid_list_clause};
 use crate::models::{
     ContractorCategoryLimit, ContractorOpsSummary, CreateTechnicianRequest,
-    JirehTechnicianMapping, JirehTechnicianMappingView, PriorOpenOrderHint,
-    SaveJirehTechnicianMappingRequest, SetTechnicianDailyRoleRequest, Technician,
-    TechnicianCategoryCount, TechnicianDailyAvailability, TechnicianDailyAvailabilityQuery,
-    TechnicianOpsCard, TechnicianOpsCardRow, TechnicianOpsFilterParams, TechnicianOpsKpis,
+    ExportTechniciansQueryParams, JirehTechnicianMapping, JirehTechnicianMappingView,
+    PriorOpenOrderHint, SaveJirehTechnicianMappingRequest, SetTechnicianActiveStatusRequest,
+    SetTechnicianDailyRoleRequest, Technician, TechnicianCategoryCount,
+    TechnicianDailyAvailability, TechnicianDailyAvailabilityQuery, TechnicianOpsCard,
+    TechnicianOpsCardRow, TechnicianOpsFilterParams, TechnicianOpsKpis,
     TechnicianOpsRealtimeResponse, TechnicianOrdersQueryParams, UpdateTechnicianRequest,
     WorkOrder,
 };
+use crate::services::export_security::{
+    acquire_export_permit, map_blocking_export_result, ExportCancelGuard,
+};
+use crate::services::technicians_excel::{
+    current_export_date_slug, render_technicians_catalog_workbook,
+};
+
+static TECH_CATALOG_EXCEL_SEMAPHORE: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(4)));
 
 fn normalize_technician_crew_role(raw: Option<&str>) -> Result<String, (StatusCode, String)> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
@@ -41,6 +55,7 @@ fn normalize_technician_crew_role(raw: Option<&str>) -> Result<String, (StatusCo
 #[derive(Debug, serde::Deserialize, Default)]
 pub struct ListTechniciansQuery {
     pub include_assistants: Option<bool>,
+    pub include_inactive: Option<bool>,
 }
 
 fn build_technician_wo_scope(auth_user: &AuthenticatedUser) -> String {
@@ -64,6 +79,9 @@ fn build_updated_technician_sql(updated_cte_sql: &str, auth_user: &Authenticated
             u.contractor_id, c.name AS contractor_name, u.phone, u.is_active,
             u.crew_role,
             u.default_category_code,
+            u.status_note,
+            u.status_changed_at,
+            COALESCE(u.status_changed_by_name, su.full_name) AS status_changed_by_name,
             COALESCE(
                 (SELECT COUNT(*) 
                  FROM work_orders wo 
@@ -106,26 +124,17 @@ fn build_updated_technician_sql(updated_cte_sql: &str, auth_user: &Authenticated
         FROM updated u
         LEFT JOIN bases b ON b.id = u.base_id
         LEFT JOIN contractors c ON c.id = u.contractor_id
+        LEFT JOIN users su ON su.id = u.status_changed_by
         "#
     )
 }
 
-pub async fn list_technicians(
-    State(pool): State<Option<Arc<PgPool>>>,
-    Extension(auth_user): Extension<AuthenticatedUser>,
-    Query(query): Query<ListTechniciansQuery>,
-) -> Result<Json<Vec<Technician>>, (StatusCode, String)> {
-    let pool = crate::db::require_pool(&pool)?;
-
-    let include_assistants = query.include_assistants.unwrap_or(false);
-    let crew_role_filter = if include_assistants {
-        ""
-    } else {
-        "AND t.crew_role = 'LIDER'"
-    };
-    let tech_scope = auth_user.sql_base_scope_clause("t.base_id");
-    let wo_scope = build_technician_wo_scope(&auth_user);
-    let query_str = format!(
+fn build_technicians_catalog_query_sql(
+    wo_scope: &str,
+    where_clauses: &str,
+    order_by_sql: &str,
+) -> String {
+    format!(
         r#"
         WITH sched_agg AS (
             SELECT
@@ -180,6 +189,9 @@ pub async fn list_technicians(
             t.is_active,
             t.crew_role,
             t.default_category_code,
+            t.status_note,
+            t.status_changed_at,
+            COALESCE(t.status_changed_by_name, su.full_name) AS status_changed_by_name,
             (COALESCE(sa.active_cnt, 0) + COALESCE(ja.active_cnt, 0))::BIGINT AS active_orders_count,
             COALESCE(sa.scheduled_active_cnt, 0)::BIGINT AS scheduled_active_orders_count,
             (COALESCE(sa.completed_cnt, 0) + COALESCE(ja.completed_cnt, 0))::BIGINT AS completed_orders_count,
@@ -189,13 +201,44 @@ pub async fn list_technicians(
         FROM technicians t
         LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
+        LEFT JOIN users su ON su.id = t.status_changed_by
         LEFT JOIN sched_agg sa ON sa.tech_id = t.id
         LEFT JOIN jireh_agg ja ON ja.tech_id = t.id
-        WHERE t.is_active = TRUE {} {}
-        ORDER BY CASE WHEN t.crew_role = 'LIDER' THEN 0 ELSE 1 END ASC, total_orders_count DESC, t.full_name ASC
-        "#,
-        crew_role_filter,
-        tech_scope
+        WHERE TRUE {where_clauses}
+        {order_by_sql}
+        "#
+    )
+}
+
+pub async fn list_technicians(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Query(query): Query<ListTechniciansQuery>,
+) -> Result<Json<Vec<Technician>>, (StatusCode, String)> {
+    let include_inactive = query.include_inactive.unwrap_or(false);
+    if include_inactive {
+        require_perm(
+            &auth_user,
+            "can_view_catalog_technicians",
+            "No tienes permiso para consultar técnicos inactivos en el catálogo.",
+        )?;
+    }
+    let pool = crate::db::require_pool(&pool)?;
+
+    let include_assistants = query.include_assistants.unwrap_or(false);
+    let active_filter = if include_inactive { "" } else { "AND t.is_active = TRUE" };
+    let crew_role_filter = if include_assistants {
+        ""
+    } else {
+        "AND t.crew_role = 'LIDER'"
+    };
+    let tech_scope = auth_user.sql_base_scope_clause("t.base_id");
+    let wo_scope = build_technician_wo_scope(&auth_user);
+    let where_clauses = format!("{active_filter} {crew_role_filter} {tech_scope}");
+    let query_str = build_technicians_catalog_query_sql(
+        &wo_scope,
+        &where_clauses,
+        "ORDER BY CASE WHEN t.crew_role = 'LIDER' THEN 0 ELSE 1 END ASC, total_orders_count DESC, t.full_name ASC",
     );
 
     let technicians = sqlx::query_as::<_, Technician>(&query_str)
@@ -204,6 +247,214 @@ pub async fn list_technicians(
         .map_err(|e| crate::errors::db_err("list_technicians", e))?;
 
     Ok(Json(technicians))
+}
+
+fn build_nullable_uuid_filter_clause(
+    binds: &mut crate::db::DynBindList,
+    col: &str,
+    raw_list: Option<&str>,
+    mode: Option<&str>,
+    null_token: &str,
+) -> String {
+    let Some(raw) = raw_list.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let mut ids: Vec<Uuid> = Vec::new();
+    let mut has_null = false;
+    for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if tok.eq_ignore_ascii_case(null_token) {
+            has_null = true;
+        } else if let Ok(uid) = Uuid::parse_str(tok) {
+            ids.push(uid);
+        }
+    }
+    if !has_null && ids.is_empty() {
+        return String::new();
+    }
+    let is_exclude = mode.map(|m| m.trim().eq_ignore_ascii_case("exclude")).unwrap_or(false);
+    if is_exclude {
+        match (has_null, ids.is_empty()) {
+            (true, true) => format!("AND {col} IS NOT NULL"),
+            (true, false) => {
+                let ph = binds.push_uuid_vec(ids);
+                format!("AND {col} IS NOT NULL AND NOT ({col} = ANY({ph}::uuid[]))")
+            }
+            (false, false) => {
+                let ph = binds.push_uuid_vec(ids);
+                format!("AND ({col} IS NULL OR NOT ({col} = ANY({ph}::uuid[])))")
+            }
+            (false, true) => String::new(),
+        }
+    } else {
+        match (has_null, ids.is_empty()) {
+            (true, true) => format!("AND {col} IS NULL"),
+            (true, false) => {
+                let ph = binds.push_uuid_vec(ids);
+                format!("AND ({col} IS NULL OR {col} = ANY({ph}::uuid[]))")
+            }
+            (false, false) => {
+                let ph = binds.push_uuid_vec(ids);
+                format!("AND {col} = ANY({ph}::uuid[])")
+            }
+            (false, true) => String::new(),
+        }
+    }
+}
+
+pub async fn export_technicians_excel(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Query(params): Query<ExportTechniciansQueryParams>,
+) -> Result<Response, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_export_catalog_technicians",
+        "No tienes permiso para exportar el catálogo de Técnicos de Campo.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+    let _permit = acquire_export_permit(
+        &TECH_CATALOG_EXCEL_SEMAPHORE,
+        Duration::from_secs(4),
+        "Catálogo de Técnicos",
+    )
+    .await?;
+    let (mut cancel_guard, cancel_flag) = ExportCancelGuard::new();
+
+    let mut binds = crate::db::DynBindList::starting_at(1);
+    let mut clauses = Vec::new();
+    let mut filter_desc = Vec::new();
+
+    match params
+        .status
+        .as_deref()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .as_deref()
+    {
+        Some("ACTIVE") => {
+            clauses.push("AND t.is_active = TRUE".to_string());
+            filter_desc.push("Estado: Activos".to_string());
+        }
+        Some("INACTIVE") => {
+            clauses.push("AND t.is_active = FALSE".to_string());
+            filter_desc.push("Estado: Inactivos".to_string());
+        }
+        _ => filter_desc.push("Estado: Todos".to_string()),
+    }
+
+    match params
+        .crew_role
+        .as_deref()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .as_deref()
+    {
+        Some("LIDER") => {
+            clauses.push("AND t.crew_role = 'LIDER'".to_string());
+            filter_desc.push("Rol: Líderes".to_string());
+        }
+        Some("AUXILIAR") => {
+            clauses.push("AND t.crew_role = 'AUXILIAR'".to_string());
+            filter_desc.push("Rol: Auxiliares".to_string());
+        }
+        _ => filter_desc.push("Rol: Todos".to_string()),
+    }
+
+    if let Some(q) = params.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let pat = format!("%{}%", crate::db::escape_ilike_pattern(q));
+        let ph = binds.push_text(pat);
+        clauses.push(format!(
+            "AND (t.full_name ILIKE {ph} ESCAPE '\\' OR COALESCE(t.code, '') ILIKE {ph} ESCAPE '\\' OR COALESCE(c.name, 'Sin Empresa') ILIKE {ph} ESCAPE '\\' OR COALESCE(b.name, 'Sin Base Asignada') ILIKE {ph} ESCAPE '\\')"
+        ));
+        filter_desc.push(format!("Búsqueda: \"{q}\""));
+    }
+
+    let base_clause = build_nullable_uuid_filter_clause(
+        &mut binds,
+        "t.base_id",
+        params.bases.as_deref(),
+        params.base_mode.as_deref(),
+        "SIN_BASE",
+    );
+    if !base_clause.is_empty() {
+        clauses.push(base_clause);
+        filter_desc.push("Filtro Base activo".to_string());
+    }
+
+    let comp_clause = build_nullable_uuid_filter_clause(
+        &mut binds,
+        "t.contractor_id",
+        params.companies.as_deref(),
+        params.company_mode.as_deref(),
+        "SIN_EMPRESA",
+    );
+    if !comp_clause.is_empty() {
+        clauses.push(comp_clause);
+        filter_desc.push("Filtro Empresa activo".to_string());
+    }
+
+    let tech_scope = auth_user.sql_base_scope_clause("t.base_id");
+    if !tech_scope.is_empty() {
+        clauses.push(tech_scope);
+    }
+
+    let wo_scope = build_technician_wo_scope(&auth_user);
+    let where_clauses = clauses.join(" ");
+    let query_str = build_technicians_catalog_query_sql(
+        &wo_scope,
+        &where_clauses,
+        "ORDER BY t.is_active DESC, t.full_name ASC, t.id ASC",
+    );
+
+    let rows: Vec<Technician> = crate::db::apply_dyn_binds_as(
+        sqlx::query_as::<_, Technician>(&query_str),
+        binds.values(),
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("export_technicians_excel query", e))?;
+
+    let subcats: Vec<(String, String)> = sqlx::query_as(
+        "SELECT UPPER(TRIM(code)), name FROM operation_subcategories",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("export_technicians_excel subcats", e))?;
+    let subcat_names: HashMap<String, String> = subcats.into_iter().collect();
+
+    let filters_label = filter_desc.join(" · ");
+    let tz_offset = params.tz_offset_minutes;
+    let date_slug = current_export_date_slug(tz_offset);
+    let cancel_blocking = cancel_flag.clone();
+    let bytes = map_blocking_export_result(
+        tokio::task::spawn_blocking(move || {
+            render_technicians_catalog_workbook(
+                &rows,
+                &subcat_names,
+                &filters_label,
+                tz_offset,
+                &cancel_blocking,
+            )
+        })
+        .await,
+        "No fue posible generar el Excel de Técnicos de Campo",
+    )?;
+    cancel_guard.mark_completed();
+
+    let filename = format!("ordexa_catalogo_tecnicos_{date_slug}.xlsx");
+    let content_disp = format!("attachment; filename=\"{filename}\"");
+    let mut resp = Response::new(Body::from(bytes));
+    *resp.status_mut() = StatusCode::OK;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+    );
+    if let Ok(hv) = HeaderValue::from_str(&content_disp) {
+        headers.insert(header::CONTENT_DISPOSITION, hv);
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
 }
 
 pub async fn create_technician(
@@ -248,29 +499,57 @@ pub async fn create_technician(
     };
 
     // Validar duplicidad de DNI
-    let dni_count = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM technicians WHERE code = $1"
+    let dup_dni: Option<(bool, String)> = sqlx::query_as(
+        "SELECT is_active, full_name FROM technicians WHERE code = $1 LIMIT 1",
     )
     .bind(&dni)
-    .fetch_one(pool.as_ref())
+    .fetch_optional(pool.as_ref())
     .await
     .map_err(|e| crate::errors::db_err("create_technician check dni", e))?;
 
-    if dni_count > 0 {
-        return Err((StatusCode::BAD_REQUEST, format!("Ya existe un técnico registrado con el DNI '{}'. No se permiten duplicados.", dni)));
+    if let Some((is_active, existing_name)) = dup_dni {
+        if !is_active {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Ya existe un técnico INACTIVO con el DNI '{}' ({}). Reactívalo desde el filtro 'Inactivos' en Catálogos en lugar de duplicarlo.",
+                    dni, existing_name
+                ),
+            ));
+        }
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "Ya existe un técnico registrado con el DNI '{}'. No se permiten duplicados.",
+                dni
+            ),
+        ));
     }
 
     // Validar duplicidad de Nombre
-    let name_count = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM technicians WHERE UPPER(TRIM(full_name)) = $1"
+    let dup_name: Option<(bool, Option<String>)> = sqlx::query_as(
+        "SELECT is_active, code FROM technicians WHERE UPPER(TRIM(full_name)) = $1 LIMIT 1",
     )
     .bind(&name)
-    .fetch_one(pool.as_ref())
+    .fetch_optional(pool.as_ref())
     .await
     .map_err(|e| crate::errors::db_err("create_technician check name", e))?;
 
-    if name_count > 0 {
-        return Err((StatusCode::BAD_REQUEST, format!("Ya existe un técnico registrado con el nombre '{}'.", name)));
+    if let Some((is_active, existing_code)) = dup_name {
+        if !is_active {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Ya existe un técnico INACTIVO con el nombre '{}' (DNI {}). Reactívalo desde el filtro 'Inactivos' en Catálogos.",
+                    name,
+                    existing_code.as_deref().unwrap_or("N/A")
+                ),
+            ));
+        }
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("Ya existe un técnico registrado con el nombre '{}'.", name),
+        ));
     }
 
     let crew_role = normalize_technician_crew_role(payload.crew_role.as_deref())?;
@@ -287,13 +566,16 @@ pub async fn create_technician(
         WITH inserted AS (
             INSERT INTO technicians (code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active)
             VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
-            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, created_at, updated_at
+            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, status_note, status_changed_at, status_changed_by_name, created_at, updated_at
         )
         SELECT 
             i.id, i.code, i.full_name, i.base_id, b.name AS base_name,
             i.contractor_id, c.name AS contractor_name, i.phone, i.is_active,
             i.crew_role,
             i.default_category_code,
+            i.status_note,
+            i.status_changed_at,
+            i.status_changed_by_name,
             0::int8 AS active_orders_count,
             0::int8 AS scheduled_active_orders_count,
             0::int8 AS completed_orders_count,
@@ -576,7 +858,7 @@ pub async fn update_technician(
                 crew_role = $8,
                 updated_at = NOW()
             WHERE id = $9
-            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, created_at, updated_at
+            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, status_note, status_changed_at, status_changed_by, status_changed_by_name, created_at, updated_at
         "#,
         &auth_user,
     );
@@ -669,7 +951,7 @@ pub async fn unlink_technician_base(
             SET base_id = NULL,
                 updated_at = NOW()
             WHERE id = $1
-            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, created_at, updated_at
+            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, status_note, status_changed_at, status_changed_by, status_changed_by_name, created_at, updated_at
         "#,
         &auth_user,
     );
@@ -707,6 +989,175 @@ pub async fn unlink_technician_base(
     .await?;
 
     tx.commit().await.map_err(|e| crate::errors::db_err("unlink_technician_base commit", e))?;
+
+    Ok(Json(updated_tech))
+}
+
+pub async fn set_technician_active_status(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<SetTechnicianActiveStatusRequest>,
+) -> Result<Json<Technician>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_manage_catalog_technicians",
+        "No tienes permiso para activar o desactivar técnicos en Catálogos Maestros.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+
+    let observation = payload.observation.trim().to_string();
+    let obs_len = observation.chars().count();
+    if obs_len < 5 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "La observación es OBLIGATORIA (mínimo 5 caracteres) para activar o desactivar un técnico."
+                .to_string(),
+        ));
+    }
+    if obs_len > 500 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "La observación no puede superar los 500 caracteres.".to_string(),
+        ));
+    }
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("set_technician_active_status begin tx", e))?;
+
+    #[derive(sqlx::FromRow)]
+    struct BeforeTechStatusRow {
+        code: Option<String>,
+        full_name: String,
+        base_id: Option<Uuid>,
+        is_active: bool,
+        status_note: Option<String>,
+    }
+
+    let before = sqlx::query_as::<_, BeforeTechStatusRow>(
+        "SELECT code, full_name, base_id, is_active, status_note FROM technicians WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("set_technician_active_status lookup", e))?;
+
+    let Some(before_row) = before else {
+        return Err((StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()));
+    };
+    let BeforeTechStatusRow {
+        code,
+        full_name,
+        base_id,
+        is_active: was_active,
+        status_note: old_note,
+    } = before_row;
+
+    if !auth_user.all_bases && !auth_user.can_access_base(base_id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "No tienes acceso a la base operativa de este técnico.".to_string(),
+        ));
+    }
+
+    if was_active == payload.is_active {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            if payload.is_active {
+                format!("El técnico '{}' ya se encuentra activo.", full_name)
+            } else {
+                format!("El técnico '{}' ya se encuentra inactivo.", full_name)
+            },
+        ));
+    }
+
+    let open_orders_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM work_orders WHERE scheduled_technician_id = $1 AND NOT is_excluded_from_ense AND resolved_tab = 'ABIERTA'",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("set_technician_active_status open orders", e))?;
+
+    let update_sql = build_updated_technician_sql(
+        r#"
+            UPDATE technicians
+            SET is_active = $1,
+                status_note = $2,
+                status_changed_at = NOW(),
+                status_changed_by = $3,
+                status_changed_by_name = $4,
+                updated_at = NOW()
+            WHERE id = $5
+            RETURNING id, code, full_name, base_id, contractor_id, phone, crew_role, default_category_code, is_active, status_note, status_changed_at, status_changed_by, status_changed_by_name, created_at, updated_at
+        "#,
+        &auth_user,
+    );
+
+    let updated_tech = sqlx::query_as::<_, Technician>(&update_sql)
+        .bind(payload.is_active)
+        .bind(&observation)
+        .bind(auth_user.user_id)
+        .bind(&auth_user.full_name)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("set_technician_active_status update", e))?;
+
+    let (action_type, title, details) = if payload.is_active {
+        (
+            "TECNICO_ACTIVADO",
+            "Técnico activado",
+            format!(
+                "Se activó el técnico '{}' (DNI {}). Observación: {}",
+                updated_tech.full_name,
+                code.as_deref().unwrap_or("N/A"),
+                observation
+            ),
+        )
+    } else {
+        (
+            "TECNICO_DESACTIVADO",
+            "Técnico desactivado",
+            format!(
+                "Se desactivó el técnico '{}' (DNI {}, {} OT abiertas en campo). Observación: {}",
+                updated_tech.full_name,
+                code.as_deref().unwrap_or("N/A"),
+                open_orders_count,
+                observation
+            ),
+        )
+    };
+
+    crate::audit::log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        crate::audit::ActivityEvent {
+            module: "CATALOGOS",
+            action_type,
+            title,
+            details: Some(&details),
+            base_id: updated_tech.base_id,
+            target_label: Some(&updated_tech.full_name),
+            before_data: Some(serde_json::json!({
+                "is_active": was_active,
+                "status_note": &old_note,
+            })),
+            after_data: Some(serde_json::json!({
+                "is_active": updated_tech.is_active,
+                "status_note": &updated_tech.status_note,
+                "open_orders_at_change": open_orders_count,
+            })),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("set_technician_active_status commit", e))?;
 
     Ok(Json(updated_tech))
 }
@@ -1101,8 +1552,7 @@ pub async fn get_technicians_realtime_tracking(
             FROM technicians t
             LEFT JOIN bases b ON b.id = t.base_id
             LEFT JOIN contractors c ON c.id = t.contractor_id
-            WHERE t.is_active = TRUE
-              AND t.crew_role = 'LIDER'
+            WHERE t.crew_role = 'LIDER'
               AND ($3::text IS NULL OR (t.full_name ILIKE $3 OR t.code ILIKE $3))
               {}
               {}
@@ -1238,6 +1688,9 @@ pub async fn get_technicians_realtime_tracking(
     let mut contractor_map: HashMap<Option<Uuid>, ContractorOpsSummary> = HashMap::new();
 
     for r in rows {
+        if !r.is_active && r.total_orders == 0 {
+            continue;
+        }
         let mapped_names: Vec<String> = r.mapped_system_names
             .as_deref()
             .map(|s| s.split(',').map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect())
@@ -2102,7 +2555,8 @@ pub async fn set_technician_daily_role(
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_technician_crew_role;
+    use super::{build_nullable_uuid_filter_clause, normalize_technician_crew_role};
+    use uuid::Uuid;
 
     #[test]
     fn normalizes_technician_crew_role_strictly() {
@@ -2111,5 +2565,37 @@ mod tests {
         assert_eq!(normalize_technician_crew_role(Some("lider")).unwrap(), "LIDER");
         assert_eq!(normalize_technician_crew_role(Some(" auxiliar ")).unwrap(), "AUXILIAR");
         assert!(normalize_technician_crew_role(Some("SUPERVISOR")).is_err());
+    }
+
+    #[test]
+    fn builds_nullable_uuid_filter_clauses_for_include_and_exclude_modes() {
+        let mut binds = crate::db::DynBindList::starting_at(1);
+        let u1 = Uuid::from_u128(11);
+
+        let inc_null_only =
+            build_nullable_uuid_filter_clause(&mut binds, "t.base_id", Some("SIN_BASE"), Some("include"), "SIN_BASE");
+        assert_eq!(inc_null_only, "AND t.base_id IS NULL");
+
+        let exc_null_only =
+            build_nullable_uuid_filter_clause(&mut binds, "t.base_id", Some("SIN_BASE"), Some("exclude"), "SIN_BASE");
+        assert_eq!(exc_null_only, "AND t.base_id IS NOT NULL");
+
+        let inc_mixed = build_nullable_uuid_filter_clause(
+            &mut binds,
+            "t.base_id",
+            Some(&format!("SIN_BASE,{u1}")),
+            Some("include"),
+            "SIN_BASE",
+        );
+        assert_eq!(inc_mixed, "AND (t.base_id IS NULL OR t.base_id = ANY($1::uuid[]))");
+
+        let exc_uuid_only = build_nullable_uuid_filter_clause(
+            &mut binds,
+            "t.base_id",
+            Some(&u1.to_string()),
+            Some("exclude"),
+            "SIN_BASE",
+        );
+        assert_eq!(exc_uuid_only, "AND (t.base_id IS NULL OR NOT (t.base_id = ANY($2::uuid[])))");
     }
 }

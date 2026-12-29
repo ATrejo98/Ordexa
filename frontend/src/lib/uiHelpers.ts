@@ -833,3 +833,51 @@ export function resolveEffectiveOrdersAndWarrantyAccess(
     canAuditWarranties,
   };
 }
+
+export function resolveCanExportCatalogTechnicians(
+  permissions: Partial<Record<string, boolean>> | null | undefined,
+  hierarchyRank: number
+): boolean {
+  const raw = permissions || {};
+  const catMasterDefault = hierarchyRank >= 80;
+  const rawCatMaster =
+    typeof raw.can_view_catalogs_masters === 'boolean'
+      ? Boolean(raw.can_view_catalogs_masters)
+      : undefined;
+  const anyCatSubSpecified =
+    raw.can_view_catalog_technicians !== undefined ||
+    raw.can_manage_catalog_technicians !== undefined ||
+    raw.can_view_catalog_companies !== undefined ||
+    raw.can_manage_catalog_companies !== undefined ||
+    raw.can_view_catalog_order_types !== undefined ||
+    raw.can_manage_catalog_order_types !== undefined ||
+    raw.can_view_catalog_mct_statuses !== undefined ||
+    raw.can_manage_catalog_mct_statuses !== undefined;
+
+  const canViewCatalogsMaster =
+    rawCatMaster === false
+      ? false
+      : rawCatMaster !== undefined
+        ? rawCatMaster
+        : anyCatSubSpecified
+          ? true
+          : catMasterDefault;
+  if (!canViewCatalogsMaster) return false;
+
+  const rv =
+    typeof raw.can_view_catalog_technicians === 'boolean'
+      ? Boolean(raw.can_view_catalog_technicians)
+      : undefined;
+  const rm =
+    typeof raw.can_manage_catalog_technicians === 'boolean'
+      ? Boolean(raw.can_manage_catalog_technicians)
+      : undefined;
+  const manageTechs =
+    rv === false ? false : rm !== undefined ? rm : rv === true ? false : canViewCatalogsMaster;
+  const viewTechs = manageTechs ? true : rv !== undefined ? rv : rm === false ? false : canViewCatalogsMaster;
+  if (!viewTechs) return false;
+
+  return typeof raw.can_export_catalog_technicians === 'boolean'
+    ? Boolean(raw.can_export_catalog_technicians)
+    : hierarchyRank >= 100;
+}

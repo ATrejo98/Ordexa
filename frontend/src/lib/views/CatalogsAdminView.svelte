@@ -16,6 +16,7 @@
   } from '../uiHelpers';
   import { appSession } from '../state/appSession.svelte';
   import { catalogsStore } from '../state/catalogsStore.svelte';
+  import type { Technician } from '../types';
 
   const loadBrandingGovernancePanel = () => import('../components/BrandingGovernancePanel.svelte');
   const loadOperationalResetPanel = () => import('../components/OperationalResetPanel.svelte');
@@ -54,8 +55,8 @@
                 >
                   <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                   <span>Técnicos de Campo</span>
-                  <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-[#0080FF] font-mono font-semibold">
-                    {catalogsStore.allTechnicians.length}
+                  <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-[#0080FF] font-mono font-semibold" title={`${catalogsStore.activeTechniciansCount} activos / ${catalogsStore.inactiveTechniciansCount} inactivos`}>
+                    {catalogsStore.activeTechniciansCount}{#if catalogsStore.inactiveTechniciansCount > 0}/{catalogsStore.allTechnicians.length}{/if}
                   </span>
                   {#if !appSession.canManageCatTechs}
                     <span class="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">Vista</span>
@@ -1412,26 +1413,245 @@
               {/if}
 
               <!-- LISTADO DE TÉCNICOS -->
-              <div class={`border rounded-lg p-5 shadow-sm transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
-                <div class="flex flex-wrap items-center justify-between gap-3 mb-3 pb-3 border-b border-slate-700/60">
-                  <div>
-                    <h2 class={`text-base font-bold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
-                      Catálogo de Técnicos de Campo ({catalogsStore.filteredTechniciansForAdmin.length}{#if catalogsStore.filteredTechniciansForAdmin.length !== catalogsStore.allTechnicians.length}{' '}de {catalogsStore.allTechnicians.length}{/if})
-                    </h2>
-                    <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                      <strong class="text-[#0080FF]">{catalogsStore.leadersCount} Líderes</strong> (OTs, Monitoreo y Checklists) · <strong class="text-violet-400">{catalogsStore.auxiliariesCount} Auxiliares</strong> (Solo Checklists).
-                    </p>
+              {#snippet techBaseBadge(t: Technician)}
+                {#if t.base_id && t.base_name}
+                  <span class={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                      : 'bg-sky-50 text-sky-700 border-sky-300'
+                  }`}>
+                    {t.base_name}
+                  </span>
+                {:else}
+                  <span class={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      : 'bg-amber-50 text-amber-700 border-amber-300'
+                  }`}>
+                    Sin Base Asignada
+                  </span>
+                {/if}
+              {/snippet}
+
+              {#snippet techRoleBadge(t: Technician, showSoloChecklist = false)}
+                {#if t.crew_role === 'AUXILIAR'}
+                  <span class={`inline-block px-1.5 py-0.5 rounded font-sans text-[10px] font-bold border whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
+                      : 'bg-violet-50 text-violet-700 border-violet-300'
+                  }`}>
+                    {showSoloChecklist ? 'AUXILIAR · Solo Checklist' : 'AUXILIAR'}
+                  </span>
+                {:else}
+                  <span class={`inline-block px-1.5 py-0.5 rounded font-sans text-[10px] font-bold border whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                  }`}>
+                    LÍDER
+                  </span>
+                {/if}
+              {/snippet}
+
+              {#snippet techSpecialtyBadge(t: Technician)}
+                {#if t.default_category_code && t.crew_role !== 'AUXILIAR'}
+                  <span class={`inline-block px-1.5 py-0.5 rounded font-sans text-[10px] font-bold border whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-blue-500/15 text-[#0080FF] border-blue-500/30'
+                      : 'bg-blue-50 text-blue-700 border-blue-200'
+                  }`}>
+                    {catalogsStore.getSubcategoryDisplayName(t.default_category_code)}
+                  </span>
+                {/if}
+              {/snippet}
+
+              {#snippet techOrdersMeta(t: Technician, inline = false)}
+                {#if t.crew_role === 'AUXILIAR'}
+                  <span class={`text-[10px] px-2 py-0.5 rounded border font-semibold inline-block whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-violet-500/10 text-violet-300 border-violet-500/25'
+                      : 'bg-violet-50 text-violet-700 border-violet-200'
+                  }`}>
+                    Checklists
+                  </span>
+                {:else if inline}
+                  <div class="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+                    <span class="text-[10px] text-slate-400 font-mono">
+                      <span class="text-emerald-400 font-semibold">{t.active_orders_count ?? 0} act</span> · <span class={appSession.isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{t.completed_orders_count ?? 0} fin</span>
+                    </span>
+                    <span class={`font-mono text-[11px] px-2 py-0.5 rounded font-bold ${
+                      (t.total_orders_count ?? 0) > 0
+                        ? (appSession.isDarkMode ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'bg-sky-50 text-sky-700 border border-sky-200')
+                        : (appSession.isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500')
+                    }`} title="Total de órdenes históricas vinculadas (activas + finalizadas)">
+                      {t.total_orders_count ?? 0} Totales
+                    </span>
+                  </div>
+                {:else}
+                  <div class="text-right">
+                    <span class={`font-mono text-xs px-2 py-0.5 rounded font-bold inline-block ${
+                      (t.total_orders_count ?? 0) > 0
+                        ? (appSession.isDarkMode ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'bg-sky-50 text-sky-700 border border-sky-200')
+                        : (appSession.isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500')
+                    }`} title="Total de órdenes históricas vinculadas (activas + finalizadas)">
+                      {t.total_orders_count ?? 0} Totales
+                    </span>
+                    <div class="text-[9px] text-slate-400 font-mono mt-0.5">
+                      <span class="text-emerald-400 font-semibold">{t.active_orders_count ?? 0} act</span> • <span class={appSession.isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{t.completed_orders_count ?? 0} fin</span>
+                    </div>
+                  </div>
+                {/if}
+              {/snippet}
+
+              {#snippet techStatusBadge(t: Technician)}
+                {#if t.is_active}
+                  <span class={`inline-block px-1.5 py-0.5 rounded font-sans text-[10px] font-bold border whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                  }`} title={t.status_note ? `Última obs: ${t.status_note}` : 'Disponible para programación y checklists'}>
+                    Activo
+                  </span>
+                {:else}
+                  <span class={`inline-block px-1.5 py-0.5 rounded font-sans text-[10px] font-bold border whitespace-nowrap ${
+                    appSession.isDarkMode
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      : 'bg-rose-50 text-rose-700 border-rose-300'
+                  }`} title={t.status_note ? `Motivo: ${t.status_note}` : 'Técnico inactivo (excluido de selectores)'}>
+                    Inactivo
+                  </span>
+                {/if}
+              {/snippet}
+
+              {#snippet techActionButtons(t: Technician)}
+                {#if appSession.canManageCatTechs}
+                  <div class="inline-flex items-center gap-1 flex-shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`tech-toggle-status-${t.id}`}
+                      onclick={() => catalogsStore.openToggleTechnicianStatus(t)}
+                      class={`p-1.5 rounded transition-colors cursor-pointer ${
+                        t.is_active
+                          ? 'text-amber-400 hover:bg-amber-500/10 hover:text-amber-300'
+                          : 'text-emerald-400 hover:bg-emerald-500/10 hover:text-emerald-300'
+                      }`}
+                      title={t.is_active ? 'Desactivar técnico (con observación)' : 'Reactivar técnico (con observación)'}
+                    >
+                      {#if t.is_active}
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                      {:else}
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                      {/if}
+                    </button>
+                    {#if t.base_id && appSession.currentUser?.all_bases}
+                      <button
+                        type="button"
+                        onclick={() => catalogsStore.handleUnlinkTechnicianBase(t)}
+                        class="p-1.5 rounded text-amber-400 hover:bg-amber-500/10 hover:text-amber-300 transition-colors cursor-pointer"
+                        title={`Desvincular de la base ${t.base_name || ''}`}
+                      >
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1M4 4l16 16"/></svg>
+                      </button>
+                    {/if}
+                    <button
+                      type="button"
+                      onclick={() => catalogsStore.openEditTechnician(t)}
+                      class="p-1.5 rounded text-sky-400 hover:bg-sky-500/10 hover:text-sky-300 transition-colors cursor-pointer"
+                      title="Editar datos del técnico"
+                    >
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => catalogsStore.handleDeleteTechnician(t)}
+                      class="p-1.5 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors cursor-pointer"
+                      title="Eliminar técnico del catálogo"
+                    >
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    </button>
+                  </div>
+                {/if}
+              {/snippet}
+
+              <div class={`border rounded-lg p-4 sm:p-5 shadow-sm transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
+                <div class={`mb-3 pb-3 border-b space-y-2.5 ${appSession.isDarkMode ? 'border-slate-700/60' : 'border-slate-200'}`}>
+                  <div class="flex flex-wrap items-start justify-between gap-2.5">
+                    <div>
+                      <h2 class={`text-base font-bold ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                        Catálogo de Técnicos de Campo ({catalogsStore.filteredTechniciansForAdmin.length}{#if catalogsStore.filteredTechniciansForAdmin.length !== catalogsStore.allTechnicians.length}{' '}de {catalogsStore.allTechnicians.length}{/if})
+                      </h2>
+                      <p class={`text-xs mt-0.5 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                        <strong class="text-emerald-400">{catalogsStore.activeTechniciansCount} Activos</strong> · <strong class="text-rose-400">{catalogsStore.inactiveTechniciansCount} Inactivos</strong> · <strong class="text-[#0080FF]">{catalogsStore.leadersCount} Líderes</strong> (OTs, Monitoreo y Checklists) · <strong class="text-violet-400">{catalogsStore.auxiliariesCount} Auxiliares</strong> (Solo Checklists).
+                      </p>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+                      {#if appSession.canExportCatTechs}
+                        <button
+                          type="button"
+                          data-testid="tech-export-excel-btn"
+                          onclick={() => void catalogsStore.handleExportTechniciansExcel()}
+                          disabled={catalogsStore.isExportingTechExcel || catalogsStore.filteredTechniciansForAdmin.length === 0}
+                          class="h-8 px-3 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                          title="Exportar catálogo filtrado de técnicos a Excel (.xlsx)"
+                        >
+                          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                          <span>{catalogsStore.isExportingTechExcel ? 'Generando...' : 'Exportar Excel'}</span>
+                        </button>
+                      {/if}
+
+                      <div
+                        class={`inline-flex items-center rounded-lg p-0.5 border flex-shrink-0 ${
+                          appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
+                        }`}
+                        role="group"
+                        aria-label="Modo de visualización del catálogo de técnicos"
+                      >
+                        <button
+                          type="button"
+                          data-testid="tech-view-list-btn"
+                          onclick={() => (catalogsStore.techViewMode = 'list')}
+                          class={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            catalogsStore.techViewMode === 'list'
+                              ? 'bg-[#0080FF] text-white shadow-sm'
+                              : appSession.isDarkMode
+                                ? 'text-slate-300 hover:text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                          title="Vista en lista compacta"
+                        >
+                          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
+                          <span>Lista</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="tech-view-cards-btn"
+                          onclick={() => (catalogsStore.techViewMode = 'cards')}
+                          class={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            catalogsStore.techViewMode === 'cards'
+                              ? 'bg-[#0080FF] text-white shadow-sm'
+                              : appSession.isDarkMode
+                                ? 'text-slate-300 hover:text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                          title="Vista en tarjetas"
+                        >
+                          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+                          <span>Tarjetas</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
-                  <div class="flex flex-wrap items-center gap-1.5">
+                  <div class="flex flex-wrap items-center gap-2">
                     <div class={`inline-flex rounded-full border p-0.5 text-xs font-medium ${
                       appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'
                     }`}>
                       <button
                         type="button"
-                        onclick={() => (catalogsStore.techCatalogRoleFilter = 'ALL')}
-                        class={`px-3 py-1 rounded-full cursor-pointer transition ${
-                          catalogsStore.techCatalogRoleFilter === 'ALL'
+                        onclick={() => (catalogsStore.techCatalogStatusFilter = 'ALL')}
+                        class={`px-2.5 py-1 rounded-full cursor-pointer transition ${
+                          catalogsStore.techCatalogStatusFilter === 'ALL'
                             ? 'bg-[#0080FF] text-white font-semibold'
                             : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                         }`}
@@ -1440,8 +1660,46 @@
                       </button>
                       <button
                         type="button"
+                        onclick={() => (catalogsStore.techCatalogStatusFilter = 'ACTIVE')}
+                        class={`px-2.5 py-1 rounded-full cursor-pointer transition ${
+                          catalogsStore.techCatalogStatusFilter === 'ACTIVE'
+                            ? 'bg-emerald-600 text-white font-semibold'
+                            : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Activos ({catalogsStore.activeTechniciansCount})
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.techCatalogStatusFilter = 'INACTIVE')}
+                        class={`px-2.5 py-1 rounded-full cursor-pointer transition ${
+                          catalogsStore.techCatalogStatusFilter === 'INACTIVE'
+                            ? 'bg-rose-600 text-white font-semibold'
+                            : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Inactivos ({catalogsStore.inactiveTechniciansCount})
+                      </button>
+                    </div>
+
+                    <div class={`inline-flex rounded-full border p-0.5 text-xs font-medium ${
+                      appSession.isDarkMode ? 'bg-white/[0.03] border-white/[0.08]' : 'bg-slate-100 border-slate-200'
+                    }`}>
+                      <button
+                        type="button"
+                        onclick={() => (catalogsStore.techCatalogRoleFilter = 'ALL')}
+                        class={`px-2.5 py-1 rounded-full cursor-pointer transition ${
+                          catalogsStore.techCatalogRoleFilter === 'ALL'
+                            ? 'bg-[#0080FF] text-white font-semibold'
+                            : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Rol: Todos
+                      </button>
+                      <button
+                        type="button"
                         onclick={() => (catalogsStore.techCatalogRoleFilter = 'LIDER')}
-                        class={`px-3 py-1 rounded-full cursor-pointer transition ${
+                        class={`px-2.5 py-1 rounded-full cursor-pointer transition ${
                           catalogsStore.techCatalogRoleFilter === 'LIDER'
                             ? 'bg-[#0080FF] text-white font-semibold'
                             : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1452,7 +1710,7 @@
                       <button
                         type="button"
                         onclick={() => (catalogsStore.techCatalogRoleFilter = 'AUXILIAR')}
-                        class={`px-3 py-1 rounded-full cursor-pointer transition ${
+                        class={`px-2.5 py-1 rounded-full cursor-pointer transition ${
                           catalogsStore.techCatalogRoleFilter === 'AUXILIAR'
                             ? 'bg-violet-600 text-white font-semibold'
                             : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -1462,12 +1720,12 @@
                       </button>
                     </div>
 
-                    <div class="relative">
+                    <div class="relative w-full sm:w-56">
                       <input
                         type="text"
                         bind:value={catalogsStore.techCatalogSearch}
                         placeholder="Buscar técnico, DNI o base..."
-                        class={`h-8 pl-8 pr-7 text-xs rounded-full border transition-colors w-48 outline-none ${
+                        class={`w-full h-8 pl-8 pr-7 text-xs rounded-full border transition-colors outline-none ${
                           appSession.isDarkMode
                             ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
                             : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-[#0080FF]/60'
@@ -1508,7 +1766,7 @@
                       title="Filtrar técnicos por empresa o contratista (Incluir / Excluir)"
                     />
 
-                    {#if catalogsStore.techCatalogSearch || catalogsStore.techCatalogRoleFilter !== 'ALL' || catalogsStore.techCatalogBaseFilter.size > 0 || catalogsStore.techCatalogBaseMode !== 'include' || catalogsStore.techCatalogCompanyFilter.size > 0 || catalogsStore.techCatalogCompanyMode !== 'include'}
+                    {#if catalogsStore.techCatalogSearch || catalogsStore.techCatalogRoleFilter !== 'ALL' || catalogsStore.techCatalogStatusFilter !== 'ALL' || catalogsStore.techCatalogBaseFilter.size > 0 || catalogsStore.techCatalogBaseMode !== 'include' || catalogsStore.techCatalogCompanyFilter.size > 0 || catalogsStore.techCatalogCompanyMode !== 'include'}
                       <button
                         type="button"
                         onclick={() => catalogsStore.resetTechCatalogFilters()}
@@ -1536,99 +1794,147 @@
                     messageClass="font-medium text-sm"
                     message="No se encontraron técnicos con los filtros aplicados."
                   />
+                {:else if catalogsStore.techViewMode === 'list'}
+                  <!-- MÓVIL (< 768px): LISTA COMPACTA -->
+                  <div class={`md:hidden rounded-xl border divide-y overflow-hidden ${
+                    appSession.isDarkMode ? 'bg-[#060a14] border-slate-800 divide-slate-800/70' : 'bg-white border-slate-200 divide-slate-100'
+                  }`}>
+                    {#each catalogsStore.filteredTechniciansForAdmin as t, idx (t.id)}
+                      <div class={`p-3 space-y-1.5 ${!t.is_active ? 'opacity-75' : ''}`}>
+                        <div class="flex items-start justify-between gap-2">
+                          <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                              <span class="text-[10px] font-mono text-slate-400 tabular-nums">{idx + 1}.</span>
+                              <span class={`font-bold text-xs truncate ${appSession.isDarkMode ? 'text-[#0080FF]' : 'text-[#0066CC]'}`}>
+                                {t.full_name}
+                              </span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span class="text-[10px] font-mono font-bold text-amber-400">DNI: {t.code || 'SIN DNI'}</span>
+                              {@render techRoleBadge(t)}
+                              {@render techStatusBadge(t)}
+                              {@render techSpecialtyBadge(t)}
+                            </div>
+                          </div>
+                          {@render techActionButtons(t)}
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px]">
+                          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span class={`truncate ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                              {t.contractor_name || 'Sin Empresa'}
+                            </span>
+                            {@render techBaseBadge(t)}
+                          </div>
+                          {@render techOrdersMeta(t, true)}
+                        </div>
+                        {#if t.status_note}
+                          <div class={`text-[10px] truncate ${!t.is_active ? 'text-rose-400/90' : 'text-slate-400'}`} title={t.status_note}>
+                            Obs. estado: {t.status_note}
+                          </div>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+
+                  <!-- DESKTOP / TABLET (>= 768px): LISTA TABULAR DE ALTA DENSIDAD -->
+                  <div class={`hidden md:block overflow-x-auto rounded-xl border ${
+                    appSession.isDarkMode ? 'border-slate-800 bg-[#060a14]' : 'border-slate-200 bg-white'
+                  }`}>
+                    <table class="w-full text-left text-xs border-collapse">
+                      <thead class={`text-[10px] uppercase tracking-wider font-bold border-b ${
+                        appSession.isDarkMode
+                          ? 'bg-[#091020] border-slate-800 text-slate-400'
+                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}>
+                        <tr>
+                          <th class="py-2 px-3 w-10 text-center">#</th>
+                          <th class="py-2 px-3">Técnico</th>
+                          <th class="py-2 px-3 whitespace-nowrap">DNI</th>
+                          <th class="py-2 px-3 whitespace-nowrap">Rol</th>
+                          <th class="py-2 px-3 whitespace-nowrap">Estado</th>
+                          <th class="py-2 px-3">Empresa / Proveedor</th>
+                          <th class="py-2 px-3">Base</th>
+                          <th class="py-2 px-3 text-right whitespace-nowrap">Carga / OTs</th>
+                          {#if appSession.canManageCatTechs}
+                            <th class="py-2 px-3 text-right whitespace-nowrap">Acciones</th>
+                          {/if}
+                        </tr>
+                      </thead>
+                      <tbody class={`divide-y ${appSession.isDarkMode ? 'divide-slate-800/60' : 'divide-slate-100'}`}>
+                        {#each catalogsStore.filteredTechniciansForAdmin as t, idx (t.id)}
+                          <tr class={`transition-colors ${!t.is_active ? 'opacity-75' : ''} ${appSession.isDarkMode ? 'hover:bg-slate-900/50 text-slate-200' : 'hover:bg-slate-50 text-slate-800'}`}>
+                            <td class="py-2 px-3 text-center text-[11px] font-mono text-slate-400 tabular-nums">{idx + 1}</td>
+                            <td class="py-2 px-3 min-w-[210px] max-w-[300px]">
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <span class={`font-bold text-xs ${appSession.isDarkMode ? 'text-[#0080FF]' : 'text-[#0066CC]'}`}>
+                                  {t.full_name}
+                                </span>
+                                {@render techSpecialtyBadge(t)}
+                              </div>
+                              {#if t.status_note}
+                                <div class={`text-[10px] truncate mt-0.5 ${!t.is_active ? 'text-rose-400/90' : 'text-slate-400'}`} title={t.status_note}>
+                                  Obs: {t.status_note}
+                                </div>
+                              {/if}
+                            </td>
+                            <td class="py-2 px-3 font-mono text-[11px] font-bold text-amber-400 whitespace-nowrap tabular-nums">
+                              {t.code || 'SIN DNI'}
+                            </td>
+                            <td class="py-2 px-3 whitespace-nowrap">
+                              {@render techRoleBadge(t)}
+                            </td>
+                            <td class="py-2 px-3 whitespace-nowrap">
+                              {@render techStatusBadge(t)}
+                            </td>
+                            <td class={`py-2 px-3 text-[11px] max-w-[220px] truncate ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-700'}`} title={t.contractor_name || 'Sin Empresa'}>
+                              {t.contractor_name || 'Sin Empresa'}
+                            </td>
+                            <td class="py-2 px-3 whitespace-nowrap">
+                              {@render techBaseBadge(t)}
+                            </td>
+                            <td class="py-2 px-3 text-right whitespace-nowrap">
+                              {@render techOrdersMeta(t, true)}
+                            </td>
+                            {#if appSession.canManageCatTechs}
+                              <td class="py-2 px-3 text-right whitespace-nowrap">
+                                {@render techActionButtons(t)}
+                              </td>
+                            {/if}
+                          </tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
                 {:else}
-                  <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                    {#each catalogsStore.filteredTechniciansForAdmin as t}
-                      <div class={`p-3 rounded-md border flex items-center justify-between ${
+                  <!-- VISTA EN TARJETAS -->
+                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {#each catalogsStore.filteredTechniciansForAdmin as t (t.id)}
+                      <div class={`p-3 rounded-md border flex items-center justify-between gap-2 ${!t.is_active ? 'opacity-75' : ''} ${
                         appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
                       }`}>
-                        <div class="overflow-hidden">
-                          <div class="font-bold text-xs truncate text-[#0080FF]">{t.full_name}</div>
+                        <div class="overflow-hidden min-w-0">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="font-bold text-xs truncate text-[#0080FF]">{t.full_name}</span>
+                            {@render techStatusBadge(t)}
+                          </div>
                           <div class={`text-[10px] font-medium truncate mt-0.5 flex items-center gap-1.5 flex-wrap ${appSession.isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>
                             <span>{t.contractor_name || 'Sin Empresa'}</span>
-                            {#if t.base_id && t.base_name}
-                              <span class={`px-1.5 py-0.2 rounded border font-semibold ${
-                                appSession.isDarkMode
-                                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                                  : 'bg-sky-50 text-sky-700 border-sky-300'
-                              }`}>
-                                {t.base_name}
-                              </span>
-                            {:else}
-                              <span class={`px-1.5 py-0.2 rounded border font-semibold ${
-                                appSession.isDarkMode
-                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                  : 'bg-amber-50 text-amber-700 border-amber-300'
-                              }`}>
-                                Sin Base Asignada
-                              </span>
-                            {/if}
+                            {@render techBaseBadge(t)}
                           </div>
                           <div class="text-[10px] text-slate-400 font-mono mt-0.5 flex items-center gap-1.5 flex-wrap">
                             <span class="text-amber-400 font-bold">DNI: {t.code || 'SIN DNI'}</span>
-                            {#if t.crew_role === 'AUXILIAR'}
-                              <span class="px-1.5 py-0.2 rounded bg-violet-500/15 text-violet-300 font-sans font-bold border border-violet-500/35">
-                                AUXILIAR · Solo Checklist
-                              </span>
-                            {:else}
-                              <span class="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 font-sans font-bold border border-emerald-500/30">
-                                LÍDER
-                              </span>
-                            {/if}
-                            {#if t.default_category_code && t.crew_role !== 'AUXILIAR'}
-                              <span class="px-1.5 py-0.2 rounded bg-blue-500/15 text-[#0080FF] font-sans font-bold border border-blue-500/30">
-                                {catalogsStore.getSubcategoryDisplayName(t.default_category_code)}
-                              </span>
-                            {/if}
+                            {@render techRoleBadge(t, true)}
+                            {@render techSpecialtyBadge(t)}
                           </div>
+                          {#if t.status_note}
+                            <div class={`text-[10px] truncate mt-0.5 ${!t.is_active ? 'text-rose-400/90' : 'text-slate-400'}`} title={t.status_note}>
+                              Obs: {t.status_note}
+                            </div>
+                          {/if}
                         </div>
                         <div class="flex items-center gap-1.5 flex-shrink-0">
-                          {#if t.crew_role === 'AUXILIAR'}
-                            <div class="text-right">
-                              <span class="text-[10px] px-2 py-0.5 rounded bg-violet-500/10 text-violet-300 border border-violet-500/25 font-semibold inline-block">
-                                Checklists
-                              </span>
-                            </div>
-                          {:else}
-                            <div class="text-right">
-                              <span class={`font-mono text-xs px-2 py-0.5 rounded font-bold inline-block ${
-                                (t.total_orders_count ?? 0) > 0 ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'bg-slate-800 text-slate-400'
-                              }`} title="Total de órdenes históricas vinculadas (activas + finalizadas)">
-                                {t.total_orders_count ?? 0} Totales
-                              </span>
-                              <div class="text-[9px] text-slate-400 font-mono mt-0.5">
-                                <span class="text-emerald-400 font-semibold">{t.active_orders_count ?? 0} act</span> • <span class="text-slate-300">{t.completed_orders_count ?? 0} fin</span>
-                              </div>
-                            </div>
-                          {/if}
-                          {#if appSession.canManageCatTechs}
-                            {#if t.base_id && appSession.currentUser?.all_bases}
-                              <button
-                                type="button"
-                                onclick={() => catalogsStore.handleUnlinkTechnicianBase(t)}
-                                class="p-1 rounded text-amber-400 hover:bg-amber-500/10 hover:text-amber-300 transition-colors cursor-pointer"
-                                title={`Desvincular de la base ${t.base_name || ''}`}
-                              >
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1M4 4l16 16"/></svg>
-                              </button>
-                            {/if}
-                            <button 
-                              type="button"
-                              onclick={() => catalogsStore.openEditTechnician(t)}
-                              class="p-1 rounded text-sky-400 hover:bg-sky-500/10 hover:text-sky-300 transition-colors cursor-pointer"
-                              title="Editar datos del técnico"
-                            >
-                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
-                            </button>
-                            <button 
-                              type="button"
-                              onclick={() => catalogsStore.handleDeleteTechnician(t)}
-                              class="p-1 rounded text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors cursor-pointer"
-                              title="Eliminar técnico del catálogo"
-                            >
-                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                            </button>
-                          {/if}
+                          {@render techOrdersMeta(t)}
+                          {@render techActionButtons(t)}
                         </div>
                       </div>
                     {/each}
@@ -5090,6 +5396,116 @@
           {catalogsStore.isUpdatingTech ? 'Guardando...' : 'Guardar Cambios'}
         </button>
       </div>
+  </ModalShell>
+{/if}
+
+<!-- MODAL: ACTIVAR / DESACTIVAR TÉCNICO CON OBSERVACIÓN OBLIGATORIA -->
+{#if catalogsStore.statusTargetTechnician}
+  {@const targetTech = catalogsStore.statusTargetTechnician}
+  {@const openFieldOrders = targetTech.scheduled_active_orders_count ?? targetTech.active_orders_count ?? 0}
+  {@const isDeactivating = !catalogsStore.statusTargetActive}
+  <ModalShell
+    zIndexClass="z-50"
+    panelClass="bg-[#0f172a] border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
+  >
+    <div class="flex items-center gap-3">
+      <div class={`w-10 h-10 rounded-xl flex items-center justify-center border flex-shrink-0 ${
+        isDeactivating
+          ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+          : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+      }`}>
+        {#if isDeactivating}
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        {:else}
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        {/if}
+      </div>
+      <div>
+        <h3 class="text-sm font-bold text-white">
+          {isDeactivating ? 'Desactivar Técnico de Campo' : 'Reactivar Técnico de Campo'}
+        </h3>
+        <p class="text-xs text-slate-400">
+          {isDeactivating
+            ? 'Saldrá de los selectores de asignación y checklists sin perder su historial.'
+            : 'Volverá a estar disponible en asignaciones, monitoreo y checklists.'}
+        </p>
+      </div>
+    </div>
+
+    <div class="rounded-xl border border-slate-800 bg-[#060a14] p-3 text-xs space-y-1">
+      <div class="font-bold text-[#0080FF]">{targetTech.full_name}</div>
+      <div class="text-slate-300 flex flex-wrap items-center gap-2 text-[11px]">
+        <span class="font-mono text-amber-400">DNI: {targetTech.code || 'SIN DNI'}</span>
+        <span>·</span>
+        <span>{targetTech.contractor_name || 'Sin Empresa'}</span>
+        <span>·</span>
+        <span>{targetTech.base_name || 'Sin Base'}</span>
+      </div>
+    </div>
+
+    {#if isDeactivating && openFieldOrders > 0}
+      <div class="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] text-amber-200 leading-relaxed">
+        <strong>Atención operativa:</strong> este técnico registra <strong>{openFieldOrders}</strong> orden(es) abierta(s) en campo. Al desactivarlo no podrá recibir nuevas asignaciones, pero sus órdenes actuales seguirán vinculadas a él hasta ser reasignadas o liquidadas.
+      </div>
+    {/if}
+
+    {#if !isDeactivating && targetTech.status_note}
+      <div class="rounded-xl border border-slate-700/70 bg-slate-900/60 p-2.5 text-[11px] text-slate-300">
+        <span class="text-slate-400">Observación anterior:</span> {targetTech.status_note}
+      </div>
+    {/if}
+
+    <div>
+      <div class="flex items-center justify-between mb-1">
+        <label for="tech-status-observation" class="text-[11px] text-slate-300 font-medium">
+          Observación / Motivo <span class="text-rose-400">*</span>
+        </label>
+        <span class="text-[10px] font-mono text-slate-400">
+          {catalogsStore.statusObservation.trim().length}/500
+        </span>
+      </div>
+      <textarea
+        id="tech-status-observation"
+        rows="3"
+        maxlength="500"
+        bind:value={catalogsStore.statusObservation}
+        placeholder={isDeactivating
+          ? 'Ej: Baja definitiva por terminación laboral / Cambio de contratista...'
+          : 'Ej: Reingreso operativo autorizado por Jefatura a base SPS...'}
+        class="w-full p-2.5 rounded-xl border border-slate-700 bg-[#060a14] text-white text-xs focus:border-sky-500 focus:outline-none transition resize-none"
+      ></textarea>
+      <p class="text-[10px] text-slate-400 mt-1">
+        Campo obligatorio (mínimo 5 caracteres). Quedará guardado en bitácora y exportación Excel.
+      </p>
+    </div>
+
+    <div class="flex items-center justify-end gap-3 pt-1">
+      <button
+        type="button"
+        onclick={catalogsStore.closeToggleTechnicianStatus}
+        disabled={catalogsStore.isUpdatingTechStatus}
+        class="px-4 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 font-medium text-xs transition cursor-pointer"
+      >
+        Cancelar
+      </button>
+      <button
+        type="button"
+        data-testid="tech-confirm-status-btn"
+        onclick={() => void catalogsStore.handleConfirmTechnicianStatusChange()}
+        disabled={catalogsStore.isUpdatingTechStatus || catalogsStore.statusObservation.trim().length < 5}
+        class={`px-4 py-2 rounded-xl text-xs font-bold text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+          isDeactivating
+            ? 'bg-amber-600 hover:bg-amber-500'
+            : 'bg-emerald-600 hover:bg-emerald-500'
+        }`}
+      >
+        {catalogsStore.isUpdatingTechStatus
+          ? 'Aplicando...'
+          : isDeactivating
+            ? 'Confirmar Desactivación'
+            : 'Confirmar Reactivación'}
+      </button>
+    </div>
   </ModalShell>
 {/if}
 

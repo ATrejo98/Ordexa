@@ -120,6 +120,26 @@
     },
   ];
 
+  const CATALOG_ACTION_PERM_DEFS: Array<{
+    key: keyof RolePermissions;
+    parentCatId: string;
+    label: string;
+    desc: string;
+    defaultMinRank: number;
+    badge?: string;
+    badgeTone?: 'amber' | 'muted';
+  }> = [
+    {
+      key: 'can_export_catalog_technicians',
+      parentCatId: 'technicians',
+      label: 'Exportar Excel de Técnicos',
+      desc: 'Descarga padrón filtrado con DNI, teléfonos y observaciones de baja.',
+      defaultMinRank: 100,
+      badge: 'Por defecto Gerencia',
+      badgeTone: 'amber',
+    },
+  ];
+
   const DASHBOARD_TAB_KEYS = DASHBOARD_TAB_PERM_DEFS.map(d => d.key);
   const CATALOG_VIEW_KEYS = CATALOG_SUB_PERM_DEFS.map(d => d.viewKey);
   const CATALOG_MANAGE_KEYS = CATALOG_SUB_PERM_DEFS.map(d => d.manageKey);
@@ -209,6 +229,7 @@
       can_view_catalogs_masters: catOn,
       can_view_catalog_technicians: catOn,
       can_manage_catalog_technicians: catOn,
+      can_export_catalog_technicians: isOwner,
       can_view_catalog_companies: catOn,
       can_manage_catalog_companies: catOn,
       can_view_catalog_order_types: catOn,
@@ -311,6 +332,10 @@
       can_delete_orders: isOwner ? boolOr('can_delete_orders', Boolean(def.can_delete_orders)) : false,
       can_view_catalogs_masters: finalCatMaster,
       ...catPerms,
+      can_export_catalog_technicians:
+        finalCatMaster &&
+        Boolean(catPerms.can_view_catalog_technicians) &&
+        boolOr('can_export_catalog_technicians', Boolean(def.can_export_catalog_technicians)),
       can_view_checklists: checklistsMaster,
       can_apply_checklists: checklistsMaster && boolOr('can_apply_checklists', Boolean(def.can_apply_checklists)),
       can_manage_checklist_templates: checklistsMaster && boolOr('can_manage_checklist_templates', Boolean(def.can_manage_checklist_templates)),
@@ -348,6 +373,9 @@
     const next: RolePermissions = { ...levelPerms };
     next[def.viewKey] = mode !== 'none';
     next[def.manageKey] = mode === 'manage';
+    if (def.id === 'technicians' && mode === 'none') {
+      next.can_export_catalog_technicians = false;
+    }
     next.can_view_catalogs_masters = CATALOG_VIEW_KEYS.some(vk => Boolean(next[vk]));
     levelPerms = next;
   }
@@ -366,6 +394,11 @@
         }
       }
     }
+    if (!checked) {
+      next.can_export_catalog_technicians = false;
+    } else if (!next.can_view_catalog_technicians) {
+      next.can_export_catalog_technicians = false;
+    }
     next.can_view_catalogs_masters = checked && CATALOG_VIEW_KEYS.some(vk => Boolean(next[vk]));
     levelPerms = next;
   }
@@ -376,26 +409,35 @@
     let manage = 0;
     for (const def of CATALOG_SUB_PERM_DEFS) {
       const m = getCatalogSubMode(perms, def);
+      const techExcelSuffix =
+        def.id === 'technicians' && m !== 'none' && perms.can_export_catalog_technicians
+          ? ' + Excel'
+          : '';
       if (m === 'manage') {
         manage += 1;
-        parts.push(`${def.short}: Ver y crear`);
+        parts.push(`${def.short}: Ver y crear${techExcelSuffix}`);
       } else if (m === 'view') {
         viewOnly += 1;
-        parts.push(`${def.short}: Solo vista`);
+        parts.push(`${def.short}: Solo vista${techExcelSuffix}`);
       } else {
         parts.push(`${def.short}: Sin acceso`);
       }
     }
+    const techCanExport = Boolean(perms.can_view_catalog_technicians && perms.can_export_catalog_technicians);
     if (manage === CATALOG_SUB_PERM_DEFS.length) {
-      return { text: '', title: parts.join(' · ') };
+      return {
+        text: techCanExport ? '' : ' (sin Excel Técnicos)',
+        title: parts.join(' · '),
+      };
     }
+    const exportTag = techCanExport ? ' + Excel Técnicos' : '';
     if (manage > 0 && viewOnly > 0) {
-      return { text: ` (${manage} crear, ${viewOnly} vista)`, title: parts.join(' · ') };
+      return { text: ` (${manage} crear, ${viewOnly} vista${exportTag})`, title: parts.join(' · ') };
     }
     if (viewOnly > 0) {
-      return { text: ` (${viewOnly} solo vista)`, title: parts.join(' · ') };
+      return { text: ` (${viewOnly} solo vista${exportTag})`, title: parts.join(' · ') };
     }
-    return { text: ` (${manage}/${CATALOG_SUB_PERM_DEFS.length} crear)`, title: parts.join(' · ') };
+    return { text: ` (${manage}/${CATALOG_SUB_PERM_DEFS.length} crear${exportTag})`, title: parts.join(' · ') };
   }
 
   function getOrdersAccessMode(perms: RolePermissions): CatalogAccessMode {
@@ -444,6 +486,52 @@
       text: ` (${enabledLabels.join(' · ')})`,
       title: `Funciones activas: ${enabledLabels.join(', ')}`,
     };
+  }
+
+  function permSectionClass(dark: boolean): string {
+    return `p-3.5 rounded-xl border space-y-2.5 ${
+      dark ? 'bg-[#090f1d] border-slate-800/90' : 'bg-white border-slate-200 shadow-2xs'
+    }`;
+  }
+
+  function permCardClass(active: boolean, disabled: boolean, dark: boolean, rowLayout = true): string {
+    const tone = active
+      ? dark
+        ? 'bg-[#0e172c] border-sky-500/40 text-slate-100'
+        : 'bg-sky-50/55 border-sky-300 text-slate-900'
+      : dark
+        ? 'bg-[#060a14]/90 border-slate-800/80 text-slate-400'
+        : 'bg-slate-50 border-slate-200 text-slate-500';
+    const layout = rowLayout ? 'flex items-start gap-2.5 h-full' : 'block';
+    const interaction = disabled
+      ? 'opacity-55 cursor-not-allowed'
+      : rowLayout
+        ? 'cursor-pointer hover:border-sky-500/55'
+        : '';
+    return `p-2.5 rounded-lg border transition-colors ${layout} ${tone} ${interaction}`;
+  }
+
+  function permCounterPillClass(active: boolean, dark: boolean): string {
+    if (active) {
+      return dark
+        ? 'px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold bg-sky-500/12 border-sky-500/30 text-sky-300 shrink-0'
+        : 'px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold bg-sky-50 border-sky-200 text-sky-700 shrink-0';
+    }
+    return dark
+      ? 'px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold bg-slate-800/70 border-slate-700/80 text-slate-400 shrink-0'
+      : 'px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold bg-slate-100 border-slate-200 text-slate-500 shrink-0';
+  }
+
+  function modePillClass(mode: CatalogAccessMode, dark: boolean): string {
+    if (mode === 'manage') {
+      return 'px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide border bg-emerald-500/15 text-emerald-400 border-emerald-500/30 shrink-0';
+    }
+    if (mode === 'view') {
+      return 'px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide border bg-sky-500/15 text-sky-400 border-sky-500/30 shrink-0';
+    }
+    return dark
+      ? 'px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide border bg-slate-800/80 text-slate-400 border-slate-700 shrink-0'
+      : 'px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide border bg-slate-200 text-slate-600 border-slate-300 shrink-0';
   }
 
   function toggleChecklistMaster(checked: boolean) {
@@ -840,6 +928,10 @@
       can_export_checklists: Boolean(levelPerms.can_view_checklists) && Boolean(levelPerms.can_export_checklists),
       can_view_catalogs_masters: catMaster,
       ...sanitizedCatPerms,
+      can_export_catalog_technicians:
+        catMaster &&
+        Boolean(sanitizedCatPerms.can_view_catalog_technicians) &&
+        Boolean(levelPerms.can_export_catalog_technicians),
       can_delete_orders: isOwnerRank ? Boolean(levelPerms.can_delete_orders) : false,
       can_view_governance: Boolean(levelPerms.can_view_governance) || (isOwnerRank && Boolean(levelPerms.can_manage_governance)),
       can_manage_governance:
@@ -1992,10 +2084,121 @@
 
 <!-- MODAL: CREAR / EDITAR NIVEL DE ACCESO MODULAR -->
 {#if isLevelModalOpen}
+  {#snippet permToggleCard(props: {
+    label: string;
+    desc: string;
+    checked: boolean;
+    disabled: boolean;
+    title?: string;
+    badge?: string | null;
+    badgeTone?: 'amber' | 'muted';
+    onToggle: (checked: boolean) => void;
+  })}
+    <label
+      title={props.title ?? props.desc}
+      class={permCardClass(props.checked, props.disabled, isDarkMode)}
+    >
+      <input
+        type="checkbox"
+        checked={props.checked}
+        disabled={props.disabled}
+        onchange={(ev) => props.onToggle((ev.currentTarget as HTMLInputElement).checked)}
+        class="mt-0.5 accent-[#0080FF] shrink-0"
+      />
+      <div class="min-w-0 flex-1 leading-snug">
+        <div class="font-semibold text-[11px] flex items-center gap-1.5 flex-wrap">
+          <span>{props.label}</span>
+          {#if props.badge}
+            <span
+              class={`px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+                props.badgeTone === 'amber'
+                  ? 'bg-amber-500/12 border-amber-500/30 text-amber-400'
+                  : isDarkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-300'
+                    : 'bg-slate-100 border-slate-300 text-slate-600'
+              }`}
+            >
+              {props.badge}
+            </span>
+          {/if}
+        </div>
+        <div class="text-[10px] text-slate-400 mt-0.5">{props.desc}</div>
+      </div>
+    </label>
+  {/snippet}
+
+  {#snippet threeModeAccessGroup(props: {
+    mode: CatalogAccessMode;
+    canGrantView: boolean;
+    canGrantManage: boolean;
+    isLocked: boolean;
+    manageLabel: string;
+    viewTitle: string;
+    manageTitle: string;
+    ariaLabel: string;
+    widthClass?: string;
+    onSelect: (mode: CatalogAccessMode) => void;
+  })}
+    <div
+      role="group"
+      aria-label={props.ariaLabel}
+      class={`grid grid-cols-3 gap-1 p-0.5 rounded-lg border shrink-0 ${props.widthClass ?? 'w-full'} ${
+        isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
+      }`}
+    >
+      <button
+        type="button"
+        disabled={props.isLocked}
+        onclick={() => props.onSelect('none')}
+        class={`py-1.5 sm:py-1 px-2 rounded-md text-[10px] font-semibold transition-colors ${
+          props.isLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+        } ${
+          props.mode === 'none'
+            ? isDarkMode
+              ? 'bg-slate-700 text-white shadow-xs'
+              : 'bg-white text-slate-800 shadow-xs'
+            : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        Sin acceso
+      </button>
+      <button
+        type="button"
+        disabled={!props.canGrantView || props.isLocked}
+        onclick={() => props.onSelect('view')}
+        title={props.viewTitle}
+        class={`py-1.5 sm:py-1 px-2 rounded-md text-[10px] font-semibold transition-colors ${
+          !props.canGrantView || props.isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+        } ${
+          props.mode === 'view'
+            ? 'bg-[#0080FF] text-white shadow-xs'
+            : 'text-slate-400 hover:text-sky-300'
+        }`}
+      >
+        Solo vista
+      </button>
+      <button
+        type="button"
+        disabled={!props.canGrantManage || props.isLocked}
+        onclick={() => props.onSelect('manage')}
+        title={props.manageTitle}
+        class={`py-1.5 sm:py-1 px-2 rounded-md text-[10px] font-semibold transition-colors ${
+          !props.canGrantManage || props.isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+        } ${
+          props.mode === 'manage'
+            ? 'bg-emerald-600 text-white shadow-xs'
+            : 'text-slate-400 hover:text-emerald-300'
+        }`}
+      >
+        {props.manageLabel}
+      </button>
+    </div>
+  {/snippet}
+
   <ModalShell
     zIndexClass="z-50"
-    backdropClass="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-    panelClass={`w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden ${
+    backdropClass="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
+    panelClass={`w-full max-w-3xl rounded-2xl border shadow-2xl overflow-hidden ${
       isDarkMode ? 'bg-[#0c1324] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
     }`}
   >
@@ -2006,13 +2209,14 @@
         <button
           type="button"
           onclick={() => (isLevelModalOpen = false)}
-          class="p-2 -m-1 sm:p-0 sm:m-0 text-slate-400 hover:text-white text-sm font-bold cursor-pointer shrink-0"
+          class="p-2 -m-1 sm:p-1 sm:m-0 rounded-lg text-slate-400 hover:text-white text-sm font-bold cursor-pointer shrink-0"
+          aria-label="Cerrar modal"
         >
           ✕
         </button>
       </div>
 
-      <form onsubmit={handleSaveLevel} class="p-3.5 sm:p-5 space-y-3.5 max-h-[82vh] overflow-y-auto text-xs">
+      <form onsubmit={handleSaveLevel} class="p-4 sm:p-5 space-y-4 max-h-[82vh] overflow-y-auto text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-[11px] font-semibold mb-1" for="lvl-name">Nombre del Puesto / Nivel *</label>
@@ -2071,9 +2275,9 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div>
-            <label class="block text-[11px] font-semibold mb-1" for="lvl-rank">
+            <label class="block text-[11px] font-semibold mb-1.5" for="lvl-rank">
               Orden de Mando (Autoridad): <span class="text-[#0080FF] font-mono">{levelRank}/100</span>
             </label>
             <input
@@ -2094,26 +2298,34 @@
               disabled={Boolean(editingLevel?.is_system)}
               class="w-full accent-[#0080FF]"
             />
-            <div class="text-[10px] text-slate-400 leading-snug">
-              Oficial (30) &lt; Supervisor (50) &lt; Jefatura (80) &lt; Gerencia (100). Evita que alguien modifique puestos superiores al suyo.
+            <div class="text-[10px] text-slate-400 leading-snug mt-1">
+              Oficial (30) &lt; Supervisor (50) &lt; Jefatura (80) &lt; Gerencia (100). Evita modificar puestos superiores.
             </div>
           </div>
 
           <div>
-            <span class="block text-[11px] font-semibold mb-1">Color Identificador</span>
-            <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="block text-[11px] font-semibold mb-1.5">Color Identificador</span>
+            <div class="flex items-center gap-1.5 flex-wrap sm:flex-nowrap pt-0.5">
               {#each COLOR_PRESETS as c}
                 <button
                   type="button"
                   onclick={() => (levelColor = c)}
                   aria-label={`Color ${c}`}
-                  class={`w-6 h-6 rounded-full border-2 cursor-pointer ${
-                    levelColor.toUpperCase() === c ? 'border-white scale-110' : 'border-transparent opacity-80'
+                  class={`w-5.5 h-5.5 rounded-full border-2 cursor-pointer transition-transform shrink-0 ${
+                    levelColor.toUpperCase() === c ? 'border-white scale-110' : 'border-transparent opacity-80 hover:opacity-100'
                   }`}
                   style={`background-color: ${c};`}
                 ></button>
               {/each}
-              <input type="color" bind:value={levelColor} class="w-7 h-6 rounded cursor-pointer bg-transparent" />
+              <span class={`h-4 w-px mx-0.5 shrink-0 ${isDarkMode ? 'bg-slate-700' : 'bg-slate-300'}`}></span>
+              <input
+                type="color"
+                bind:value={levelColor}
+                title="Elegir color personalizado"
+                class={`w-7 h-6 rounded border cursor-pointer shrink-0 p-0.5 ${
+                  isDarkMode ? 'bg-[#060a14] border-slate-700' : 'bg-white border-slate-300'
+                }`}
+              />
             </div>
           </div>
         </div>
@@ -2132,198 +2344,117 @@
         </div>
 
         <!-- Capacidades de Gobierno / Seguridad -->
-        <div
-          class={`p-3 rounded-xl border space-y-2 ${
-            isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
-          }`}
-        >
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Autoridad de Gobierno y Usuarios (Modular)
+        <div class={permSectionClass(isDarkMode)}>
+          <div class={`flex items-center justify-between gap-2 pb-2 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+            <span class="text-xs font-bold tracking-tight">Autoridad de Gobierno y Usuarios</span>
+            <span class={permCounterPillClass(levelCanViewSecurity || levelCanManageRoles || levelCanManageUsers || levelCanAssignBases, isDarkMode)}>
+              {[levelCanViewSecurity, levelCanManageRoles, levelCanManageUsers, levelCanAssignBases].filter(Boolean).length}/4 activas
+            </span>
           </div>
 
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              bind:checked={levelCanViewSecurity}
-              disabled={!currentUser.can_view_security_module || Boolean(editingLevel?.is_system)}
-              class="accent-[#0080FF]"
-            />
-            <span>Ver módulo <strong>Niveles y Usuarios</strong> en la barra lateral</span>
-          </label>
-
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              bind:checked={levelCanManageRoles}
-              disabled={!currentUser.can_manage_roles || Boolean(editingLevel?.is_system)}
-              class="accent-[#0080FF]"
-            />
-            <span>Crear y editar <strong>Niveles de Acceso</strong> modulares</span>
-          </label>
-
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              bind:checked={levelCanManageUsers}
-              disabled={!currentUser.can_manage_users || Boolean(editingLevel?.is_system)}
-              class="accent-[#0080FF]"
-            />
-            <span>Crear, editar y desactivar <strong>Usuarios</strong> (con menor nivel de autoridad)</span>
-          </label>
-
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              bind:checked={levelCanAssignBases}
-              disabled={!currentUser.can_assign_bases || Boolean(editingLevel?.is_system)}
-              class="accent-[#0080FF]"
-            />
-            <span>Definir qué <strong>Bases y Sistemas</strong> puede ver cada usuario</span>
-          </label>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {@render permToggleCard({
+              label: 'Ver módulo Niveles y Usuarios',
+              desc: 'Muestra la sección en el menú lateral para consulta.',
+              checked: levelCanViewSecurity,
+              disabled: !currentUser.can_view_security_module || Boolean(editingLevel?.is_system),
+              onToggle: (c) => (levelCanViewSecurity = c),
+            })}
+            {@render permToggleCard({
+              label: 'Administrar Niveles de Acceso',
+              desc: 'Permite crear y editar perfiles modulares de menor rango.',
+              checked: levelCanManageRoles,
+              disabled: !currentUser.can_manage_roles || Boolean(editingLevel?.is_system),
+              onToggle: (c) => (levelCanManageRoles = c),
+            })}
+            {@render permToggleCard({
+              label: 'Administrar Usuarios',
+              desc: 'Permite crear, editar y desactivar cuentas dependientes.',
+              checked: levelCanManageUsers,
+              disabled: !currentUser.can_manage_users || Boolean(editingLevel?.is_system),
+              onToggle: (c) => (levelCanManageUsers = c),
+            })}
+            {@render permToggleCard({
+              label: 'Asignar Bases y Sistemas',
+              desc: 'Define qué sedes operativas y fuentes puede ver cada usuario.',
+              checked: levelCanAssignBases,
+              disabled: !currentUser.can_assign_bases || Boolean(editingLevel?.is_system),
+              onToggle: (c) => (levelCanAssignBases = c),
+            })}
+          </div>
         </div>
 
         <!-- Matriz Modular de Permisos por Módulo y Acción -->
         <div
-          class={`p-3 rounded-xl border space-y-3 ${
+          class={`p-3.5 rounded-xl border space-y-3 ${
             isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}
         >
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-              Permisos de Operación y Módulos (Modular)
+              Matriz de Permisos por Módulo y Acción
             </span>
-            <span class="text-[10px] text-slate-400">Aplica en Backend API y UI</span>
+            <span class="text-[10px] text-slate-400">Validación obligatoria en API y UI</span>
           </div>
 
           <!-- 1. Módulos Operativos -->
-          <div class="space-y-1.5">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              1. Módulos Operativos
-            </div>
-
-            <!-- Control de Órdenes (3 modos: Sin acceso / Solo vista / Ver y gestionar) -->
+          <div class={permSectionClass(isDarkMode)}>
             {#if levelPerms}
-            {@const ordersMode = getOrdersAccessMode(levelPerms)}
-            {@const callerCanViewOrders = Boolean(currentUser.permissions?.can_view_orders ?? true)}
-            {@const callerCanManageOrders = callerCanViewOrders && Boolean(currentUser.permissions?.can_manage_orders ?? true)}
-            {@const isOrdersLocked = Boolean(editingLevel?.is_system)}
-            <div
-              class={`p-2.5 rounded-lg border space-y-2 transition-colors ${
-                ordersMode === 'manage'
-                  ? isDarkMode
-                    ? 'bg-[#0c1324] border-emerald-500/40 text-slate-100'
-                    : 'bg-emerald-50/60 border-emerald-300 text-slate-900'
-                  : ordersMode === 'view'
-                    ? isDarkMode
-                      ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
-                      : 'bg-sky-50/70 border-sky-300 text-slate-900'
-                    : isDarkMode
-                      ? 'bg-[#080d1a] border-slate-800 text-slate-400'
-                      : 'bg-slate-100 border-slate-200 text-slate-500'
-              }`}
-            >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="font-semibold text-[11px]">Control de Órdenes de Trabajo</span>
-                    <span
-                      class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
-                        ordersMode === 'manage'
-                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                          : ordersMode === 'view'
-                            ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
-                            : isDarkMode
-                              ? 'bg-slate-800 text-slate-500 border border-slate-700'
-                              : 'bg-slate-200 text-slate-500 border border-slate-300'
-                      }`}
-                    >
-                      {ordersMode === 'manage' ? 'Ver y gestionar' : ordersMode === 'view' ? 'Solo vista' : 'Sin acceso'}
-                    </span>
-                  </div>
-                  <div class="text-[10px] text-slate-400 mt-0.5">
-                    Controla si este nivel entra a Control de Órdenes (<strong class="text-slate-300">Sin acceso</strong>), consulta en <strong class="text-sky-400">Solo vista</strong> o puede <strong class="text-emerald-400">programar, priorizar y registrar gestiones</strong>.
-                  </div>
-                </div>
+              {@const ordersMode = getOrdersAccessMode(levelPerms)}
+              {@const callerCanViewOrders = Boolean(currentUser.permissions?.can_view_orders ?? true)}
+              {@const callerCanManageOrders = callerCanViewOrders && Boolean(currentUser.permissions?.can_manage_orders ?? true)}
+              {@const isOrdersLocked = Boolean(editingLevel?.is_system)}
+              {@const opsEnabledCount = OPERATIVE_ONLY_DEFS.filter(d => Boolean(levelPerms[d.key]) && !(Boolean(d.ownerOnly) && Number(levelRank) < 100)).length + (ordersMode === 'none' ? 0 : 1)}
 
-                <div
-                  role="group"
-                  aria-label="Modo de acceso a Control de Órdenes"
-                  class={`grid grid-cols-3 gap-1 p-0.5 rounded-md border shrink-0 w-full sm:w-auto sm:min-w-[270px] ${
-                    isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    disabled={isOrdersLocked}
-                    onclick={() => setOrdersAccessMode('none')}
-                    class={`py-1.5 sm:py-1 px-2 rounded text-[10px] font-semibold transition-colors ${
-                      isOrdersLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
-                    } ${
-                      ordersMode === 'none'
-                        ? isDarkMode
-                          ? 'bg-slate-700 text-white'
-                          : 'bg-white text-slate-800 shadow-xs'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Sin acceso
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!callerCanViewOrders || isOrdersLocked}
-                    onclick={() => setOrdersAccessMode('view')}
-                    title={!callerCanViewOrders ? 'Tu nivel no tiene acceso a Control de Órdenes' : 'Permitir consultar órdenes sin editar programación'}
-                    class={`py-1.5 sm:py-1 px-2 rounded text-[10px] font-semibold transition-colors ${
-                      !callerCanViewOrders || isOrdersLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                    } ${
-                      ordersMode === 'view'
-                        ? 'bg-[#0080FF] text-white shadow-xs'
-                        : 'text-slate-400 hover:text-sky-300'
-                    }`}
-                  >
-                    Solo vista
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!callerCanManageOrders || isOrdersLocked}
-                    onclick={() => setOrdersAccessMode('manage')}
-                    title={!callerCanManageOrders ? 'Tu nivel solo tiene vista en Control de Órdenes' : 'Permitir programar técnicos, cambiar fechas, prioridad y bitácora'}
-                    class={`py-1.5 sm:py-1 px-2 rounded text-[10px] font-semibold transition-colors ${
-                      !callerCanManageOrders || isOrdersLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                    } ${
-                      ordersMode === 'manage'
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'text-slate-400 hover:text-emerald-300'
-                    }`}
-                  >
-                    Ver y gestionar
-                  </button>
+              <div class={`flex items-center justify-between gap-2 pb-2 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+                <span class="text-xs font-bold tracking-tight">1. Módulos Operativos</span>
+                <span class={permCounterPillClass(opsEnabledCount > 0, isDarkMode)}>
+                  {opsEnabledCount}/{OPERATIVE_ONLY_DEFS.length + 1} activos
+                </span>
+              </div>
+
+              <!-- Control de Órdenes (3 modos: Sin acceso / Solo vista / Ver y gestionar) -->
+              <div class={permCardClass(ordersMode !== 'none', false, isDarkMode, false)}>
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="font-semibold text-[11px]">Control de Órdenes de Trabajo</span>
+                      <span class={modePillClass(ordersMode, isDarkMode)}>
+                        {ordersMode === 'manage' ? 'Ver y gestionar' : ordersMode === 'view' ? 'Solo vista' : 'Sin acceso'}
+                      </span>
+                    </div>
+                    <div class="text-[10px] text-slate-400 mt-0.5 leading-snug">
+                      Define si el nivel entra en modo <strong class="text-sky-400">Solo vista</strong> o puede <strong class="text-emerald-400">programar, priorizar y registrar gestiones</strong>.
+                    </div>
+                  </div>
+
+                  {@render threeModeAccessGroup({
+                    mode: ordersMode,
+                    canGrantView: callerCanViewOrders,
+                    canGrantManage: callerCanManageOrders,
+                    isLocked: isOrdersLocked,
+                    manageLabel: 'Ver y gestionar',
+                    viewTitle: !callerCanViewOrders ? 'Tu nivel no tiene acceso a Control de Órdenes' : 'Permitir consultar órdenes sin editar programación',
+                    manageTitle: !callerCanManageOrders ? 'Tu nivel solo tiene vista en Control de Órdenes' : 'Permitir programar técnicos, cambiar fechas, prioridad y bitácora',
+                    ariaLabel: 'Modo de acceso a Control de Órdenes',
+                    widthClass: 'w-full sm:w-[276px]',
+                    onSelect: setOrdersAccessMode,
+                  })}
                 </div>
               </div>
-            </div>
-            {/if}
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {#each OPERATIVE_ONLY_DEFS as def (def.key)}
-                {@const ownerBlocked = Boolean(def.ownerOnly) && Number(levelRank) < 100}
-                {@const callerAllowed = Boolean(currentUser.permissions?.[def.key]) && !ownerBlocked}
-                <label
-                  class={`p-2 rounded-lg border flex items-start gap-2 transition-colors ${
-                    levelPerms[def.key] && !ownerBlocked
-                      ? isDarkMode
-                        ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
-                        : 'bg-white border-sky-300 text-slate-900'
-                      : isDarkMode
-                        ? 'bg-[#080d1a] border-slate-800 text-slate-400'
-                        : 'bg-slate-100 border-slate-200 text-slate-500'
-                  } ${!callerAllowed || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(levelPerms[def.key]) && !ownerBlocked}
-                    disabled={!callerAllowed || Boolean(editingLevel?.is_system)}
-                    onchange={(ev) => {
-                      const checked = (ev.currentTarget as HTMLInputElement).checked;
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {#each OPERATIVE_ONLY_DEFS as def (def.key)}
+                  {@const ownerBlocked = Boolean(def.ownerOnly) && Number(levelRank) < 100}
+                  {@const callerAllowed = Boolean(currentUser.permissions?.[def.key]) && !ownerBlocked}
+                  {@render permToggleCard({
+                    label: def.label,
+                    desc: def.desc,
+                    checked: Boolean(levelPerms[def.key]) && !ownerBlocked,
+                    disabled: !callerAllowed || Boolean(editingLevel?.is_system),
+                    badge: def.ownerOnly ? 'Solo Gerencia' : null,
+                    badgeTone: 'amber',
+                    onToggle: (checked) => {
                       levelPerms = {
                         ...levelPerms,
                         [def.key]: checked,
@@ -2332,29 +2463,17 @@
                         ...(def.key === 'can_export_field_visibility' && checked ? { can_view_field_visibility: true } : {}),
                         ...(def.key === 'can_view_field_visibility' && !checked ? { can_export_field_visibility: false } : {}),
                       };
-                    }}
-                    class="mt-0.5 accent-[#0080FF]"
-                  />
-                  <div class="min-w-0 leading-tight">
-                    <div class="font-semibold text-[11px] flex items-center gap-1.5 flex-wrap">
-                      <span>{def.label}</span>
-                      {#if def.ownerOnly}
-                        <span class="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-400">
-                          Solo Gerencia
-                        </span>
-                      {/if}
-                    </div>
-                    <div class="text-[10px] text-slate-400">{def.desc}</div>
-                  </div>
-                </label>
-              {/each}
-            </div>
+                    },
+                  })}
+                {/each}
+              </div>
+            {/if}
           </div>
 
           <!-- 2. Dashboard Estadístico (Pestañas Visibles por Nivel) -->
-          <div class={`p-2.5 rounded-lg border space-y-2 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_dashboard) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
+          <div class={permSectionClass(isDarkMode)}>
+            <div class={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_dashboard) || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                 <input
                   type="checkbox"
                   checked={Boolean(levelPerms.can_view_dashboard)}
@@ -2362,127 +2481,80 @@
                   onchange={(ev) => togglePermSubgroup('can_view_dashboard', DASHBOARD_TAB_KEYS, 'MASTER', (ev.currentTarget as HTMLInputElement).checked)}
                   class="accent-[#0080FF]"
                 />
-                <span class="font-semibold text-[11px]">2. Dashboard Estadístico — Pestañas habilitadas</span>
+                <span class="text-xs font-bold tracking-tight">2. Dashboard Estadístico</span>
               </label>
-              <span class="text-[10px] font-mono text-sky-400 font-semibold">
+              <span class={permCounterPillClass(Boolean(levelPerms.can_view_dashboard), isDarkMode)}>
                 {levelPerms.can_view_dashboard ? `${countEnabledPerms(levelPerms, DASHBOARD_TAB_KEYS)}/${DASHBOARD_TAB_KEYS.length} pestañas` : 'Oculto'}
               </span>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 pl-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {#each DASHBOARD_TAB_PERM_DEFS as tabDef (tabDef.key)}
                 {@const tabCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.[tabDef.key] ?? true)}
-                <label
-                  title={tabDef.desc}
-                  class={`px-2 py-1.5 rounded border flex items-start gap-1.5 transition-colors ${
-                    levelPerms[tabDef.key] && levelPerms.can_view_dashboard
-                      ? isDarkMode
-                        ? 'bg-[#0c1324] border-sky-500/35 text-slate-100'
-                        : 'bg-sky-50/70 border-sky-300 text-slate-900'
-                      : isDarkMode
-                        ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
-                        : 'bg-slate-50 border-slate-200 text-slate-500'
-                  } ${!tabCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(levelPerms[tabDef.key]) && Boolean(levelPerms.can_view_dashboard)}
-                    disabled={!tabCaller || Boolean(editingLevel?.is_system)}
-                    onchange={(ev) => togglePermSubgroup('can_view_dashboard', DASHBOARD_TAB_KEYS, tabDef.key, (ev.currentTarget as HTMLInputElement).checked)}
-                    class="mt-0.5 accent-[#0080FF]"
-                  />
-                  <div class="min-w-0 leading-tight">
-                    <div class="font-semibold text-[11px]">{tabDef.label}</div>
-                    <div class="text-[9px] text-slate-400">{tabDef.desc}</div>
-                  </div>
-                </label>
+                {@render permToggleCard({
+                  label: tabDef.label,
+                  desc: tabDef.desc,
+                  checked: Boolean(levelPerms[tabDef.key]) && Boolean(levelPerms.can_view_dashboard),
+                  disabled: !tabCaller || Boolean(editingLevel?.is_system),
+                  onToggle: (c) => togglePermSubgroup('can_view_dashboard', DASHBOARD_TAB_KEYS, tabDef.key, c),
+                })}
               {/each}
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-4 pt-1">
-              {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_export_dashboard_excel')].filter(Boolean) as exportDef}
-                {#if exportDef}
-                  {@const exportCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? (currentUser.hierarchy_rank >= 50))}
-                  <label
-                    class={`px-2.5 py-1.5 rounded border flex items-start gap-2 transition-colors ${
-                      levelPerms.can_export_dashboard_excel && levelPerms.can_view_dashboard
-                        ? isDarkMode
-                          ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-100'
-                          : 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                        : isDarkMode
-                          ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
-                          : 'bg-slate-50 border-slate-200 text-slate-500'
-                    } ${!levelPerms.can_view_dashboard || !exportCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={Boolean(levelPerms.can_export_dashboard_excel) && Boolean(levelPerms.can_view_dashboard)}
-                      disabled={!levelPerms.can_view_dashboard || !exportCaller || Boolean(editingLevel?.is_system)}
-                      onchange={(ev) => {
+            <div class={`pt-2.5 border-t space-y-2 ${isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Acciones y exportables de Dashboard
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_export_dashboard_excel')].filter(Boolean) as exportDef}
+                  {#if exportDef}
+                    {@const exportCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_export_dashboard_excel ?? (currentUser.hierarchy_rank >= 50))}
+                    {@render permToggleCard({
+                      label: exportDef.label,
+                      desc: exportDef.desc,
+                      checked: Boolean(levelPerms.can_export_dashboard_excel) && Boolean(levelPerms.can_view_dashboard),
+                      disabled: !levelPerms.can_view_dashboard || !exportCaller || Boolean(editingLevel?.is_system),
+                      onToggle: (checked) => {
                         levelPerms = {
                           ...levelPerms,
-                          can_export_dashboard_excel: (ev.currentTarget as HTMLInputElement).checked,
+                          can_export_dashboard_excel: checked,
                         };
-                      }}
-                      class="mt-0.5 accent-emerald-500"
-                    />
-                    <div class="min-w-0 leading-tight">
-                      <div class="font-semibold text-[11px]">{exportDef.label}</div>
-                      <div class="text-[9px] text-slate-400">{exportDef.desc}</div>
-                    </div>
-                  </label>
-                {/if}
-              {/each}
+                      },
+                    })}
+                  {/if}
+                {/each}
 
-              {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_manage_dashboard_warranties')].filter(Boolean) as warrMgrDef}
-                {#if warrMgrDef}
-                  {@const warrViewOn = Boolean(levelPerms.can_view_dashboard) && Boolean(levelPerms.can_view_dashboard_warranties)}
-                  {@const warrMgrCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_view_dashboard_warranties ?? true) && Boolean(currentUser.permissions?.can_manage_dashboard_warranties ?? (currentUser.hierarchy_rank >= 50))}
-                  {@const ordersModeForWarr = getOrdersAccessMode(levelPerms)}
-                  <label
-                    class={`px-2.5 py-1.5 rounded border flex items-start gap-2 transition-colors ${
-                      Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn
-                        ? isDarkMode
-                          ? 'bg-indigo-950/35 border-indigo-500/40 text-indigo-100'
-                          : 'bg-indigo-50 border-indigo-300 text-indigo-900'
-                        : isDarkMode
-                          ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
-                          : 'bg-slate-50 border-slate-200 text-slate-500'
-                    } ${!warrViewOn || !warrMgrCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn}
-                      disabled={!warrViewOn || !warrMgrCaller || Boolean(editingLevel?.is_system)}
-                      onchange={(ev) => {
+                {#each [MODULAR_PERMISSION_DEFS.find(d => d.key === 'can_manage_dashboard_warranties')].filter(Boolean) as warrMgrDef}
+                  {#if warrMgrDef}
+                    {@const warrViewOn = Boolean(levelPerms.can_view_dashboard) && Boolean(levelPerms.can_view_dashboard_warranties)}
+                    {@const warrMgrCaller = Boolean(currentUser.permissions?.can_view_dashboard) && Boolean(currentUser.permissions?.can_view_dashboard_warranties ?? true) && Boolean(currentUser.permissions?.can_manage_dashboard_warranties ?? (currentUser.hierarchy_rank >= 50))}
+                    {@const ordersModeForWarr = getOrdersAccessMode(levelPerms)}
+                    {@render permToggleCard({
+                      label: warrMgrDef.label,
+                      desc: warrMgrDef.desc,
+                      checked: Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn,
+                      disabled: !warrViewOn || !warrMgrCaller || Boolean(editingLevel?.is_system),
+                      badge: Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn && ordersModeForWarr !== 'manage'
+                        ? `En espera: Órdenes en ${ordersModeForWarr === 'view' ? 'Solo vista' : 'Sin acceso'}`
+                        : null,
+                      badgeTone: 'amber',
+                      onToggle: (checked) => {
                         levelPerms = {
                           ...levelPerms,
-                          can_manage_dashboard_warranties: (ev.currentTarget as HTMLInputElement).checked,
+                          can_manage_dashboard_warranties: checked,
                         };
-                      }}
-                      class="mt-0.5 accent-indigo-500"
-                    />
-                    <div class="min-w-0 leading-tight">
-                      <div class="font-semibold text-[11px] flex items-center gap-1.5 flex-wrap">
-                        <span>{warrMgrDef.label}</span>
-                        {#if Boolean(levelPerms.can_manage_dashboard_warranties) && warrViewOn && ordersModeForWarr !== 'manage'}
-                          <span class="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-400">
-                            En espera: Órdenes en {ordersModeForWarr === 'view' ? 'Solo vista' : 'Sin acceso'}
-                          </span>
-                        {/if}
-                      </div>
-                      <div class="text-[9px] text-slate-400">{warrMgrDef.desc}</div>
-                    </div>
-                  </label>
-                {/if}
-              {/each}
+                      },
+                    })}
+                  {/if}
+                {/each}
+              </div>
             </div>
           </div>
 
-          <!-- 3. Checklists e Inspecciones de Técnicos (Acceso y Funciones) -->
-          <div class={`p-2.5 rounded-lg border space-y-2 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_checklists ?? (currentUser.hierarchy_rank >= 50)) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
+          <!-- 3. Checklists e Inspecciones de Técnicos -->
+          <div class={permSectionClass(isDarkMode)}>
+            <div class={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_checklists ?? (currentUser.hierarchy_rank >= 50)) || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                 <input
                   type="checkbox"
                   checked={Boolean(levelPerms.can_view_checklists)}
@@ -2490,59 +2562,41 @@
                   onchange={(ev) => toggleChecklistMaster((ev.currentTarget as HTMLInputElement).checked)}
                   class="accent-[#0080FF]"
                 />
-                <span class="font-semibold text-[11px]">3. Checklists e Inspecciones — Ver módulo e Historial</span>
+                <span class="text-xs font-bold tracking-tight">3. Checklists e Inspecciones</span>
               </label>
-              <span class="text-[10px] font-mono text-teal-400 font-semibold">
+              <span class={permCounterPillClass(Boolean(levelPerms.can_view_checklists), isDarkMode)}>
                 {#if levelPerms.can_view_checklists}
-                  {countEnabledPerms(levelPerms, CHECKLIST_CHILD_PERM_KEYS)}/{CHECKLIST_CHILD_PERM_KEYS.length} funciones activas
+                  {countEnabledPerms(levelPerms, CHECKLIST_CHILD_PERM_KEYS)}/{CHECKLIST_CHILD_PERM_KEYS.length} funciones
                 {:else}
                   Oculto
                 {/if}
               </span>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 pl-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {#each CHECKLIST_PERM_DEFS as chkDef (chkDef.key)}
                 {@const chkCaller = Boolean(currentUser.permissions?.can_view_checklists ?? (currentUser.hierarchy_rank >= 50)) && Boolean(currentUser.permissions?.[chkDef.key] ?? ((chkDef.key === 'can_manage_checklist_templates' || chkDef.key === 'can_approve_checklist_reopen') ? currentUser.hierarchy_rank >= 80 : currentUser.hierarchy_rank >= 50))}
-                <label
-                  title={chkDef.desc}
-                  class={`px-2 py-1.5 rounded border flex items-start gap-1.5 transition-colors ${
-                    levelPerms[chkDef.key] && levelPerms.can_view_checklists
-                      ? isDarkMode
-                        ? 'bg-[#0c1324] border-teal-500/40 text-slate-100'
-                        : 'bg-teal-50/70 border-teal-300 text-slate-900'
-                      : isDarkMode
-                        ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
-                        : 'bg-slate-50 border-slate-200 text-slate-500'
-                  } ${!chkCaller || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(levelPerms[chkDef.key]) && Boolean(levelPerms.can_view_checklists)}
-                    disabled={!chkCaller || Boolean(editingLevel?.is_system)}
-                    onchange={(ev) => {
-                      const c = (ev.currentTarget as HTMLInputElement).checked;
-                      levelPerms = {
-                        ...levelPerms,
-                        [chkDef.key]: c,
-                        ...(c ? { can_view_checklists: true } : {}),
-                      };
-                    }}
-                    class="mt-0.5 accent-teal-500"
-                  />
-                  <div class="min-w-0 leading-tight">
-                    <div class="font-semibold text-[11px]">{chkDef.label}</div>
-                    <div class="text-[9px] text-slate-400">{chkDef.desc}</div>
-                  </div>
-                </label>
+                {@render permToggleCard({
+                  label: chkDef.label,
+                  desc: chkDef.desc,
+                  checked: Boolean(levelPerms[chkDef.key]) && Boolean(levelPerms.can_view_checklists),
+                  disabled: !chkCaller || Boolean(editingLevel?.is_system),
+                  onToggle: (c) => {
+                    levelPerms = {
+                      ...levelPerms,
+                      [chkDef.key]: c,
+                      ...(c ? { can_view_checklists: true } : {}),
+                    };
+                  },
+                })}
               {/each}
             </div>
           </div>
 
-          <!-- 4. Catálogos Maestros (Acceso y Creación / Solo Vista por Pestaña) -->
-          <div class={`p-2.5 rounded-lg border space-y-2.5 ${isDarkMode ? 'bg-[#0a1020] border-slate-800' : 'bg-white border-slate-200'}`}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_catalogs_masters) || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}>
+          <!-- 4. Catálogos Maestros -->
+          <div class={permSectionClass(isDarkMode)}>
+            <div class={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+              <label class={`flex items-center gap-2 ${!Boolean(currentUser.permissions?.can_view_catalogs_masters) || Boolean(editingLevel?.is_system) ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                 <input
                   type="checkbox"
                   checked={Boolean(levelPerms.can_view_catalogs_masters)}
@@ -2550,9 +2604,9 @@
                   onchange={(ev) => toggleCatalogMaster((ev.currentTarget as HTMLInputElement).checked)}
                   class="accent-[#0080FF]"
                 />
-                <span class="font-semibold text-[11px]">4. Catálogos Maestros — Acceso y permisos por pestaña</span>
+                <span class="text-xs font-bold tracking-tight">4. Catálogos Maestros</span>
               </label>
-              <span class="text-[10px] font-mono text-sky-400 font-semibold">
+              <span class={permCounterPillClass(Boolean(levelPerms.can_view_catalogs_masters), isDarkMode)}>
                 {#if levelPerms.can_view_catalogs_masters}
                   {countEnabledPerms(levelPerms, CATALOG_VIEW_KEYS)}/{CATALOG_SUB_PERM_DEFS.length} pestañas · {countEnabledPerms(levelPerms, CATALOG_MANAGE_KEYS)} con creación
                 {:else}
@@ -2561,11 +2615,7 @@
               </span>
             </div>
 
-            <div class="text-[10px] text-slate-400 pl-4 leading-relaxed">
-              Configura para cada pestaña si el nivel tiene <strong class="text-slate-300">Sin acceso</strong>, <strong class="text-sky-400">Solo vista</strong> (consulta sin botones de crear/editar/eliminar) o <strong class="text-emerald-400">Ver y crear</strong>.
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {#each CATALOG_SUB_PERM_DEFS as catDef (catDef.id)}
                 {@const canGrantView = callerCanCatalogView(catDef)}
                 {@const canGrantManage = callerCanCatalogManage(catDef)}
@@ -2573,175 +2623,136 @@
                 {@const isLocked = Boolean(editingLevel?.is_system)}
                 <div
                   title={catDef.desc}
-                  class={`p-2 rounded-lg border space-y-2 transition-colors ${
-                    curMode === 'manage'
+                  class={`p-2.5 rounded-lg border flex flex-col justify-between gap-2.5 h-full transition-colors ${
+                    curMode !== 'none'
                       ? isDarkMode
-                        ? 'bg-[#0c1324] border-emerald-500/40 text-slate-100'
-                        : 'bg-emerald-50/60 border-emerald-300 text-slate-900'
-                      : curMode === 'view'
-                        ? isDarkMode
-                          ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
-                          : 'bg-sky-50/70 border-sky-300 text-slate-900'
-                        : isDarkMode
-                          ? 'bg-[#060a14] border-slate-800/80 text-slate-400'
-                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                        ? 'bg-[#0e172c] border-sky-500/40 text-slate-100'
+                        : 'bg-sky-50/55 border-sky-300 text-slate-900'
+                      : isDarkMode
+                        ? 'bg-[#060a14]/90 border-slate-800/80 text-slate-400'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
                   }`}
                 >
-                  <div class="min-w-0 leading-tight">
-                    <div class="flex items-center justify-between gap-1.5">
+                  <div class="min-w-0 leading-snug">
+                    <div class="flex items-center justify-between gap-2">
                       <span class="font-semibold text-[11px]">{catDef.label}</span>
-                      <span
-                        class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
-                          curMode === 'manage'
-                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                            : curMode === 'view'
-                              ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
-                              : isDarkMode
-                                ? 'bg-slate-800 text-slate-500 border border-slate-700'
-                                : 'bg-slate-200 text-slate-500 border border-slate-300'
-                        }`}
-                      >
+                      <span class={modePillClass(curMode, isDarkMode)}>
                         {curMode === 'manage' ? 'Ver y crear' : curMode === 'view' ? 'Solo vista' : 'Sin acceso'}
                       </span>
                     </div>
-                    <div class="text-[9px] text-slate-400 mt-0.5">{catDef.desc}</div>
+                    <div class="text-[10px] text-slate-400 mt-0.5">{catDef.desc}</div>
                   </div>
 
-                  <div
-                    role="group"
-                    aria-label={`Permiso para ${catDef.label}`}
-                    class={`grid grid-cols-1 min-[420px]:grid-cols-3 gap-1 p-0.5 rounded-md border ${
-                      isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-100 border-slate-200'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      disabled={isLocked}
-                      onclick={() => setCatalogSubMode(catDef, 'none')}
-                      class={`py-1.5 sm:py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
-                        isLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
-                      } ${
-                        curMode === 'none'
-                          ? isDarkMode
-                            ? 'bg-slate-700 text-white'
-                            : 'bg-white text-slate-800 shadow-xs'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Sin acceso
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canGrantView || isLocked}
-                      onclick={() => setCatalogSubMode(catDef, 'view')}
-                      title={!canGrantView ? 'Tu nivel no tiene acceso a esta pestaña' : 'Permitir entrar a la pestaña en modo lectura'}
-                      class={`py-1.5 sm:py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
-                        !canGrantView || isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                      } ${
-                        curMode === 'view'
-                          ? 'bg-[#0080FF] text-white shadow-xs'
-                          : 'text-slate-400 hover:text-sky-300'
-                      }`}
-                    >
-                      Solo vista
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canGrantManage || isLocked}
-                      onclick={() => setCatalogSubMode(catDef, 'manage')}
-                      title={!canGrantManage ? 'Tu nivel solo tiene vista en esta pestaña' : 'Permitir consultar, crear, editar y eliminar'}
-                      class={`py-1.5 sm:py-1 px-1.5 rounded text-[10px] font-semibold transition-colors ${
-                        !canGrantManage || isLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                      } ${
-                        curMode === 'manage'
-                          ? 'bg-emerald-600 text-white shadow-xs'
-                          : 'text-slate-400 hover:text-emerald-300'
-                      }`}
-                    >
-                      Ver y crear
-                    </button>
-                  </div>
+                  {@render threeModeAccessGroup({
+                    mode: curMode,
+                    canGrantView,
+                    canGrantManage,
+                    isLocked,
+                    manageLabel: 'Ver y crear',
+                    viewTitle: !canGrantView ? 'Tu nivel no tiene acceso a esta pestaña' : 'Permitir entrar a la pestaña en modo lectura',
+                    manageTitle: !canGrantManage ? 'Tu nivel solo tiene vista en esta pestaña' : 'Permitir consultar, crear, editar y eliminar',
+                    ariaLabel: `Permiso para ${catDef.label}`,
+                    onSelect: (mode) => setCatalogSubMode(catDef, mode),
+                  })}
                 </div>
               {/each}
             </div>
+
+            <div class={`pt-2.5 border-t space-y-2 ${isDarkMode ? 'border-slate-800/80' : 'border-slate-200'}`}>
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Acciones y exportables de Catálogos
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {#each CATALOG_ACTION_PERM_DEFS as catActDef (catActDef.key)}
+                  {@const parentCatDef = CATALOG_SUB_PERM_DEFS.find(d => d.id === catActDef.parentCatId)}
+                  {@const parentMode = parentCatDef ? getCatalogSubMode(levelPerms, parentCatDef) : 'none'}
+                  {@const callerAllowedAct = Boolean(currentUser.permissions?.[catActDef.key] ?? (currentUser.hierarchy_rank >= catActDef.defaultMinRank))}
+                  {@render permToggleCard({
+                    label: catActDef.label,
+                    desc: catActDef.desc,
+                    checked: Boolean(levelPerms[catActDef.key]) && parentMode !== 'none',
+                    disabled: parentMode === 'none' || !callerAllowedAct || Boolean(editingLevel?.is_system),
+                    badge: catActDef.badge ?? null,
+                    badgeTone: catActDef.badgeTone ?? 'muted',
+                    title: !callerAllowedAct
+                      ? 'Tu nivel no tiene habilitada esta acción'
+                      : parentMode === 'none'
+                        ? `Habilita primero ${parentCatDef?.label ?? 'la pestaña'} (Solo vista o Ver y crear)`
+                        : catActDef.desc,
+                    onToggle: (checked) => {
+                      levelPerms = {
+                        ...levelPerms,
+                        [catActDef.key]: checked,
+                      };
+                    },
+                  })}
+                {/each}
+              </div>
+            </div>
           </div>
 
-          <!-- 4. Administración Avanzada y Auditoría -->
-          <div class="space-y-1.5">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              5. Administración Exclusiva y Logs
+          <!-- 5. Administración Exclusiva y Logs -->
+          <div class={permSectionClass(isDarkMode)}>
+            <div class={`flex items-center justify-between gap-2 pb-2 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+              <span class="text-xs font-bold tracking-tight">5. Administración y Auditoría</span>
+              <span class={permCounterPillClass(ADMIN_EXTRA_DEFS.some(d => Boolean(levelPerms[d.key]) && !(Boolean(d.ownerOnly) && Number(levelRank) < 100)), isDarkMode)}>
+                {ADMIN_EXTRA_DEFS.filter(d => Boolean(levelPerms[d.key]) && !(Boolean(d.ownerOnly) && Number(levelRank) < 100)).length}/{ADMIN_EXTRA_DEFS.length} activos
+              </span>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {#each ADMIN_EXTRA_DEFS as def (def.key)}
                 {@const ownerBlocked = Boolean(def.ownerOnly) && Number(levelRank) < 100}
                 {@const callerAllowed = Boolean(currentUser.permissions?.[def.key]) && !ownerBlocked}
-                <label
-                  class={`p-2 rounded-lg border flex items-start gap-2 transition-colors ${
-                    levelPerms[def.key] && !ownerBlocked
-                      ? isDarkMode
-                        ? 'bg-[#0c1324] border-sky-500/40 text-slate-100'
-                        : 'bg-white border-sky-300 text-slate-900'
-                      : isDarkMode
-                        ? 'bg-[#080d1a] border-slate-800 text-slate-400'
-                        : 'bg-slate-100 border-slate-200 text-slate-500'
-                  } ${!callerAllowed || Boolean(editingLevel?.is_system) ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(levelPerms[def.key]) && !ownerBlocked}
-                    disabled={!callerAllowed || Boolean(editingLevel?.is_system)}
-                    onchange={(ev) => {
-                      const checked = (ev.currentTarget as HTMLInputElement).checked;
-                      levelPerms = {
-                        ...levelPerms,
-                        [def.key]: checked,
-                        ...(def.key === 'can_manage_governance' && checked ? { can_view_governance: true } : {}),
-                        ...(def.key === 'can_view_governance' && !checked ? { can_manage_governance: false } : {}),
-                      };
-                    }}
-                    class="mt-0.5 accent-[#0080FF]"
-                  />
-                  <div class="min-w-0 leading-tight">
-                    <div class="font-semibold text-[11px] flex items-center gap-1.5 flex-wrap">
-                      <span>{def.label}</span>
-                      {#if def.ownerOnly}
-                        <span class="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-400">
-                          Solo Gerencia
-                        </span>
-                      {/if}
-                    </div>
-                    <div class="text-[10px] text-slate-400">{def.desc}</div>
-                  </div>
-                </label>
+                {@render permToggleCard({
+                  label: def.label,
+                  desc: def.desc,
+                  checked: Boolean(levelPerms[def.key]) && !ownerBlocked,
+                  disabled: !callerAllowed || Boolean(editingLevel?.is_system),
+                  badge: def.ownerOnly ? 'Solo Gerencia' : null,
+                  badgeTone: 'amber',
+                  onToggle: (checked) => {
+                    levelPerms = {
+                      ...levelPerms,
+                      [def.key]: checked,
+                      ...(def.key === 'can_manage_governance' && checked ? { can_view_governance: true } : {}),
+                      ...(def.key === 'can_view_governance' && !checked ? { can_manage_governance: false } : {}),
+                    };
+                  },
+                })}
               {/each}
             </div>
           </div>
         </div>
 
-        {#if !editingLevel?.is_system}
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" bind:checked={levelIsActive} class="accent-[#0080FF]" />
-            <span>Nivel activo (si se desactiva, cierra sesiones de sus usuarios)</span>
-          </label>
-        {/if}
+        <div class={`pt-3 border-t flex flex-wrap items-center justify-between gap-3 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          {#if !editingLevel?.is_system}
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" bind:checked={levelIsActive} class="accent-[#0080FF]" />
+              <span>Nivel activo (si se desactiva, cierra sesiones de sus usuarios)</span>
+            </label>
+          {:else}
+            <span></span>
+          {/if}
 
-        <div class="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onclick={() => (isLevelModalOpen = false)}
-            class={`px-4 py-2 rounded-lg font-semibold border cursor-pointer ${
-              isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={savingLevel}
-            class="px-4 py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-60 text-white font-bold cursor-pointer"
-          >
-            {savingLevel ? 'Guardando...' : editingLevel ? 'Guardar Cambios' : 'Crear Nivel'}
-          </button>
+          <div class="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onclick={() => (isLevelModalOpen = false)}
+              class={`px-4 py-2 rounded-lg font-semibold border cursor-pointer ${
+                isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingLevel}
+              class="px-4 py-2 rounded-lg bg-[#0080FF] hover:bg-[#0070E0] disabled:opacity-60 text-white font-bold cursor-pointer"
+            >
+              {savingLevel ? 'Guardando...' : editingLevel ? 'Guardar Cambios' : 'Crear Nivel'}
+            </button>
+          </div>
         </div>
       </form>
   </ModalShell>

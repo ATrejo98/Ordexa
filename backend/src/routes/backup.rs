@@ -278,7 +278,7 @@ async fn load_config_and_catalogs_tx(
     .map_err(|e| crate::errors::db_err("export contractor_quota_groups", e))?;
 
     let technicians = sqlx::query_as::<_, BackupTechnician>(
-        "SELECT id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code FROM technicians ORDER BY full_name ASC, id ASC",
+        "SELECT id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code, status_note, status_changed_at, status_changed_by, status_changed_by_name FROM technicians ORDER BY full_name ASC, id ASC",
     )
     .fetch_all(&mut **tx)
     .await
@@ -2125,6 +2125,13 @@ async fn restore_remaining_catalogs_tx(
     }
 
     // 3. Técnicos y homologaciones
+    let target_user_ids: std::collections::HashSet<Uuid> =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM users")
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| crate::errors::db_err("restore list users for technicians", e))?
+            .into_iter()
+            .collect();
     let existing_db_techs: Vec<(Uuid, Option<String>, String, Option<Uuid>)> = if is_clean_replace {
         Vec::new()
     } else {
@@ -2145,9 +2152,17 @@ async fn restore_remaining_catalogs_tx(
             t.contractor_id,
             &format!("Técnico '{}' referencia un contratista inexistente.", t.full_name),
         )?;
+        let mapped_status_changed_by = t.status_changed_by.and_then(|uid| {
+            remap
+                .users
+                .get(&uid)
+                .copied()
+                .filter(|mapped| target_user_ids.contains(mapped))
+                .or_else(|| target_user_ids.contains(&uid).then_some(uid))
+        });
         let target_id: Uuid = if is_clean_replace {
             sqlx::query_scalar(
-                "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+                "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code, status_note, status_changed_at, status_changed_by, status_changed_by_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
             )
             .bind(t.id)
             .bind(&t.code)
@@ -2160,6 +2175,10 @@ async fn restore_remaining_catalogs_tx(
             .bind(t.created_at)
             .bind(t.updated_at)
             .bind(&t.default_category_code)
+            .bind(&t.status_note)
+            .bind(t.status_changed_at)
+            .bind(mapped_status_changed_by)
+            .bind(&t.status_changed_by_name)
             .fetch_one(&mut **tx)
             .await
             .map_err(|e| crate::errors::db_err("restore insert technician", e))?
@@ -2167,7 +2186,7 @@ async fn restore_remaining_catalogs_tx(
             let existing = find_unique_technician(t, bid, &existing_db_techs)?;
             if let Some(eid) = existing {
                 sqlx::query(
-                    "UPDATE technicians SET full_name = $1, base_id = $2, contractor_id = $3, phone = $4, is_active = $5, crew_role = $6, updated_at = $7, default_category_code = $8 WHERE id = $9",
+                    "UPDATE technicians SET full_name = $1, base_id = $2, contractor_id = $3, phone = $4, is_active = $5, crew_role = $6, updated_at = $7, default_category_code = $8, status_note = $9, status_changed_at = $10, status_changed_by = $11, status_changed_by_name = $12 WHERE id = $13",
                 )
                 .bind(&t.full_name)
                 .bind(bid)
@@ -2177,6 +2196,10 @@ async fn restore_remaining_catalogs_tx(
                 .bind(&t.crew_role)
                 .bind(t.updated_at)
                 .bind(&t.default_category_code)
+                .bind(&t.status_note)
+                .bind(t.status_changed_at)
+                .bind(mapped_status_changed_by)
+                .bind(&t.status_changed_by_name)
                 .bind(eid)
                 .execute(&mut **tx)
                 .await
@@ -2195,7 +2218,7 @@ async fn restore_remaining_catalogs_tx(
                     ));
                 }
                 sqlx::query_scalar(
-                    "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+                    "INSERT INTO technicians (id, code, full_name, base_id, contractor_id, phone, is_active, crew_role, created_at, updated_at, default_category_code, status_note, status_changed_at, status_changed_by, status_changed_by_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
                 )
                 .bind(t.id)
                 .bind(&t.code)
@@ -2208,6 +2231,10 @@ async fn restore_remaining_catalogs_tx(
                 .bind(t.created_at)
                 .bind(t.updated_at)
                 .bind(&t.default_category_code)
+                .bind(&t.status_note)
+                .bind(t.status_changed_at)
+                .bind(mapped_status_changed_by)
+                .bind(&t.status_changed_by_name)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(|e| crate::errors::db_err("restore insert technician sync", e))?

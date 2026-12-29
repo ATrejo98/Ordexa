@@ -257,6 +257,10 @@ pub struct TechnicianDayCell {
     pub quota_compliance_pct: Option<f64>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TechnicianMonthlyRow {
     pub technician_id: Uuid,
@@ -265,6 +269,8 @@ pub struct TechnicianMonthlyRow {
     pub contractor_id: Option<Uuid>,
     pub contractor_name: String,
     pub base_name: String,
+    #[serde(default = "default_true")]
+    pub is_active: bool,
     pub allow_mixed_categories: bool,
     pub total_executed: i64,
     pub total_counted_executed: i64,

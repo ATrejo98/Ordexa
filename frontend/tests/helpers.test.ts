@@ -32,6 +32,7 @@ import {
   buildActiveSweepTooltip,
   buildChecklistTechSelectItem,
   buildTechnicianFilterOptions,
+  resolveCanExportCatalogTechnicians,
   resolveEffectiveOrdersAndWarrantyAccess,
   canConfirmOperationalReset,
   classifyOrderLogCategory,
@@ -894,4 +895,47 @@ test('formatFieldVisibilityPlan trims plan names and normalizes empty or placeho
   assert.equal(formatFieldVisibilityPlan('   '), 'Sin plan');
   assert.equal(formatFieldVisibilityPlan('Sin plan reportado'), 'Sin plan');
   assert.equal(formatFieldVisibilityPlan('sin plan reportado', ''), '');
+});
+
+test('resolveCanExportCatalogTechnicians enforces Option A defaults and catalog-view dependency', () => {
+  // Gerencia (rango 100) con acceso por defecto tiene permiso
+  assert.equal(resolveCanExportCatalogTechnicians({}, 100), true);
+  // Jefatura (rango 80) con catálogo por defecto NO tiene exportación salvo habilitación explícita
+  assert.equal(resolveCanExportCatalogTechnicians({}, 80), false);
+  // Nivel < 100 explícitamente habilitado por Gerencia (incluso en Solo vista) sí exporta
+  assert.equal(
+    resolveCanExportCatalogTechnicians(
+      {
+        can_view_catalogs_masters: true,
+        can_view_catalog_technicians: true,
+        can_manage_catalog_technicians: false,
+        can_export_catalog_technicians: true,
+      },
+      50
+    ),
+    true
+  );
+  // Si Técnicos de Campo o Catálogos Maestros está apagado, nunca permite exportar aunque la llave venga true
+  assert.equal(
+    resolveCanExportCatalogTechnicians(
+      {
+        can_view_catalogs_masters: true,
+        can_view_catalog_technicians: false,
+        can_export_catalog_technicians: true,
+      },
+      100
+    ),
+    false
+  );
+  assert.equal(
+    resolveCanExportCatalogTechnicians(
+      {
+        can_view_catalogs_masters: false,
+        can_view_catalog_technicians: true,
+        can_export_catalog_technicians: true,
+      },
+      100
+    ),
+    false
+  );
 });

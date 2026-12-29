@@ -23,6 +23,12 @@ pub struct Technician {
     #[sqlx(default)]
     pub default_category_code: Option<String>,
     #[sqlx(default)]
+    pub status_note: Option<String>,
+    #[sqlx(default)]
+    pub status_changed_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    pub status_changed_by_name: Option<String>,
+    #[sqlx(default)]
     pub active_orders_count: i64,
     #[serde(default)]
     #[sqlx(default)]
@@ -57,6 +63,24 @@ pub struct UpdateTechnicianRequest {
     pub phone: Option<String>,
     pub crew_role: Option<String>,
     pub default_category_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetTechnicianActiveStatusRequest {
+    pub is_active: bool,
+    pub observation: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ExportTechniciansQueryParams {
+    pub search: Option<String>,
+    pub crew_role: Option<String>,
+    pub status: Option<String>,
+    pub bases: Option<String>,
+    pub base_mode: Option<String>,
+    pub companies: Option<String>,
+    pub company_mode: Option<String>,
+    pub tz_offset_minutes: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

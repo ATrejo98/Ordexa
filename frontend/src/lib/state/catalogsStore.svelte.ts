@@ -28,6 +28,7 @@ import {
   deleteTechnician,
   deleteWarrantySchemeRule,
   detectExcelHeaders,
+  exportTechniciansCatalogExcelFile,
   fetchBases,
   fetchBrandLogos,
   fetchCompanies,
@@ -57,6 +58,7 @@ import {
   saveJirehTechnicianMapping,
   saveStatusMapping,
   saveSystemMappings,
+  setTechnicianActiveStatus,
   setTechnicianDailyRole,
   unlinkJirehBaseMapping,
   unlinkTechnicianBase,
@@ -155,7 +157,9 @@ export class CatalogsStore {
   bases = $state<Base[]>([]);
   sectors = $state<Sector[]>([]);
   allTechnicians = $state<Technician[]>([]);
-  technicians = $derived(this.allTechnicians.filter((t) => t.crew_role !== 'AUXILIAR'));
+  technicians = $derived(this.allTechnicians.filter((t) => t.is_active && t.crew_role !== 'AUXILIAR'));
+  activeTechniciansCount = $derived(this.allTechnicians.filter((t) => t.is_active).length);
+  inactiveTechniciansCount = $derived(this.allTechnicians.filter((t) => !t.is_active).length);
   leadersCount = $derived(this.allTechnicians.filter((t) => t.crew_role !== 'AUXILIAR').length);
   auxiliariesCount = $derived(this.allTechnicians.filter((t) => t.crew_role === 'AUXILIAR').length);
   companies = $state<Company[]>([]);
@@ -346,10 +350,18 @@ export class CatalogsStore {
 
   techCatalogSearch = $state<string>('');
   techCatalogRoleFilter = $state<'ALL' | 'LIDER' | 'AUXILIAR'>('ALL');
+  techCatalogStatusFilter = $state<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
   techCatalogBaseFilter = $state<Set<string>>(new Set());
   techCatalogBaseMode = $state<'include' | 'exclude'>('include');
   techCatalogCompanyFilter = $state<Set<string>>(new Set());
   techCatalogCompanyMode = $state<'include' | 'exclude'>('include');
+  techViewMode = $state<'list' | 'cards'>('list');
+  isExportingTechExcel = $state<boolean>(false);
+
+  statusTargetTechnician = $state<Technician | null>(null);
+  statusTargetActive = $state<boolean>(false);
+  statusObservation = $state<string>('');
+  isUpdatingTechStatus = $state<boolean>(false);
 
   jirehMappingsLoading = $state<boolean>(false);
   jirehTechSearch = $state<string>('');
@@ -576,6 +588,12 @@ export class CatalogsStore {
   );
   filteredTechniciansForAdmin = $derived(
     this.allTechnicians.filter((t) => {
+      if (this.techCatalogStatusFilter === 'ACTIVE' && !t.is_active) {
+        return false;
+      }
+      if (this.techCatalogStatusFilter === 'INACTIVE' && t.is_active) {
+        return false;
+      }
       const role = t.crew_role === 'AUXILIAR' ? 'AUXILIAR' : 'LIDER';
       if (this.techCatalogRoleFilter !== 'ALL' && role !== this.techCatalogRoleFilter) {
         return false;
@@ -848,6 +866,11 @@ export class CatalogsStore {
     this.editingSubcategory = null;
     this.isSystemModalOpen = false;
     this.isMapBaseModalOpen = false;
+    this.techViewMode = 'list';
+    this.statusTargetTechnician = null;
+    this.statusObservation = '';
+    this.isUpdatingTechStatus = false;
+    this.isExportingTechExcel = false;
     this.resetTechCatalogFilters();
     this.resetTechMappingFilters();
   }
@@ -855,6 +878,7 @@ export class CatalogsStore {
   resetTechCatalogFilters = (): void => {
     this.techCatalogSearch = '';
     this.techCatalogRoleFilter = 'ALL';
+    this.techCatalogStatusFilter = 'ALL';
     this.techCatalogBaseFilter = new Set();
     this.techCatalogBaseMode = 'include';
     this.techCatalogCompanyFilter = new Set();
@@ -1899,8 +1923,15 @@ export class CatalogsStore {
 
   loadTechnicians = async (): Promise<void> => {
     try {
-      const list = await fetchTechnicians({ includeAssistants: true });
-      list.sort((a, b) => a.full_name.localeCompare(b.full_name, 'es', { sensitivity: 'base' }));
+      const list = await fetchTechnicians({
+        includeAssistants: true,
+        includeInactive: appSession.canViewCatTechs,
+      });
+      list.sort(
+        (a, b) =>
+          Number(b.is_active) - Number(a.is_active) ||
+          a.full_name.localeCompare(b.full_name, 'es', { sensitivity: 'base' })
+      );
       this.allTechnicians = list;
     } catch (e: any) {
       logStoreLoadError('Error al cargar técnicos:', e);
@@ -2075,6 +2106,93 @@ export class CatalogsStore {
         );
       }
     );
+  };
+
+  openToggleTechnicianStatus = (tech: Technician): void => {
+    if (!appSession.ensureCanManageCatalog('technicians', 'activar o desactivar técnicos')) return;
+    this.statusTargetTechnician = tech;
+    this.statusTargetActive = !tech.is_active;
+    this.statusObservation = '';
+  };
+
+  closeToggleTechnicianStatus = (): void => {
+    this.statusTargetTechnician = null;
+    this.statusObservation = '';
+    this.isUpdatingTechStatus = false;
+  };
+
+  handleConfirmTechnicianStatusChange = async (): Promise<void> => {
+    const tech = this.statusTargetTechnician;
+    if (!tech) return;
+    const obs = this.statusObservation.trim();
+    if (obs.length < 5) {
+      appSession.showNotification(
+        'La observación es OBLIGATORIA (mínimo 5 caracteres) para confirmar el cambio de estado.',
+        'warning',
+        'Validación'
+      );
+      return;
+    }
+
+    this.isUpdatingTechStatus = true;
+    try {
+      await setTechnicianActiveStatus(tech.id, this.statusTargetActive, obs);
+      const nextActive = this.statusTargetActive;
+      this.closeToggleTechnicianStatus();
+      await this.loadTechnicians();
+      await this.loadBases();
+      await this.loadJirehMappings();
+      emitDomainEvent('orders:reload');
+      await this.loadMctDailyAvailability(this.mctAvailabilityDate, 'strip');
+      appSession.showNotification(
+        nextActive
+          ? `Técnico "${tech.full_name}" reactivado y habilitado para selectores de ORDEXA.`
+          : `Técnico "${tech.full_name}" desactivado. Sus órdenes y estadísticas históricas permanecen intactas.`,
+        nextActive ? 'success' : 'info',
+        nextActive ? 'Técnico Activado' : 'Técnico Desactivado'
+      );
+    } catch (e: any) {
+      appSession.showNotification(e.message, 'error', 'Error al cambiar estado');
+    } finally {
+      this.isUpdatingTechStatus = false;
+    }
+  };
+
+  handleExportTechniciansExcel = async (): Promise<void> => {
+    if (!appSession.canExportCatTechs || this.isExportingTechExcel) return;
+    this.isExportingTechExcel = true;
+    try {
+      const { blob, filename } = await exportTechniciansCatalogExcelFile({
+        search: this.techCatalogSearch.trim() || undefined,
+        crewRole: this.techCatalogRoleFilter,
+        status: this.techCatalogStatusFilter,
+        bases: Array.from(this.techCatalogBaseFilter),
+        baseMode: this.techCatalogBaseFilter.size > 0 ? this.techCatalogBaseMode : undefined,
+        companies: Array.from(this.techCatalogCompanyFilter),
+        companyMode: this.techCatalogCompanyFilter.size > 0 ? this.techCatalogCompanyMode : undefined,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      appSession.showNotification(
+        `Archivo Excel "${filename}" generado correctamente.`,
+        'success',
+        'Excel Descargado'
+      );
+    } catch (e: any) {
+      appSession.showNotification(
+        e?.message || 'No se pudo exportar el catálogo de técnicos a Excel.',
+        'error',
+        'Error al exportar'
+      );
+    } finally {
+      this.isExportingTechExcel = false;
+    }
   };
 
   handleDeleteTechnician = (tech: Technician): void => {

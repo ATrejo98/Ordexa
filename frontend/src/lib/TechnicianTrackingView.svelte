@@ -1055,6 +1055,11 @@
                     <h3 class={`text-xs font-bold leading-snug truncate group-hover:text-[#0080FF] transition-colors ${isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
                       {tech.full_name}
                     </h3>
+                    {#if !tech.is_active}
+                      <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30 flex-shrink-0">
+                        Inactivo
+                      </span>
+                    {/if}
                     <span class="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-blue-500/12 text-[#0080FF] border border-blue-500/25 flex-shrink-0">
                       {tech.base_code || tech.base_name}
                     </span>
@@ -1198,9 +1203,16 @@
                       {tech.full_name.substring(0, 2).toUpperCase()}
                     </div>
                     <div class="min-w-0">
-                      <h3 class={`text-xs font-bold leading-tight truncate group-hover:text-[#0080FF] transition-colors ${isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
-                        {tech.full_name}
-                      </h3>
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <h3 class={`text-xs font-bold leading-tight truncate group-hover:text-[#0080FF] transition-colors ${isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
+                          {tech.full_name}
+                        </h3>
+                        {#if !tech.is_active}
+                          <span class="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30 flex-shrink-0">
+                            Inactivo
+                          </span>
+                        {/if}
+                      </div>
                       <div class="text-[10px] text-slate-400 font-mono mt-0.5 truncate">
                         {tech.code || 'Sin DNI'} {tech.phone ? `• ${tech.phone}` : ''}
                       </div>
@@ -1310,7 +1322,14 @@
             <div class={`rounded-xl border p-3 space-y-2 ${isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <div class={`font-bold text-xs truncate ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{tech.full_name}</div>
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <div class={`font-bold text-xs truncate ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{tech.full_name}</div>
+                    {#if !tech.is_active}
+                      <span class="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30 flex-shrink-0">
+                        Inactivo
+                      </span>
+                    {/if}
+                  </div>
                   <div class="text-[10px] text-slate-400 font-mono truncate">{tech.contractor_name || 'Empresa Propia'} · {tech.base_name}</div>
                 </div>
                 <button
@@ -1365,7 +1384,14 @@
                 {@const riskCount = getTechAtRiskCount(tech)}
                 <tr class={`${isDarkMode ? 'hover:bg-slate-900/40' : 'hover:bg-slate-50'} transition-colors`}>
                   <td class="py-2 px-2.5 min-w-[165px] max-w-[215px]">
-                    <div class={`font-bold text-xs leading-snug ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{tech.full_name}</div>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <div class={`font-bold text-xs leading-snug truncate ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>{tech.full_name}</div>
+                      {#if !tech.is_active}
+                        <span class="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30 flex-shrink-0">
+                          Inactivo
+                        </span>
+                      {/if}
+                    </div>
                     <div class="text-[10px] text-slate-400 font-mono truncate">{tech.code || 'Sin DNI'} {tech.phone ? `• ${tech.phone}` : ''}</div>
                   </td>
                   <td class="py-2 px-2.5">

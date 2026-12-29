@@ -122,6 +122,14 @@ pub struct BackupTechnician {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub default_category_code: Option<String>,
+    #[serde(default)]
+    pub status_note: Option<String>,
+    #[serde(default)]
+    pub status_changed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub status_changed_by: Option<Uuid>,
+    #[serde(default)]
+    pub status_changed_by_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]

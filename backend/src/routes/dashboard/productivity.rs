@@ -27,6 +27,7 @@ struct TechCatalogRow {
     contractor_id: Option<Uuid>,
     contractor_name: String,
     base_name: String,
+    is_active: bool,
     allow_mixed_categories: bool,
     default_daily_limit: Option<i32>,
 }
@@ -205,13 +206,13 @@ pub async fn get_dashboard_technicians_productivity(
             t.contractor_id,
             COALESCE(c.name, 'Empresa Propia') AS contractor_name,
             COALESCE(b.name, 'Sin Base Asignada') AS base_name,
+            t.is_active,
             COALESCE(c.allow_mixed_categories, TRUE) AS allow_mixed_categories,
             c.default_daily_limit
         FROM technicians t
         LEFT JOIN bases b ON b.id = t.base_id
         LEFT JOIN contractors c ON c.id = t.contractor_id
-        WHERE t.is_active = TRUE
-          AND t.crew_role = 'LIDER'
+        WHERE t.crew_role = 'LIDER'
           {}
           {}
           {}
@@ -452,6 +453,9 @@ pub async fn get_dashboard_technicians_productivity(
 
     for tc in tech_catalog {
         let day_entries = stats_by_tech.remove(&tc.technician_id).unwrap_or_default();
+        if !tc.is_active && day_entries.is_empty() {
+            continue;
+        }
         let mut total_executed: i64 = 0;
         let mut total_counted_executed: i64 = 0;
         let mut total_route: i64 = 0;
@@ -626,6 +630,7 @@ pub async fn get_dashboard_technicians_productivity(
             contractor_id: tc.contractor_id,
             contractor_name: tc.contractor_name,
             base_name: tc.base_name,
+            is_active: tc.is_active,
             allow_mixed_categories: tc.allow_mixed_categories,
             total_executed,
             total_counted_executed,

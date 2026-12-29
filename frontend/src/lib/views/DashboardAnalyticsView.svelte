@@ -2123,9 +2123,16 @@
                           <tr class={`transition-colors ${appSession.isDarkMode ? 'hover:bg-slate-800/25' : 'hover:bg-slate-50'}`}>
                             <td class={`sticky left-0 z-10 px-2.5 sm:px-4 py-2.5 border-r ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
                               <div class="flex flex-col min-w-0">
-                                <span class={`font-semibold truncate max-w-[115px] sm:max-w-[195px] ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
-                                  {tech.full_name}
-                                </span>
+                                <div class="flex items-center gap-1.5 min-w-0">
+                                  <span class={`font-semibold truncate max-w-[115px] sm:max-w-[195px] ${appSession.isDarkMode ? 'text-white' : 'text-slate-900'}`} title={tech.full_name}>
+                                    {tech.full_name}
+                                  </span>
+                                  {#if tech.is_active === false}
+                                    <span class="text-[9px] px-1.5 py-0.2 rounded-full font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30 flex-shrink-0">
+                                      Inactivo
+                                    </span>
+                                  {/if}
+                                </div>
                                 <span class={`text-[10px] truncate max-w-[115px] sm:max-w-[195px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                                   {tech.code ? `${tech.code} · ` : ''}{tech.contractor_name} · {tech.base_name}
                                 </span>

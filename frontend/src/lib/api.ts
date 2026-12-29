@@ -1209,8 +1209,12 @@ export async function updateDashboardSettings(payload: UpdateDashboardSettingsRe
 
 export async function fetchTechnicians(options?: {
   includeAssistants?: boolean;
+  includeInactive?: boolean;
 }): Promise<Technician[]> {
-  const qs = options?.includeAssistants ? '?include_assistants=true' : '';
+  const params = new URLSearchParams();
+  if (options?.includeAssistants) params.set('include_assistants', 'true');
+  if (options?.includeInactive) params.set('include_inactive', 'true');
+  const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await fetch(`${BASE_URL}/technicians${qs}`, undefined, 'Error al obtener técnicos');
   return res.json();
 }
@@ -1287,6 +1291,67 @@ export async function unlinkTechnicianBase(id: string): Promise<Technician> {
   );
 
   return res.json();
+}
+
+export async function setTechnicianActiveStatus(
+  id: string,
+  isActive: boolean,
+  observation: string
+): Promise<Technician> {
+  const res = await fetch(
+    `${BASE_URL}/technicians/${id}/status`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        is_active: isActive,
+        observation,
+      }),
+    },
+    isActive ? 'Error al activar técnico' : 'Error al desactivar técnico'
+  );
+  return res.json();
+}
+
+async function readXlsxDownloadResponse(
+  res: Response,
+  fallbackPrefix: string
+): Promise<{ blob: Blob; filename: string }> {
+  const disp = res.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/i);
+  const filename =
+    match?.[1] || `${fallbackPrefix}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function exportTechniciansCatalogExcelFile(params: {
+  search?: string;
+  crewRole?: 'ALL' | 'LIDER' | 'AUXILIAR';
+  status?: 'ALL' | 'ACTIVE' | 'INACTIVE';
+  bases?: string[];
+  baseMode?: 'include' | 'exclude';
+  companies?: string[];
+  companyMode?: 'include' | 'exclude';
+} = {}): Promise<{ blob: Blob; filename: string }> {
+  const q = new URLSearchParams();
+  if (params.search?.trim()) q.set('search', params.search.trim());
+  if (params.crewRole && params.crewRole !== 'ALL') q.set('crew_role', params.crewRole);
+  if (params.status && params.status !== 'ALL') q.set('status', params.status);
+  if (params.bases && params.bases.length > 0) q.set('bases', params.bases.join(','));
+  if (params.baseMode) q.set('base_mode', params.baseMode);
+  if (params.companies && params.companies.length > 0) q.set('companies', params.companies.join(','));
+  if (params.companyMode) q.set('company_mode', params.companyMode);
+  q.set('tz_offset_minutes', String(-new Date().getTimezoneOffset()));
+  const qs = q.toString();
+  const res = await executeResilientFetch(
+    `${BASE_URL}/technicians/export-excel${qs ? `?${qs}` : ''}`,
+    { method: 'GET' },
+    { errorFallback: 'Error al exportar catálogo de técnicos a Excel' }
+  );
+  return readXlsxDownloadResponse(res, 'ordexa_catalogo_tecnicos');
 }
 
 export async function fetchTechniciansDailyAvailability(date?: string): Promise<TechnicianDailyAvailability[]> {
@@ -1600,12 +1665,7 @@ export async function exportFieldVisibilityExcelFile(
     { method: 'GET', signal: options?.signal },
     { errorFallback: 'Error al exportar Visibilidad en Campo a Excel' }
   );
-  const disp = res.headers.get('content-disposition') || '';
-  const match = disp.match(/filename="([^"]+)"/i);
-  const filename =
-    match?.[1] || `ordexa_visibilidad_campo_${new Date().toISOString().slice(0, 10)}.xlsx`;
-  const blob = await res.blob();
-  return { blob, filename };
+  return readXlsxDownloadResponse(res, 'ordexa_visibilidad_campo');
 }
 
 

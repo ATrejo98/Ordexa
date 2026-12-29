@@ -531,6 +531,7 @@ pub const MODULE_PERMISSION_KEYS: &[&str] = &[
     "can_view_governance",
     "can_manage_governance",
     "can_view_activity_logs",
+    "can_export_catalog_technicians",
 ];
 
 pub const CHECKLIST_CHILD_KEYS: &[&str] = &[
@@ -623,9 +624,10 @@ pub fn perm_default(hierarchy_rank: i32, key: &str) -> bool {
         | "can_view_checklists"
         | "can_apply_checklists"
         | "can_export_checklists" => hierarchy_rank >= 50,
-        "can_delete_orders" | "can_view_governance" | "can_manage_governance" => {
-            hierarchy_rank >= 100
-        }
+        "can_delete_orders"
+        | "can_view_governance"
+        | "can_manage_governance"
+        | "can_export_catalog_technicians" => hierarchy_rank >= 100,
         "can_view_orders" | "can_manage_orders" => true,
         "can_view_import" | "can_view_technicians_monitor" | "can_view_coverage_map" => true,
         "can_view_catalogs_masters"
@@ -686,6 +688,7 @@ impl PermissionFlags {
             "can_view_governance" => Some(33),
             "can_manage_governance" => Some(34),
             "can_view_activity_logs" => Some(35),
+            "can_export_catalog_technicians" => Some(36),
             _ => None,
         }
     }
@@ -785,7 +788,10 @@ impl PermissionFlags {
         };
 
         for &key in MODULE_PERMISSION_KEYS {
-            if key == "can_view_orders" || key == "can_manage_orders" {
+            if key == "can_view_orders"
+                || key == "can_manage_orders"
+                || key == "can_export_catalog_technicians"
+            {
                 continue;
             }
             let is_catalog_sub = CATALOG_SUB_PAIRS
@@ -921,6 +927,13 @@ impl PermissionFlags {
             .iter()
             .any(|(vk, _)| flags.contains_key(vk));
         flags.set("can_view_catalogs_masters", cat_master && any_cat_view);
+        let export_cat_techs = flags.contains_key("can_view_catalogs_masters")
+            && flags.contains_key("can_view_catalog_technicians")
+            && raw
+                .get("can_export_catalog_technicians")
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| perm_default(hierarchy_rank, "can_export_catalog_technicians"));
+        flags.set("can_export_catalog_technicians", export_cat_techs);
         flags.set("can_view_orders", orders_view);
         flags.set("can_manage_orders", orders_view && orders_manage);
 
@@ -1132,6 +1145,18 @@ impl AuthenticatedUser {
                 }
                 return self.has_perm("can_view_catalogs_masters");
             }
+        }
+        if key == "can_export_catalog_technicians" {
+            if !self.has_perm("can_view_catalogs_masters")
+                || !self.has_perm("can_view_catalog_technicians")
+            {
+                return false;
+            }
+            return self
+                .permissions
+                .get(key)
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| perm_default(self.hierarchy_rank, key));
         }
         self.permissions
             .get(key)
@@ -2230,7 +2255,7 @@ mod tests {
 
     #[test]
     fn permission_flags_match_json_normalization_across_ranks_and_overrides() {
-        assert_eq!(MODULE_PERMISSION_KEYS.len(), 36);
+        assert_eq!(MODULE_PERMISSION_KEYS.len(), 37);
         for (idx, &key) in MODULE_PERMISSION_KEYS.iter().enumerate() {
             assert_eq!(PermissionFlags::bit_index(key), Some(idx as u32));
         }
@@ -2251,6 +2276,13 @@ mod tests {
             }),
             serde_json::json!({ "can_view_catalog_mct_statuses": true, "can_manage_catalog_mct_statuses": false }),
             serde_json::json!({ "can_view_catalogs_masters": false, "can_manage_catalog_technicians": true }),
+            serde_json::json!({ "can_view_catalogs_masters": false, "can_export_catalog_technicians": true }),
+            serde_json::json!({ "can_view_catalog_technicians": false, "can_export_catalog_technicians": true }),
+            serde_json::json!({
+                "can_view_catalog_technicians": true,
+                "can_manage_catalog_technicians": false,
+                "can_export_catalog_technicians": true
+            }),
             serde_json::json!({ "can_view_checklists": true, "can_export_checklists": true }),
             serde_json::json!({ "can_view_governance": true, "can_manage_governance": true }),
         ];
@@ -2459,16 +2491,54 @@ mod tests {
         assert!(jefe.has_perm("can_view_catalogs_masters"));
         assert!(jefe.has_perm("can_view_catalog_technicians"));
         assert!(jefe.has_perm("can_manage_catalog_technicians"));
+        assert!(!jefe.has_perm("can_export_catalog_technicians"));
         assert!(jefe.has_perm("can_view_catalog_mct_statuses"));
         assert!(jefe.has_perm("can_manage_catalog_mct_statuses"));
         assert!(!jefe.has_perm("can_view_governance"));
         assert!(!jefe.has_perm("can_manage_governance"));
         assert!(!jefe.has_perm("can_delete_orders"));
 
+        let jefe_no_export_delegator = AuthenticatedUser {
+            can_manage_roles: true,
+            ..jefe.clone()
+        };
+        assert!(jefe_no_export_delegator
+            .validate_role_grantable(
+                "Supervisor Export Excel Tecnicos",
+                50,
+                false,
+                false,
+                false,
+                false,
+                &serde_json::json!({
+                    "can_view_catalogs_masters": true,
+                    "can_view_catalog_technicians": true,
+                    "can_export_catalog_technicians": true
+                })
+            )
+            .is_err());
+
         let gerente = sample_auth_user(100, true, vec![]);
         assert!(gerente.has_perm("can_view_governance"));
         assert!(gerente.has_perm("can_manage_governance"));
+        assert!(gerente.has_perm("can_export_catalog_technicians"));
         assert!(require_governance_admin(&gerente, "req").is_ok());
+
+        // Gerencia puede otorgar exportacion de tecnicos a niveles inferiores con acceso al catalogo
+        let sup_con_export = AuthenticatedUser {
+            permissions: normalized_permissions(
+                50,
+                &serde_json::json!({
+                    "can_view_catalog_technicians": true,
+                    "can_manage_catalog_technicians": false,
+                    "can_export_catalog_technicians": true
+                }),
+            ),
+            ..supervisor.clone()
+        };
+        assert!(sup_con_export.has_perm("can_view_catalog_technicians"));
+        assert!(!sup_con_export.has_perm("can_manage_catalog_technicians"));
+        assert!(sup_con_export.has_perm("can_export_catalog_technicians"));
 
         let gerente = sample_auth_user(100, true, vec![]);
         assert!(gerente.has_perm("can_view_governance"));

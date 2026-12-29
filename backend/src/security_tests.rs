@@ -16375,3 +16375,474 @@ async fn field_visibility_plan_name_query_search_and_excel_e2e() {
         panic!("{}", e);
     }
 }
+
+#[tokio::test]
+async fn technicians_v71_status_toggle_excel_and_historical_stats_e2e() {
+    use calamine::{open_workbook_from_rs, Data, Reader, Xlsx};
+    use std::io::Cursor;
+
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("warn")
+        .with_test_writer()
+        .try_init();
+    let pool = connect_test_pool().await;
+    let role_guard = IsolatedPgRoleGuard::acquire(&pool, &["jantrar_app", "jantrar_migrator"]).await;
+    let tag = alpha_tag();
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL requerida");
+    let iso_db = format!("ordexa_v71_tech_{}", tag.to_lowercase());
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", iso_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD aislada v71");
+
+    let res: Result<(), String> = async {
+        let mut adm_u = url::Url::parse(&base_url).map_err(|e| e.to_string())?;
+        adm_u.set_path(&format!("/{}", iso_db));
+        let mut app_u = adm_u.clone();
+        let admin_pool = create_pool(adm_u.as_str()).await.map_err(|e| e.to_string())?;
+        run_migrations(&admin_pool).await.map_err(|e| e.to_string())?;
+        sqlx::raw_sql(include_str!("../scripts/harden_pg_roles_and_audit.sql"))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let app_pw = format!("V71Tech!{}", tag);
+        sqlx::raw_sql(&format!("ALTER ROLE jantrar_app WITH PASSWORD '{}';", app_pw.replace('\'', "''")))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = app_u.set_username("jantrar_app");
+        let _ = app_u.set_password(Some(&app_pw));
+        let app_pool = create_pool(app_u.as_str()).await.map_err(|e| e.to_string())?;
+
+        let mut cfg = Config::from_env();
+        cfg.cookie_secure = false;
+        let router = crate::build_app_router(Some(Arc::new(app_pool.clone())), cfg)
+            .map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ('Contratista V71', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let base_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ('V71B', 'Base V71', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query(
+            "INSERT INTO jireh_base_mappings (source_system, jireh_branch_name, base_id) VALUES ('JIREH_SPS', 'BASE V71', $1)",
+        )
+        .bind(base_id)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let tech_hist_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active) VALUES ('0501199100011', 'TECNICO CON HISTORIAL', $1, $2, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(base_id)
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let _tech_zero_inactive_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active, status_note) VALUES ('0501199100022', 'INACTIVO SIN ORDENES', $1, $2, 'LIDER', FALSE, 'Nunca operó') RETURNING id",
+        )
+        .bind(base_id)
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let order_open_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, source_system, base_id,
+                jireh_sucursal, scheduled_technician_id, order_date, scheduled_date,
+                is_excluded_from_ense, resolved_tab
+            )
+            VALUES ('710001', '000007101', 'Cliente Abierta', 'INSTALACION', 'JIREH_SPS', $1, 'BASE V71', $2, CURRENT_DATE, CURRENT_DATE, FALSE, 'ABIERTA')
+            RETURNING id
+            "#,
+        )
+        .bind(base_id)
+        .bind(tech_hist_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let order_unassigned_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, source_system, base_id,
+                jireh_sucursal, order_date, is_excluded_from_ense, resolved_tab
+            )
+            VALUES ('710002', '000007102', 'Cliente Sin Tec', 'INSTALACION', 'JIREH_SPS', $1, 'BASE V71', CURRENT_DATE, FALSE, 'ABIERTA')
+            RETURNING id
+            "#,
+        )
+        .bind(base_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, source_system, base_id,
+                jireh_sucursal, scheduled_technician_id, order_date, scheduled_date,
+                jireh_completed_at, jireh_official_status, is_excluded_from_ense, resolved_tab
+            )
+            VALUES ('710003', '000007103', 'Cliente Ejecutada', 'INSTALACION', 'JIREH_SPS', $1, 'BASE V71', $2, CURRENT_DATE, CURRENT_DATE, NOW(), 'TERMINADO', FALSE, 'EJECUTADA')
+            "#,
+        )
+        .bind(base_id)
+        .bind(tech_hist_id)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let ger_role: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+            .fetch_one(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let admin_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('VTECHADMIN', 'Admin V71', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("V71Adm#2026").map_err(|e| e.to_string())?)
+        .bind(ger_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let ops_only_role: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('V71_OPSONLY', 'Solo Ordenes V71', 50, TRUE, '{\"can_view_orders\":true,\"can_manage_orders\":true,\"can_view_catalog_technicians\":false,\"can_manage_catalog_technicians\":false}') RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let ops_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('VTECHOPS', 'Operador V71', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("V71Ops#2026").map_err(|e| e.to_string())?)
+        .bind(ops_only_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let (tok_adm, _) = create_user_session(&app_pool, admin_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_ops, _) = create_user_session(&app_pool, ops_uid, None).await.map_err(|e| e.to_string())?;
+        let csrf_adm = derive_csrf_token(&tok_adm);
+        let csrf_ops = derive_csrf_token(&tok_ops);
+        let ck_adm = format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok_adm, CSRF_COOKIE_NAME, csrf_adm);
+        let ck_ops = format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok_ops, CSRF_COOKIE_NAME, csrf_ops);
+
+        let client = reqwest::Client::new();
+        let base_http = format!("http://{}", addr);
+
+        // 1) Sin permiso de catálogo de técnicos -> 403 en include_inactive=true y export-excel
+        let denied_inact = client
+            .get(format!("{}/api/technicians?include_inactive=true", base_http))
+            .header("Cookie", &ck_ops)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if denied_inact.status() != StatusCode::FORBIDDEN {
+            return Err(format!("include_inactive sin permiso debió dar 403, dio {}", denied_inact.status()));
+        }
+        let denied_xlsx = client
+            .get(format!("{}/api/technicians/export-excel", base_http))
+            .header("Cookie", &ck_ops)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if denied_xlsx.status() != StatusCode::FORBIDDEN {
+            return Err(format!("export-excel sin permiso debió dar 403, dio {}", denied_xlsx.status()));
+        }
+
+        // 1b) Jefatura (rango 80) con gestión de catálogo de técnicos pero SIN can_export_catalog_technicians -> 403 (Opción A)
+        let jefe_no_export_role: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('V71_JEFENOEXP', 'Jefe Sin Export Tech', 80, TRUE, '{\"can_view_catalogs_masters\":true,\"can_view_catalog_technicians\":true,\"can_manage_catalog_technicians\":true}') RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let jefe_no_exp_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('VTECHJEFE', 'Jefe Sin Export', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("V71Jefe#2026").map_err(|e| e.to_string())?)
+        .bind(jefe_no_export_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let (tok_jefe_no_exp, _) = create_user_session(&app_pool, jefe_no_exp_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        let ck_jefe_no_exp = format!("{}={}", SESSION_COOKIE_NAME, tok_jefe_no_exp);
+        let denied_jefe_xlsx = client
+            .get(format!("{}/api/technicians/export-excel", base_http))
+            .header("Cookie", &ck_jefe_no_exp)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if denied_jefe_xlsx.status() != StatusCode::FORBIDDEN {
+            return Err(format!(
+                "export-excel para Jefatura sin can_export_catalog_technicians debió dar 403, dio {}",
+                denied_jefe_xlsx.status()
+            ));
+        }
+
+        // 1c) Nivel inferior explícitamente autorizado por Gerencia (Solo vista + can_export_catalog_technicians=true) -> 200 OK
+        let view_with_export_role: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('V71_SUPEXPORT', 'Supervisor Export Tech', 50, TRUE, '{\"can_view_catalogs_masters\":true,\"can_view_catalog_technicians\":true,\"can_manage_catalog_technicians\":false,\"can_export_catalog_technicians\":true}') RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let sup_exp_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('VTECHSUPEXP', 'Sup Export', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("V71SupExp#2026").map_err(|e| e.to_string())?)
+        .bind(view_with_export_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let (tok_sup_exp, _) = create_user_session(&app_pool, sup_exp_uid, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        let ck_sup_exp = format!("{}={}", SESSION_COOKIE_NAME, tok_sup_exp);
+        let allowed_sup_xlsx = client
+            .get(format!("{}/api/technicians/export-excel", base_http))
+            .header("Cookie", &ck_sup_exp)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if allowed_sup_xlsx.status() != StatusCode::OK {
+            return Err(format!(
+                "export-excel habilitado explícitamente por Gerencia debió dar 200, dio {}",
+                allowed_sup_xlsx.status()
+            ));
+        }
+
+        // 2) Desactivar sin observación válida (<5 chars) falla con 400
+        let short_obs_res = client
+            .post(format!("{}/api/technicians/{}/status", base_http, tech_hist_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .json(&json!({ "is_active": false, "observation": "ok" }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if short_obs_res.status() != StatusCode::BAD_REQUEST {
+            return Err(format!("Observación corta debió dar 400, dio {}", short_obs_res.status()));
+        }
+
+        // 3) Desactivar con observación obligatoria válida -> 200 OK y conserva conteo histórico
+        let deact_res = client
+            .post(format!("{}/api/technicians/{}/status", base_http, tech_hist_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .json(&json!({ "is_active": false, "observation": "Baja definitiva por despido" }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if deact_res.status() != StatusCode::OK {
+            let st = deact_res.status();
+            let b = deact_res.text().await.unwrap_or_default();
+            return Err(format!("Desactivación falló con {}: {}", st, b));
+        }
+        let deact_json: Value = deact_res.json().await.map_err(|e| e.to_string())?;
+        if deact_json["is_active"].as_bool() != Some(false)
+            || deact_json["status_note"].as_str() != Some("Baja definitiva por despido")
+            || deact_json["total_orders_count"].as_i64() != Some(2)
+        {
+            return Err(format!("Respuesta de desactivación inesperada: {}", deact_json));
+        }
+
+        // 4) Selectores operativos (sin include_inactive) ya NO incluyen al técnico inactivo
+        let active_sel: Vec<Value> = client
+            .get(format!("{}/api/technicians", base_http))
+            .header("Cookie", &ck_ops)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if active_sel.iter().any(|t| t["id"].as_str() == Some(&tech_hist_id.to_string())) {
+            return Err("Técnico inactivo siguió apareciendo en selector operativo".to_string());
+        }
+
+        // 5) Intentar asignar nueva orden al inactivo falla con 400
+        let assign_inact = client
+            .post(format!("{}/api/orders/batch-schedule", base_http))
+            .header("Cookie", &ck_ops)
+            .header("X-CSRF-Token", &csrf_ops)
+            .json(&json!({
+                "order_ids": [order_unassigned_id],
+                "scheduled_technician_id": tech_hist_id,
+                "scheduled_date": chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string(),
+                "notes": "Prueba inactivo"
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let st_assign = assign_inact.status();
+        let body_assign = assign_inact.text().await.unwrap_or_default();
+        if st_assign != StatusCode::NOT_FOUND || !body_assign.to_lowercase().contains("inactivo") {
+            return Err(format!("Asignar OT a técnico inactivo debió dar 404 con 'inactivo', dio {}: {}", st_assign, body_assign));
+        }
+
+        // 6) Realtime tracking y Matriz de Productividad conservan al técnico con órdenes/historial y omiten al inactivo con 0 actividad
+        let rt_res: Value = client
+            .get(format!("{}/api/technicians/realtime-tracking", base_http))
+            .header("Cookie", &ck_adm)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let rt_techs = rt_res["technicians"].as_array().ok_or("rt technicians array")?;
+        if !rt_techs.iter().any(|t| t["id"].as_str() == Some(&tech_hist_id.to_string()) && t["is_active"].as_bool() == Some(false)) {
+            return Err(format!("Realtime tracking perdió técnico inactivo con OTs activas/ejecutadas: {:?}", rt_techs));
+        }
+        if rt_techs.iter().any(|t| t["full_name"].as_str() == Some("INACTIVO SIN ORDENES")) {
+            return Err("Realtime tracking mostró técnico inactivo con 0 órdenes".to_string());
+        }
+
+        let month_str = chrono::Utc::now().format("%Y-%m").to_string();
+        let prod_res: Value = client
+            .get(format!("{}/api/dashboard/technicians-productivity?month={}", base_http, month_str))
+            .header("Cookie", &ck_adm)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let prod_techs = prod_res["technicians"].as_array().ok_or("prod technicians array")?;
+        if !prod_techs.iter().any(|t| t["technician_id"].as_str() == Some(&tech_hist_id.to_string()) && t["is_active"].as_bool() == Some(false) && t["total_executed"].as_i64() == Some(1)) {
+            return Err(format!("Matriz de productividad perdió histórico de técnico desactivado: {:?}", prod_techs));
+        }
+        if prod_techs.iter().any(|t| t["full_name"].as_str() == Some("INACTIVO SIN ORDENES")) {
+            return Err("Matriz de productividad mostró técnico inactivo sin actividad".to_string());
+        }
+
+        // 7) Exportación Excel del catálogo con filtro status=INACTIVE y búsqueda
+        let xlsx_res = client
+            .get(format!("{}/api/technicians/export-excel?status=INACTIVE&search=HISTORIAL", base_http))
+            .header("Cookie", &ck_adm)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if xlsx_res.status() != StatusCode::OK {
+            return Err(format!("export-excel de técnicos falló con {}", xlsx_res.status()));
+        }
+        let xlsx_bytes = xlsx_res.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let mut book: Xlsx<_> = open_workbook_from_rs(Cursor::new(xlsx_bytes))
+            .map_err(|e| format!("Xlsx de técnicos inválido: {e}"))?;
+        let range = book
+            .worksheet_range("Catálogo de Técnicos")
+            .map_err(|e| format!("Falta hoja Catálogo de Técnicos: {e}"))?;
+        if range.get_value((4, 1)) != Some(&Data::String("TECNICO CON HISTORIAL".to_string())) {
+            return Err(format!("Nombre en Excel inesperado: {:?}", range.get_value((4, 1))));
+        }
+        if range.get_value((4, 8)) != Some(&Data::String("Inactivo".to_string())) {
+            return Err(format!("Estado en Excel inesperado: {:?}", range.get_value((4, 8))));
+        }
+        if range.get_value((4, 9)) != Some(&Data::String("Baja definitiva por despido".to_string())) {
+            return Err(format!("Observación en Excel inesperada: {:?}", range.get_value((4, 9))));
+        }
+        if range.get_value((5, 0)).is_some() {
+            return Err("Filtro status=INACTIVE&search=HISTORIAL debió exportar solo 1 técnico".to_string());
+        }
+
+        // 8) Orden abierta sigue vinculada intacta al técnico en BD
+        let linked_after: Option<Uuid> = sqlx::query_scalar("SELECT scheduled_technician_id FROM work_orders WHERE id = $1")
+            .bind(order_open_id)
+            .fetch_one(&app_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        if linked_after != Some(tech_hist_id) {
+            return Err("Desactivar técnico no debe desvincular work_orders".to_string());
+        }
+
+        // 9) Reactivación devuelve al selector activo y registra nueva observación
+        let react_res = client
+            .post(format!("{}/api/technicians/{}/status", base_http, tech_hist_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .json(&json!({ "is_active": true, "observation": "Reingreso aprobado por gerencia" }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if react_res.status() != StatusCode::OK {
+            return Err(format!("Reactivación falló con {}", react_res.status()));
+        }
+        let active_after: Vec<Value> = client
+            .get(format!("{}/api/technicians", base_http))
+            .header("Cookie", &ck_ops)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !active_after.iter().any(|t| t["id"].as_str() == Some(&tech_hist_id.to_string())) {
+            return Err("Técnico reactivado debió volver al selector operativo".to_string());
+        }
+
+        // 10) Verificar respaldo portable exporta status_note y status_changed_by_name
+        let bk_resp = client
+            .post(format!("{}/api/settings/backup/export", base_http))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .json(&json!({
+                "include_users": true,
+                "include_orders": false,
+                "include_checklists": false,
+                "confirm_password": "V71Adm#2026"
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if bk_resp.status() != StatusCode::OK {
+            return Err(format!("Backup export V71 falló con {}", bk_resp.status()));
+        }
+        let backup_bytes = bk_resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let parsed_bk = crate::services::state_backup::parse_and_verify_backup_zip_sync(&backup_bytes)
+            .map_err(|e| format!("Backup con v71 inválido: {:?}", e))?;
+        let bk_tech = parsed_bk
+            .state
+            .technicians
+            .iter()
+            .find(|t| t.id == tech_hist_id)
+            .ok_or("Técnico faltante en respaldo")?;
+        if bk_tech.status_note.as_deref() != Some("Reingreso aprobado por gerencia") {
+            return Err(format!("Respaldo no preservó status_note: {:?}", bk_tech.status_note));
+        }
+
+        srv_handle.abort();
+        app_pool.close().await;
+        admin_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", iso_db))
+        .execute(&pool)
+        .await;
+    role_guard.restore().await;
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}

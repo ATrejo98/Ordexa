@@ -364,6 +364,7 @@ export interface TechnicianMonthlyRow {
   contractor_id?: string | null;
   contractor_name: string;
   base_name: string;
+  is_active?: boolean;
   allow_mixed_categories: boolean;
   total_executed: number;
   total_counted_executed: number;
@@ -800,6 +801,9 @@ export interface Technician {
   is_active: boolean;
   crew_role?: TechnicianCrewRole;
   default_category_code?: string | null;
+  status_note?: string | null;
+  status_changed_at?: string | null;
+  status_changed_by_name?: string | null;
   active_orders_count: number;
   scheduled_active_orders_count?: number;
   completed_orders_count: number;
@@ -1768,6 +1772,7 @@ export interface RolePermissions {
   can_view_catalogs_masters: boolean;
   can_view_catalog_technicians?: boolean;
   can_manage_catalog_technicians?: boolean;
+  can_export_catalog_technicians?: boolean;
   can_view_catalog_companies?: boolean;
   can_manage_catalog_companies?: boolean;
   can_view_catalog_order_types?: boolean;

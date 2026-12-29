@@ -28,7 +28,10 @@ import {
   type ThemeMode,
 } from '../themeConfig';
 import { DEFAULT_ORDEXA_FALLBACK_ICON } from '../brandingUtils';
-import { resolveEffectiveOrdersAndWarrantyAccess } from '../uiHelpers';
+import {
+  resolveCanExportCatalogTechnicians,
+  resolveEffectiveOrdersAndWarrantyAccess,
+} from '../uiHelpers';
 import type {
   ActiveBrandingResponse,
   ActiveView,
@@ -445,6 +448,13 @@ export class AppSessionStore {
   );
   canManageCatTechs = $derived(
     this.hasCatalogTabPerm('can_view_catalog_technicians', 'can_manage_catalog_technicians', 'manage')
+  );
+  canExportCatTechs = $derived(
+    this.canViewCatTechs &&
+      resolveCanExportCatalogTechnicians(
+        this.currentUser?.permissions,
+        this.currentUser?.hierarchy_rank ?? 0
+      )
   );
   canViewCatCompanies = $derived(
     this.hasCatalogTabPerm('can_view_catalog_companies', 'can_manage_catalog_companies', 'view')
