@@ -322,7 +322,7 @@ async fn load_field_visibility_dataset(
         let pat = format!("%{}%", crate::db::escape_ilike_pattern(q));
         let ph = binds.push_text(pat);
         format!(
-            "AND (wo.search_text ILIKE {ph} ESCAPE '\\' OR t.full_name ILIKE {ph} ESCAPE '\\' OR COALESCE(c.name, 'Empresa Propia') ILIKE {ph} ESCAPE '\\' OR COALESCE(sec.name, wo.sectorization, '') ILIKE {ph} ESCAPE '\\' OR wo.address_detail ILIKE {ph} ESCAPE '\\')"
+            "AND (wo.search_text ILIKE {ph} ESCAPE '\\' OR t.full_name ILIKE {ph} ESCAPE '\\' OR COALESCE(c.name, 'Empresa Propia') ILIKE {ph} ESCAPE '\\' OR COALESCE(sec.name, wo.sectorization, '') ILIKE {ph} ESCAPE '\\' OR wo.address_detail ILIKE {ph} ESCAPE '\\' OR COALESCE(wo.plan_name, '') ILIKE {ph} ESCAPE '\\')"
         )
     } else {
         String::new()
@@ -336,6 +336,7 @@ async fn load_field_visibility_dataset(
             wo.sequential,
             wo.customer_name,
             wo.order_type,
+            NULLIF(TRIM(wo.plan_name), '') AS plan_name,
             NULLIF(TRIM(wo.resolved_category), '') AS operation_category,
             NULL::text AS unified_type_name,
             wo.order_reason,
@@ -863,7 +864,7 @@ fn render_field_visibility_workbook_owned(
         let _ = sheet.set_row_height(1, 17);
         let _ = sheet.set_row_height(2, 6);
 
-        let last_col = 15u16;
+        let last_col = 16u16;
         for c in 0..=last_col {
             sheet.write_blank(0, c, &banner_title).map_err(|e| format!("{e}"))?;
             sheet.write_blank(1, c, &meta_val).map_err(|e| format!("{e}"))?;
@@ -969,17 +970,24 @@ fn render_field_visibility_workbook_owned(
                     &cell_text,
                 )?;
                 write_safe_text(sheet, cur, 12, &r.order_type, &cell_text)?;
+                let plan_label = r
+                    .plan_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("Sin plan reportado"))
+                    .unwrap_or("Sin plan");
+                write_safe_text(sheet, cur, 13, plan_label, &cell_text)?;
                 write_safe_text(
                     sheet,
                     cur,
-                    13,
+                    14,
                     r.mct_status_name.as_deref().unwrap_or("En Campo"),
                     &cell_text,
                 )?;
                 write_safe_text(
                     sheet,
                     cur,
-                    14,
+                    15,
                     r.source_system.as_deref().unwrap_or(""),
                     &cell_center,
                 )?;
@@ -992,7 +1000,7 @@ fn render_field_visibility_workbook_owned(
                     (None, Some(n)) => n.to_string(),
                     (None, None) => String::new(),
                 };
-                write_safe_text(sheet, cur, 15, &obs, &cell_text)?;
+                write_safe_text(sheet, cur, 16, &obs, &cell_text)?;
                 cur += 1;
             }
         }
@@ -1017,13 +1025,14 @@ fn render_field_visibility_workbook_owned(
                 "Ticket",
                 "Cliente",
                 "Tipo de Orden",
+                "Plan / Paquete",
                 "Situación",
                 "Sistema",
                 "Motivo / Observaciones",
             ],
         )?;
 
-        let widths: [(u16, f64); 16] = [
+        let widths: [(u16, f64); 17] = [
             (0, 4.5),
             (1, 18.0),
             (2, 21.0),
@@ -1037,9 +1046,10 @@ fn render_field_visibility_workbook_owned(
             (10, 10.5),
             (11, 24.0),
             (12, 19.0),
-            (13, 13.5),
-            (14, 9.5),
-            (15, 24.0),
+            (13, 22.0),
+            (14, 13.5),
+            (15, 9.5),
+            (16, 24.0),
         ];
         for (col, w) in widths {
             let _ = sheet.set_column_width(col, w);
@@ -1419,6 +1429,7 @@ mod tests {
                 sequential: Some("T-900".to_string()),
                 customer_name: Some("=CMD|'/C calc'!A0".to_string()),
                 order_type: "INSTALACION GPON".to_string(),
+                plan_name: Some("=PLAN_VIP 100M".to_string()),
                 operation_category: Some("INSTALACION".to_string()),
                 unified_type_name: Some("Instalación".to_string()),
                 order_reason: Some("+URGENTE".to_string()),
@@ -1452,6 +1463,7 @@ mod tests {
                 sequential: Some("T-901".to_string()),
                 customer_name: Some("María López".to_string()),
                 order_type: "SIN INTERNET".to_string(),
+                plan_name: Some("Hogar 100 Mbps".to_string()),
                 operation_category: Some("REPARACION".to_string()),
                 unified_type_name: Some("Sin Internet".to_string()),
                 order_reason: None,
@@ -1521,6 +1533,11 @@ mod tests {
             other => panic!("expected generation label string, got {other:?}"),
         }
 
+        assert_eq!(
+            range.get_value((3, 13)),
+            Some(&Data::String("Plan / Paquete".to_string()))
+        );
+
         let cust_cell = range.get_value((4, 11));
         match cust_cell {
             Some(Data::String(s)) => assert!(
@@ -1530,7 +1547,20 @@ mod tests {
             other => panic!("expected sanitized string cell, got {other:?}"),
         }
 
-        let obs_cell = range.get_value((4, 15));
+        let plan_formula_cell = range.get_value((4, 13));
+        match plan_formula_cell {
+            Some(Data::String(s)) => assert!(
+                s.starts_with("'="),
+                "formula plan cell must be spreadsheet-sanitized, got {s}"
+            ),
+            other => panic!("expected sanitized plan string cell, got {other:?}"),
+        }
+        assert_eq!(
+            range.get_value((5, 13)),
+            Some(&Data::String("Hogar 100 Mbps".to_string()))
+        );
+
+        let obs_cell = range.get_value((4, 16));
         match obs_cell {
             Some(Data::String(s)) => assert!(
                 s.starts_with("'+"),

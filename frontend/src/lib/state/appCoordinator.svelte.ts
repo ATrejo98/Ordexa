@@ -151,7 +151,7 @@ export class AppCoordinator {
         ...(appSession.canViewOrders ? [ordersStore.loadOrders()] : []),
         catalogsStore.loadTechnicians(),
         catalogsStore.loadStatuses(),
-        ...(appSession.canViewOrders || appSession.canMoveOutOfEnse || appSession.canViewImport
+        ...(appSession.canAccessNotificationCenter
           ? [alertsStore.loadMctAlerts()]
           : []),
       ];
@@ -613,7 +613,7 @@ export class AppCoordinator {
           catalogsStore.loadMctDailyAvailability(catalogsStore.mctAvailabilityDate, 'strip'),
           catalogsStore.loadSlaSettings(),
           catalogsStore.loadPriorities(),
-          ...(!loadsOrdersInPhase1 && (appSession.canViewOrders || appSession.canMoveOutOfEnse || appSession.canViewImport)
+          ...(!loadsOrdersInPhase1 && appSession.canAccessNotificationCenter
             ? [alertsStore.loadMctAlerts()]
             : []),
           ...(isCatalogsGovInitial ? [] : [catalogsStore.loadSystems()]),

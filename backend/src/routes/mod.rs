@@ -246,6 +246,10 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
             post(checklists::start_inspection),
         )
         .route(
+            "/api/checklists/inspections/reopen-acknowledge",
+            post(checklists::acknowledge_checklist_reopen_decisions),
+        )
+        .route(
             "/api/checklists/inspections/{id}",
             get(checklists::get_inspection_detail).delete(checklists::delete_inspection),
         )

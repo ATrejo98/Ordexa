@@ -37,6 +37,7 @@ import {
   loadChecklistDraftFromStorage,
   mergeDraftWithServerDetail,
   saveChecklistDraftToStorage,
+  type AssistantAttendanceDraft,
   type LiveAnswerDraft,
 } from '../checklistScoring';
 import {
@@ -47,8 +48,10 @@ import {
 import type {
   CheckExistingInspectionResponse,
   ChecklistAnswerState,
+  ChecklistAssistantAttendance,
   ChecklistAttachmentMeta,
   ChecklistAuditType,
+  ChecklistInspectionAssistantInput,
   ChecklistInspectionDetail,
   ChecklistInspectionsFilterParams,
   ChecklistInspectionsListResponse,
@@ -60,7 +63,7 @@ import type {
   UpdateChecklistTemplateRequest,
 } from '../types';
 import { appSession } from './appSession.svelte';
-import { broadcastCrossTabDomainEvent, onDomainEvent } from './domainEvents';
+import { broadcastCrossTabDomainEvent, emitDomainEvent, onDomainEvent } from './domainEvents';
 
 export interface PendingChecklistPhoto {
   id: string;
@@ -98,7 +101,9 @@ export class ChecklistsStore {
   selectedTemplateId = $state<string>('');
   inspectionDate = $state<string>(localTodayIso());
   vehiclePlate = $state<string>('');
+  isInspectionAbsent = $state<boolean>(false);
   selectedAssistantIds = $state<string[]>([]);
+  assistantAttendanceById = $state<Record<string, AssistantAttendanceDraft>>({});
   generalNotes = $state<string>('');
   answersByItem = $state<Record<string, LiveAnswerDraft>>({});
   pendingPhotos = $state<PendingChecklistPhoto[]>([]);
@@ -200,7 +205,11 @@ export class ChecklistsStore {
     computeLiveChecklistScore(
       this.selectedApplyTemplate,
       this.answersByItem,
-      this.attachedPhotoItemIds
+      this.attachedPhotoItemIds,
+      Boolean(
+        this.isInspectionAbsent &&
+          (this.selectedApplyTemplate?.allow_absent_zero || this.activeWorkflowStatus === 'REABIERTA')
+      )
     )
   );
 
@@ -214,6 +223,18 @@ export class ChecklistsStore {
           void this.loadTemplates(true);
         }
       }
+    });
+    onDomainEvent('checklist:openInspection', (payload) => {
+      if (!appSession.canViewChecklists) return;
+      appSession.pendingOpenChecklistInspectionId = null;
+      void this.openInspectionDetail(payload.inspectionId);
+      void this.loadInspections();
+    });
+    onDomainEvent('checklist:filterPendingReopen', () => {
+      if (!appSession.canViewChecklists) return;
+      appSession.pendingChecklistWorkflowFilter = null;
+      this.historyWorkflowStatus = 'PENDIENTE_REAPERTURA';
+      void this.loadInspections(true);
     });
     onDomainEvent('backup:restored', () => {
       clearChecklistDraftFromStorage(this.getDraftStorage());
@@ -241,7 +262,9 @@ export class ChecklistsStore {
       savedAt: Date.now(),
       vehiclePlate: this.vehiclePlate,
       generalNotes: this.generalNotes,
+      isAbsent: this.isInspectionAbsent,
       selectedAssistantIds: [...this.selectedAssistantIds],
+      assistantAttendanceById: { ...this.assistantAttendanceById },
       removedAttachmentIds: [...this.removedAttachmentIds],
       existingAttachmentItemOverrides: { ...this.existingAttachmentItemOverrides },
       answersByItem: { ...this.answersByItem },
@@ -320,8 +343,10 @@ export class ChecklistsStore {
     this.revokePendingPhotoUrls();
     this.pendingPhotos = [];
     this.vehiclePlate = '';
+    this.isInspectionAbsent = false;
     this.generalNotes = '';
     this.selectedAssistantIds = [];
+    this.assistantAttendanceById = {};
     this.activeInspectionId = null;
     this.activeInspectionVersion = null;
     this.activeWorkflowStatus = null;
@@ -356,7 +381,9 @@ export class ChecklistsStore {
     this.selectedTemplateId = '';
     this.inspectionDate = localTodayIso();
     this.vehiclePlate = '';
+    this.isInspectionAbsent = false;
     this.selectedAssistantIds = [];
+    this.assistantAttendanceById = {};
     this.generalNotes = '';
     this.answersByItem = {};
     this.pendingPhotos = [];
@@ -401,22 +428,98 @@ export class ChecklistsStore {
     const tpl = this.activeTemplates.find((t) => t.id === templateId) ?? null;
     if (!tpl?.allow_assistants) {
       this.selectedAssistantIds = [];
+      this.assistantAttendanceById = {};
+    }
+    if (!tpl?.allow_absent_zero) {
+      this.isInspectionAbsent = false;
     }
     this.answersByItem = buildDefaultAnswersForTemplate(tpl);
+  }
+
+  setInspectionAbsent(absent: boolean): void {
+    const tpl = this.selectedApplyTemplate;
+    if (absent && !tpl?.allow_absent_zero) return;
+    this.isInspectionAbsent = absent;
+    if (!absent) {
+      const next: Record<string, LiveAnswerDraft> = { ...this.answersByItem };
+      for (const [itemId, draft] of Object.entries(next)) {
+        if (draft.state === 'absent') {
+          next[itemId] = { ...draft, state: 'pass' };
+        }
+      }
+      this.answersByItem = next;
+    }
+    this.persistActiveDraft();
   }
 
   addAssistant = (techId: string): void => {
     if (!techId || techId === this.selectedTechId) return;
     if (!this.selectedAssistantIds.includes(techId)) {
       this.selectedAssistantIds = [...this.selectedAssistantIds, techId];
+      if (!this.assistantAttendanceById[techId]) {
+        this.assistantAttendanceById = {
+          ...this.assistantAttendanceById,
+          [techId]: { attendanceStatus: 'PRESENTE', absenceNote: '' },
+        };
+      }
       this.persistActiveDraft();
     }
   };
 
   removeAssistant = (techId: string): void => {
     this.selectedAssistantIds = this.selectedAssistantIds.filter((id) => id !== techId);
+    if (techId in this.assistantAttendanceById) {
+      const next = { ...this.assistantAttendanceById };
+      delete next[techId];
+      this.assistantAttendanceById = next;
+    }
     this.persistActiveDraft();
   };
+
+  setAssistantAttendance(techId: string, attendanceStatus: ChecklistAssistantAttendance): void {
+    const prev = this.assistantAttendanceById[techId] ?? {
+      attendanceStatus: 'PRESENTE' as ChecklistAssistantAttendance,
+      absenceNote: '',
+    };
+    this.assistantAttendanceById = {
+      ...this.assistantAttendanceById,
+      [techId]: {
+        attendanceStatus,
+        absenceNote: attendanceStatus === 'AUSENTE' ? prev.absenceNote : '',
+      },
+    };
+    this.persistActiveDraft();
+  }
+
+  setAssistantAbsenceNote(techId: string, note: string): void {
+    const prev = this.assistantAttendanceById[techId] ?? {
+      attendanceStatus: 'AUSENTE' as ChecklistAssistantAttendance,
+      absenceNote: '',
+    };
+    this.assistantAttendanceById = {
+      ...this.assistantAttendanceById,
+      [techId]: {
+        attendanceStatus: prev.attendanceStatus,
+        absenceNote: note.slice(0, 250),
+      },
+    };
+    this.persistActiveDraft();
+  }
+
+  private buildStructuredAssistantsPayload(): ChecklistInspectionAssistantInput[] {
+    return this.selectedAssistantIds
+      .filter((id) => id !== this.selectedTechId)
+      .map((id) => {
+        const meta = this.assistantAttendanceById[id];
+        const status: ChecklistAssistantAttendance =
+          meta?.attendanceStatus === 'AUSENTE' ? 'AUSENTE' : 'PRESENTE';
+        return {
+          technician_id: id,
+          attendance_status: status,
+          absence_note: status === 'AUSENTE' ? meta?.absenceNote?.trim() || null : null,
+        };
+      });
+  }
 
   setItemState(itemId: string, state: ChecklistAnswerState): void {
     if (!this.isSessionUnlocked) return;
@@ -783,10 +886,20 @@ export class ChecklistsStore {
     this.selectedBaseId = insp.base_id || '';
     this.inspectionDate = insp.inspection_date;
     this.vehiclePlate = insp.vehicle_plate || '';
+    this.isInspectionAbsent = Boolean(insp.is_absent || insp.result_status === 'AUSENTE');
     this.generalNotes = insp.general_notes || '';
     this.selectedAssistantIds = (detail.assistants || [])
       .map((a) => a.technician_id)
       .filter((x): x is string => Boolean(x));
+    const nextAttMap: Record<string, AssistantAttendanceDraft> = {};
+    for (const a of detail.assistants || []) {
+      if (!a.technician_id) continue;
+      nextAttMap[a.technician_id] = {
+        attendanceStatus: a.attendance_status === 'AUSENTE' ? 'AUSENTE' : 'PRESENTE',
+        absenceNote: a.absence_note || '',
+      };
+    }
+    this.assistantAttendanceById = nextAttMap;
     if (insp.template_id) {
       this.selectedTemplateId = insp.template_id;
     }
@@ -799,6 +912,7 @@ export class ChecklistsStore {
     if (liveTpl) {
       snapshotTpl.max_photos = liveTpl.max_photos;
       snapshotTpl.allow_na = liveTpl.allow_na;
+      snapshotTpl.allow_absent_zero = liveTpl.allow_absent_zero;
       snapshotTpl.description = liveTpl.description;
       snapshotTpl.audit_type_color = liveTpl.audit_type_color;
       snapshotTpl.audit_type_name = liveTpl.audit_type_name;
@@ -857,7 +971,9 @@ export class ChecklistsStore {
         const merged = mergeDraftWithServerDetail(savedDraft, detail);
         this.vehiclePlate = merged.vehiclePlate;
         this.generalNotes = merged.generalNotes;
+        this.isInspectionAbsent = merged.isAbsent;
         this.selectedAssistantIds = merged.selectedAssistantIds;
+        this.assistantAttendanceById = merged.assistantAttendanceById;
         this.removedAttachmentIds = merged.removedAttachmentIds;
         this.existingAttachmentItemOverrides = merged.existingAttachmentItemOverrides;
         this.answersByItem = merged.answersByItem;
@@ -917,15 +1033,18 @@ export class ChecklistsStore {
     const startGen = appSession.sessionGeneration;
     this.startingInspection = true;
     try {
+      const structuredAssistants = tpl.allow_assistants
+        ? this.buildStructuredAssistantsPayload()
+        : [];
       const detail = await startChecklistInspection({
         template_id: tpl.id,
         technician_id: this.selectedTechId,
         base_id: this.selectedBaseId || null,
         inspection_date: this.inspectionDate || undefined,
         vehicle_plate: this.vehiclePlate.trim() || undefined,
-        assistant_ids: tpl.allow_assistants
-          ? this.selectedAssistantIds.filter((id) => id !== this.selectedTechId)
-          : [],
+        assistant_ids: structuredAssistants.map((a) => a.technician_id),
+        assistants: structuredAssistants,
+        is_absent: tpl.allow_absent_zero ? this.isInspectionAbsent : false,
       });
       if (startGen !== appSession.sessionGeneration) return false;
 
@@ -977,8 +1096,12 @@ export class ChecklistsStore {
     const tpl = this.selectedApplyTemplate;
     if (!tpl) return false;
 
+    const isAbsentSubmission = Boolean(
+      this.isInspectionAbsent &&
+        (tpl.allow_absent_zero || this.activeWorkflowStatus === 'REABIERTA')
+    );
     const score = this.liveScore;
-    if (conclude) {
+    if (conclude && !isAbsentSubmission) {
       if (score.maxPoints <= 0) {
         appSession.showNotification(
           'Debes evaluar al menos un ítem aplicable (no todos pueden quedar en N/A).',
@@ -1026,13 +1149,16 @@ export class ChecklistsStore {
 
     this.submittingInspection = true;
     try {
+      const structuredAssistants = tpl.allow_assistants
+        ? this.buildStructuredAssistantsPayload()
+        : [];
       const detail = await saveChecklistInspection(targetInspectionId, {
         vehicle_plate: this.vehiclePlate.trim(),
         general_notes: this.generalNotes.trim() || undefined,
-        assistant_ids: tpl.allow_assistants
-          ? this.selectedAssistantIds.filter((id) => id !== this.selectedTechId)
-          : [],
-        answers: buildAnswerPayloadList(tpl, this.answersByItem),
+        assistant_ids: structuredAssistants.map((a) => a.technician_id),
+        assistants: structuredAssistants,
+        is_absent: isAbsentSubmission,
+        answers: buildAnswerPayloadList(tpl, this.answersByItem, isAbsentSubmission),
         photos: this.pendingPhotos.map((p) => ({
           blob: p.blob,
           filename: p.filename,
@@ -1053,13 +1179,19 @@ export class ChecklistsStore {
         this.clearActiveSessionState(true);
         this.selectedDetail = detail;
         appSession.showNotification(
-          `Auditoría concluida y cerrada: ${detail.inspection.score_pct}% global.`,
-          'success',
+          detail.inspection.is_absent || detail.inspection.result_status === 'AUSENTE'
+            ? 'Auditoría concluida como AUSENTE (0% global).'
+            : `Auditoría concluida y cerrada: ${detail.inspection.score_pct}% global.`,
+          detail.inspection.is_absent || detail.inspection.result_status === 'AUSENTE'
+            ? 'warning'
+            : 'success',
           'Auditoría Finalizada'
         );
         await Promise.all([this.loadInspections(true), this.loadTemplates()]);
         if (startGen !== appSession.sessionGeneration) return false;
         void this.checkExistingForSelection();
+        emitDomainEvent('mctAlerts:reload');
+        broadcastCrossTabDomainEvent('mctAlerts:reload', undefined, appSession.currentUser?.id);
       } else {
         this.clearPersistedDraftFor(targetInspectionId);
         this.hydrateFromInspectionDetail(detail);
@@ -1170,7 +1302,9 @@ export class ChecklistsStore {
           appSession.showNotification('Auditoría en curso cancelada.', 'info', 'Cancelada');
           await Promise.all([this.loadInspections(), this.loadTemplates()]);
           void this.checkExistingForSelection();
+          emitDomainEvent('mctAlerts:reload');
           broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
+          broadcastCrossTabDomainEvent('mctAlerts:reload', undefined, appSession.currentUser?.id);
         } catch (err: any) {
           if (
             startGen === appSession.sessionGeneration &&
@@ -1212,7 +1346,9 @@ export class ChecklistsStore {
         'Solicitud Enviada'
       );
       await this.loadInspections();
+      emitDomainEvent('mctAlerts:reload');
       broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
+      broadcastCrossTabDomainEvent('mctAlerts:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
       if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) {
@@ -1274,7 +1410,9 @@ export class ChecklistsStore {
         decision === 'APPROVE' ? 'Reapertura Autorizada' : 'Solicitud Rechazada'
       );
       await this.loadInspections();
+      emitDomainEvent('mctAlerts:reload');
       broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
+      broadcastCrossTabDomainEvent('mctAlerts:reload', undefined, appSession.currentUser?.id);
       return true;
     } catch (err: any) {
       if (isIgnorableSessionOrAbortError(err) || startGen !== appSession.sessionGeneration) {
@@ -1382,7 +1520,9 @@ export class ChecklistsStore {
           appSession.showNotification('Inspección eliminada correctamente.', 'success', 'Eliminada');
           await Promise.all([this.loadInspections(), this.loadTemplates()]);
           void this.checkExistingForSelection();
+          emitDomainEvent('mctAlerts:reload');
           broadcastCrossTabDomainEvent('checklists:reload', undefined, appSession.currentUser?.id);
+          broadcastCrossTabDomainEvent('mctAlerts:reload', undefined, appSession.currentUser?.id);
         } catch (err: any) {
           if (
             startGen === appSession.sessionGeneration &&

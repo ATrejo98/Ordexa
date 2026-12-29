@@ -48,6 +48,7 @@ function sampleTemplate(trackQuantities = false): ChecklistTemplateView {
     allow_na: true,
     track_quantities: trackQuantities,
     allow_assistants: true,
+    allow_absent_zero: false,
     is_active: true,
     sort_order: 10,
     total_points: 200,
@@ -421,6 +422,8 @@ test('checklist draft storage isolates users, recovers unsaved edits across 409/
       pass_score_snapshot: 85,
       track_quantities: true,
       allow_assistants: true,
+      allow_absent_zero: false,
+      is_absent: false,
       result_status: 'APROBADO',
       workflow_status: 'REABIERTA',
       started_at: '2026-12-26T10:00:00Z',
@@ -437,6 +440,7 @@ test('checklist draft storage isolates users, recovers unsaved edits across 409/
       reopen_reviewed_at: null,
       reopen_review_note: null,
       assistants_count: 0,
+      absent_assistants_count: 0,
       created_at: '2026-12-26T10:00:00Z',
       updated_at: '2026-12-26T10:05:00Z',
     },
@@ -518,6 +522,141 @@ test('checklist draft storage isolates users, recovers unsaved edits across 409/
 
   assert.equal(getChecklistResultLabel('APROBADO_OBS'), 'APROBADO C/ OBS.');
   assert.equal(getChecklistResultLabel('REPROBADO_CRITICO'), 'REPROBADO · CRÍTICO');
+  assert.equal(getChecklistResultLabel('AUSENTE'), 'AUSENTE (0%)');
   assert.match(getChecklistResultBadgeClasses('APROBADO', true), /emerald-300/);
   assert.match(getChecklistResultBadgeClasses('BAJO_META', false), /amber-800/);
+  assert.match(getChecklistResultBadgeClasses('AUSENTE', true), /rose-200/);
+});
+
+test('absence mode scores 0% without requiring photos/quantities and preserves assistant attendance drafts', () => {
+  const tpl = { ...sampleTemplate(true), allow_absent_zero: true };
+
+  // Cuando isAbsent=true, puntaje 0%, categorías en 0% y sin fotos/cantidades faltantes
+  const absScore = computeLiveChecklistScore(tpl, {}, new Set(), true);
+  assert.equal(absScore.scorePct, 0);
+  assert.equal(absScore.earnedPoints, 0);
+  assert.equal(absScore.maxPoints, 200);
+  assert.equal(absScore.status, 'AUSENTE');
+  assert.equal(absScore.requiredPhotoCount, 0);
+  assert.deepEqual(absScore.missingPhotoLabels, []);
+  assert.deepEqual(absScore.missingQuantityLabels, []);
+  assert.equal(absScore.categoryScoreList.length, 2);
+  assert.equal(absScore.categoryScoreList[0].score_pct, 0);
+  assert.equal(absScore.categoryScoreList[1].score_pct, 0);
+
+  // buildAnswerPayloadList emite estado 'absent' y limpia cantidades
+  const absPayload = buildAnswerPayloadList(tpl, { 'item-1': { state: 'pass', note: 'x', actualQuantity: 1 } }, true);
+  assert.equal(absPayload.length, 3);
+  assert.ok(absPayload.every((a) => a.state === 'absent' && a.actual_quantity === null && a.note === null));
+
+  // Al regresar a presente tras una auditoría previamente ausente, 'absent' vuelve a 'pass' en vivo y payload
+  const recoveredScore = computeLiveChecklistScore(
+    tpl,
+    {
+      'item-1': { state: 'absent', note: '', actualQuantity: 1 },
+      'item-2': { state: 'absent', note: '', actualQuantity: 2 },
+      'item-3': { state: 'absent', note: '', actualQuantity: 1 },
+    },
+    new Set(['item-1']),
+    false
+  );
+  assert.equal(recoveredScore.scorePct, 100);
+  assert.equal(recoveredScore.status, 'APROBADO');
+
+  // Borrador conserva isAbsent y asistencia de auxiliares (PRESENTE / AUSENTE + nota)
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    get length() { return mem.size; },
+    key(idx: number) { return Array.from(mem.keys())[idx] ?? null; },
+    getItem(k: string) { return mem.get(k) ?? null; },
+    removeItem(k: string) { mem.delete(k); },
+    setItem(k: string, v: string) { mem.set(k, v); },
+  };
+  saveChecklistDraftToStorage(mockStorage, {
+    version: 1,
+    userId: 'u-abs',
+    inspectionId: 'insp-abs',
+    savedAt: 500,
+    vehiclePlate: '',
+    generalNotes: 'Faltó hoy',
+    isAbsent: true,
+    selectedAssistantIds: ['aux-1', 'aux-2'],
+    assistantAttendanceById: {
+      'aux-1': { attendanceStatus: 'AUSENTE', absenceNote: 'Incapacidad' },
+      'aux-2': { attendanceStatus: 'PRESENTE', absenceNote: '' },
+    },
+    removedAttachmentIds: [],
+    existingAttachmentItemOverrides: {},
+    answersByItem: {},
+  });
+  const loaded = loadChecklistDraftFromStorage(mockStorage, 'u-abs', 'insp-abs');
+  assert.equal(loaded?.isAbsent, true);
+  assert.equal(loaded?.assistantAttendanceById?.['aux-1'].attendanceStatus, 'AUSENTE');
+  assert.equal(loaded?.assistantAttendanceById?.['aux-1'].absenceNote, 'Incapacidad');
+
+  const merged = mergeDraftWithServerDetail(loaded!, {
+    inspection: {
+      id: 'insp-abs',
+      version: 1,
+      template_id: tpl.id,
+      audit_type_id: tpl.audit_type_id,
+      template_name: tpl.name,
+      template_category_tag: tpl.category_tag,
+      audit_type_color: tpl.audit_type_color,
+      technician_id: 'tech-1',
+      technician_name: 'Técnico Demo',
+      technician_crew_role: 'LIDER',
+      contractor_id: null,
+      contractor_name: null,
+      base_id: 'base-1',
+      base_name: 'SPS',
+      inspector_user_id: 'u-abs',
+      inspector_name: 'Auditor',
+      inspection_date: '2026-12-28',
+      vehicle_plate: null,
+      general_notes: null,
+      score_pct: 0,
+      earned_points: 0,
+      max_points: 200,
+      pass_score_snapshot: 85,
+      track_quantities: true,
+      allow_assistants: true,
+      allow_absent_zero: true,
+      is_absent: true,
+      result_status: 'AUSENTE',
+      workflow_status: 'REABIERTA',
+      started_at: '2026-12-28T08:00:00Z',
+      concluded_at: null,
+      concluded_by_name: null,
+      reopen_request_status: null,
+      reopen_requested_by_name: null,
+      reopen_requested_at: null,
+      reopen_request_reason: null,
+      reopen_reviewed_by_name: null,
+      reopen_reviewed_at: null,
+      reopen_review_note: null,
+      critical_failed_count: 0,
+      minor_count: 0,
+      obs_count: 0,
+      fail_count: 0,
+      pass_count: 0,
+      na_count: 0,
+      assistants_count: 2,
+      absent_assistants_count: 1,
+      attachments_count: 0,
+      created_at: '2026-12-28T08:00:00Z',
+    },
+    answers: [],
+    attachments: [],
+    assistants: [
+      { id: 'r1', technician_id: 'aux-1', technician_name: 'Aux Uno', crew_role: 'AUXILIAR', attendance_status: 'PRESENTE', absence_note: null },
+      { id: 'r2', technician_id: 'aux-2', technician_name: 'Aux Dos', crew_role: 'AUXILIAR', attendance_status: 'PRESENTE', absence_note: null },
+    ],
+    category_scores: [],
+    logs: [],
+  });
+  assert.equal(merged.isAbsent, true);
+  assert.equal(merged.assistantAttendanceById['aux-1'].attendanceStatus, 'AUSENTE');
+  assert.equal(merged.assistantAttendanceById['aux-1'].absenceNote, 'Incapacidad');
+  assert.equal(merged.assistantAttendanceById['aux-2'].attendanceStatus, 'PRESENTE');
 });

@@ -23,12 +23,13 @@ use crate::db::{
 };
 use crate::errors::db_err_with_conflict;
 use crate::models::{
-    CheckExistingInspectionQuery, CheckExistingInspectionResponse, ChecklistAnswerInput,
-    ChecklistAttachmentMeta, ChecklistAuditType, ChecklistAuditTypesQuery,
-    ChecklistCategoryScoreView, ChecklistCategoryView, ChecklistInspectionAnswerView,
-    ChecklistInspectionAssistantView, ChecklistInspectionDetail, ChecklistInspectionLogView,
-    ChecklistInspectionSummary, ChecklistInspectionsKpis, ChecklistInspectionsListResponse,
-    ChecklistInspectionsQuery, ChecklistItemView, ChecklistPhotoMetaInput,
+    AcknowledgeChecklistReopenDecisionsPayload, CheckExistingInspectionQuery,
+    CheckExistingInspectionResponse, ChecklistAnswerInput, ChecklistAttachmentMeta,
+    ChecklistAuditType, ChecklistAuditTypesQuery, ChecklistCategoryScoreView,
+    ChecklistCategoryView, ChecklistInspectionAnswerView, ChecklistInspectionAssistantView,
+    ChecklistInspectionDetail, ChecklistInspectionLogView, ChecklistInspectionSummary,
+    ChecklistInspectionsKpis, ChecklistInspectionsListResponse, ChecklistInspectionsQuery,
+    ChecklistItemView, ChecklistPhotoMetaInput, ChecklistReopenAlertItem,
     ChecklistTechnicianRankingRow, ChecklistTemplateView, ChecklistTemplatesQuery,
     CreateChecklistAuditTypeRequest, CreateChecklistCategoryRequest,
     CreateChecklistInspectionPayload, CreateChecklistItemRequest, CreateChecklistTemplateRequest,
@@ -76,12 +77,25 @@ const INSPECTION_SUMMARY_SELECT: &str = r#"
             WHERE cia_a.inspection_id = ci.id
         )
     ) AS allow_assistants,
+    COALESCE(ct.allow_absent_zero, ci.allow_absent_zero_snapshot, FALSE) AS allow_absent_zero,
+    ci.is_absent,
     ci.pass_score_snapshot,
     ci.technician_id,
     ci.technician_name_snapshot AS technician_name,
     COALESCE(t.crew_role, 'LIDER') AS technician_crew_role,
     COALESCE((SELECT COUNT(*) FROM checklist_inspection_assistants cia_cnt WHERE cia_cnt.inspection_id = ci.id), 0)::BIGINT AS assistants_count,
-    (SELECT STRING_AGG(cia_lbl.technician_name_snapshot, ', ' ORDER BY cia_lbl.created_at ASC, cia_lbl.technician_name_snapshot ASC) FROM checklist_inspection_assistants cia_lbl WHERE cia_lbl.inspection_id = ci.id) AS assistants_summary,
+    COALESCE((SELECT COUNT(*) FROM checklist_inspection_assistants cia_abs WHERE cia_abs.inspection_id = ci.id AND cia_abs.attendance_status = 'AUSENTE'), 0)::BIGINT AS absent_assistants_count,
+    (SELECT STRING_AGG(
+        CASE
+            WHEN cia_lbl.attendance_status = 'AUSENTE' THEN
+                cia_lbl.technician_name_snapshot || CASE
+                    WHEN NULLIF(TRIM(cia_lbl.absence_note), '') IS NOT NULL THEN ' [Ausente: ' || TRIM(cia_lbl.absence_note) || ']'
+                    ELSE ' [Ausente]'
+                END
+            ELSE cia_lbl.technician_name_snapshot
+        END,
+        ', ' ORDER BY cia_lbl.created_at ASC, cia_lbl.technician_name_snapshot ASC
+    ) FROM checklist_inspection_assistants cia_lbl WHERE cia_lbl.inspection_id = ci.id) AS assistants_summary,
     ci.base_id,
     COALESCE(b.name, ci.base_name_snapshot) AS base_name,
     ci.contractor_id,
@@ -140,6 +154,7 @@ struct TemplateSqlRow {
     allow_na: bool,
     track_quantities: bool,
     allow_assistants: bool,
+    allow_absent_zero: bool,
     is_active: bool,
     sort_order: i32,
     inspections_count: i64,
@@ -183,6 +198,7 @@ struct KpiAggregateRow {
     approved_obs_count: i64,
     below_goal_count: i64,
     critical_fail_count: i64,
+    absent_count: i64,
     total_attachments: i64,
     in_progress_count: i64,
     pending_reopen_count: i64,
@@ -313,6 +329,7 @@ fn compute_checklist_score(
     allow_na: bool,
     track_quantities: bool,
     require_strict_quantities: bool,
+    is_absent: bool,
     template_items: &[ScoreTemplateItem],
     submitted_answers: &[ChecklistAnswerInput],
 ) -> Result<(ComputedInspectionScore, Vec<PreparedAnswer>), (StatusCode, String)> {
@@ -348,6 +365,69 @@ fn compute_checklist_score(
     let mut cat_order: Vec<String> = Vec::new();
     let mut cat_totals: HashMap<String, (String, i32, i32)> = HashMap::new();
 
+    if is_absent {
+        for (idx, item) in template_items.iter().enumerate() {
+            max_points += item.points;
+            if !cat_totals.contains_key(&item.category_key) {
+                cat_order.push(item.category_key.clone());
+                cat_totals.insert(
+                    item.category_key.clone(),
+                    (item.category_name.clone(), 0, 0),
+                );
+            }
+            if let Some(entry) = cat_totals.get_mut(&item.category_key) {
+                entry.2 += item.points;
+            }
+            prepared.push(PreparedAnswer {
+                item_id: item.id,
+                category_name: item.category_name.clone(),
+                item_label: item.label.clone(),
+                points_possible: item.points,
+                points_earned: 0,
+                expected_quantity: None,
+                actual_quantity: None,
+                quantity_diff: None,
+                is_critical: item.is_critical,
+                require_photo: item.require_photo,
+                state: "absent".to_string(),
+                note: None,
+                sort_order: ((idx as i32) + 1) * 10,
+            });
+        }
+
+        let mut category_scores = Vec::with_capacity(cat_order.len());
+        for key in cat_order {
+            if let Some((cat_name, _cat_earned, cat_max)) = cat_totals.remove(&key)
+                && cat_max > 0
+            {
+                category_scores.push(ChecklistCategoryScoreView {
+                    category_name: cat_name,
+                    earned_points: 0,
+                    max_points: cat_max,
+                    score_pct: 0.0,
+                });
+            }
+        }
+
+        return Ok((
+            ComputedInspectionScore {
+                earned_points: 0,
+                max_points,
+                score_pct: 0.0,
+                result_status: "AUSENTE",
+                critical_failed_count: 0,
+                minor_count: 0,
+                obs_count: 0,
+                fail_count: 0,
+                pass_count: 0,
+                na_count: 0,
+                required_photo_items: Vec::new(),
+                category_scores,
+            },
+            prepared,
+        ));
+    }
+
     for (idx, item) in template_items.iter().enumerate() {
         let Some(input) = answer_map.get(&item.id) else {
             return Err((
@@ -356,6 +436,13 @@ fn compute_checklist_score(
             ));
         };
         let state = input.state.trim().to_ascii_lowercase();
+        if state == "absent" {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "El estado 'absent' solo aplica cuando la auditoría completa se registra como Ausente."
+                    .to_string(),
+            ));
+        }
         if !matches!(state.as_str(), "pass" | "minor" | "obs" | "fail" | "na") {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -1074,7 +1161,7 @@ async fn load_templates_tree(
                 atp.color AS audit_type_color,
                 COALESCE(atp.name, t.category_tag) AS category_tag,
                 t.description,
-                t.pass_score_pct, t.max_photos, t.allow_na, t.track_quantities, t.allow_assistants, t.is_active, t.sort_order,
+                t.pass_score_pct, t.max_photos, t.allow_na, t.track_quantities, t.allow_assistants, t.allow_absent_zero, t.is_active, t.sort_order,
                 COALESCE((SELECT COUNT(*) FROM checklist_inspections ci WHERE ci.template_id = t.id), 0)::BIGINT AS inspections_count,
                 t.created_at, t.updated_at
             FROM checklist_templates t
@@ -1097,7 +1184,7 @@ async fn load_templates_tree(
                 atp.color AS audit_type_color,
                 COALESCE(atp.name, t.category_tag) AS category_tag,
                 t.description,
-                t.pass_score_pct, t.max_photos, t.allow_na, t.track_quantities, t.allow_assistants, t.is_active, t.sort_order,
+                t.pass_score_pct, t.max_photos, t.allow_na, t.track_quantities, t.allow_assistants, t.allow_absent_zero, t.is_active, t.sort_order,
                 COALESCE((SELECT COUNT(*) FROM checklist_inspections ci WHERE ci.template_id = t.id), 0)::BIGINT AS inspections_count,
                 t.created_at, t.updated_at
             FROM checklist_templates t
@@ -1201,6 +1288,7 @@ async fn load_templates_tree(
             allow_na: tpl.allow_na,
             track_quantities: tpl.track_quantities,
             allow_assistants: tpl.allow_assistants,
+            allow_absent_zero: tpl.allow_absent_zero,
             is_active: tpl.is_active,
             sort_order: tpl.sort_order,
             total_points,
@@ -1276,6 +1364,7 @@ pub async fn create_template(
     let allow_na = payload.allow_na.unwrap_or(true);
     let track_quantities = payload.track_quantities.unwrap_or(false);
     let allow_assistants = payload.allow_assistants.unwrap_or(true);
+    let allow_absent_zero = payload.allow_absent_zero.unwrap_or(false);
     let is_active = payload.is_active.unwrap_or(true);
     let sort_order = payload.sort_order.unwrap_or(50);
 
@@ -1312,9 +1401,9 @@ pub async fn create_template(
         r#"
         INSERT INTO checklist_templates (
             code, name, audit_type_id, category_tag, description, pass_score_pct, max_photos,
-            allow_na, track_quantities, allow_assistants, is_active, sort_order, created_by, updated_by
+            allow_na, track_quantities, allow_assistants, allow_absent_zero, is_active, sort_order, created_by, updated_by
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
         RETURNING id
         "#,
     )
@@ -1328,6 +1417,7 @@ pub async fn create_template(
     .bind(allow_na)
     .bind(track_quantities)
     .bind(allow_assistants)
+    .bind(allow_absent_zero)
     .bind(is_active)
     .bind(sort_order)
     .bind(auth_user.user_id)
@@ -1440,11 +1530,12 @@ pub async fn update_template(
             allow_na = COALESCE($7, allow_na),
             track_quantities = COALESCE($8, track_quantities),
             allow_assistants = COALESCE($9, allow_assistants),
-            is_active = COALESCE($10, is_active),
-            sort_order = COALESCE($11, sort_order),
-            updated_by = $12,
+            allow_absent_zero = COALESCE($10, allow_absent_zero),
+            is_active = COALESCE($11, is_active),
+            sort_order = COALESCE($12, sort_order),
+            updated_by = $13,
             updated_at = CURRENT_TIMESTAMP
-        WHERE id = $13
+        WHERE id = $14
         RETURNING id
         "#,
     )
@@ -1457,6 +1548,7 @@ pub async fn update_template(
     .bind(payload.allow_na)
     .bind(payload.track_quantities)
     .bind(payload.allow_assistants)
+    .bind(payload.allow_absent_zero)
     .bind(payload.is_active)
     .bind(payload.sort_order)
     .bind(auth_user.user_id)
@@ -2166,7 +2258,7 @@ fn build_inspections_filter_sql(
         let upper = status_raw.to_ascii_uppercase();
         if matches!(
             upper.as_str(),
-            "APROBADO" | "APROBADO_OBS" | "BAJO_META" | "REPROBADO_CRITICO"
+            "APROBADO" | "APROBADO_OBS" | "BAJO_META" | "REPROBADO_CRITICO" | "AUSENTE"
         ) {
             let ph = binds.push_text(upper);
             parts.push(format!("AND ci.result_status = {ph}"));
@@ -2242,6 +2334,7 @@ pub async fn list_inspections(
             COUNT(*) FILTER (WHERE ci.workflow_status = 'FINALIZADA' AND ci.result_status = 'APROBADO_OBS')::BIGINT AS approved_obs_count,
             COUNT(*) FILTER (WHERE ci.workflow_status = 'FINALIZADA' AND ci.result_status = 'BAJO_META')::BIGINT AS below_goal_count,
             COUNT(*) FILTER (WHERE ci.workflow_status = 'FINALIZADA' AND ci.result_status = 'REPROBADO_CRITICO')::BIGINT AS critical_fail_count,
+            COUNT(*) FILTER (WHERE ci.workflow_status = 'FINALIZADA' AND ci.result_status = 'AUSENTE')::BIGINT AS absent_count,
             COALESCE((
                 SELECT COUNT(*)::BIGINT
                 FROM checklist_attachments ca
@@ -2313,6 +2406,7 @@ pub async fn list_inspections(
             COUNT(*) FILTER (WHERE ci.result_status IN ('APROBADO', 'APROBADO_OBS'))::BIGINT AS approved_count,
             COUNT(*) FILTER (WHERE ci.result_status = 'REPROBADO_CRITICO')::BIGINT AS critical_fail_count,
             COUNT(*) FILTER (WHERE ci.result_status = 'BAJO_META')::BIGINT AS below_goal_count,
+            COUNT(*) FILTER (WHERE ci.result_status = 'AUSENTE')::BIGINT AS absent_count,
             MAX(ci.inspection_date) AS last_inspection_date
         FROM checklist_inspections ci
         LEFT JOIN bases b ON b.id = ci.base_id
@@ -2346,12 +2440,73 @@ pub async fn list_inspections(
             approved_obs_count: kpi_row.approved_obs_count,
             below_goal_count: kpi_row.below_goal_count,
             critical_fail_count: kpi_row.critical_fail_count,
+            absent_count: kpi_row.absent_count,
             total_attachments: kpi_row.total_attachments,
             in_progress_count: kpi_row.in_progress_count,
             pending_reopen_count: kpi_row.pending_reopen_count,
         },
         ranking,
     }))
+}
+
+struct NormalizedAssistantInput {
+    technician_id: Uuid,
+    attendance_status: &'static str,
+    absence_note: Option<String>,
+}
+
+fn normalize_assistant_inputs(
+    primary_tech_id: Uuid,
+    assistant_ids: &[Uuid],
+    structured: Option<&[crate::models::ChecklistInspectionAssistantInput]>,
+) -> Result<Vec<NormalizedAssistantInput>, (StatusCode, String)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(items) = structured {
+        for item in items {
+            if item.technician_id == primary_tech_id || !seen.insert(item.technician_id) {
+                continue;
+            }
+            let att_raw = item
+                .attendance_status
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("PRESENTE");
+            let attendance_status = match att_raw.to_ascii_uppercase().as_str() {
+                "PRESENTE" => "PRESENTE",
+                "AUSENTE" => "AUSENTE",
+                _ => {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("Estado de asistencia inválido '{}' para auxiliar.", att_raw),
+                    ));
+                }
+            };
+            let absence_note = if attendance_status == "AUSENTE" {
+                sanitize_optional_text(item.absence_note.as_deref(), 250)
+            } else {
+                None
+            };
+            out.push(NormalizedAssistantInput {
+                technician_id: item.technician_id,
+                attendance_status,
+                absence_note,
+            });
+        }
+        return Ok(out);
+    }
+
+    for raw_id in assistant_ids {
+        if *raw_id != primary_tech_id && seen.insert(*raw_id) {
+            out.push(NormalizedAssistantInput {
+                technician_id: *raw_id,
+                attendance_status: "PRESENTE",
+                absence_note: None,
+            });
+        }
+    }
+    Ok(out)
 }
 
 async fn sync_inspection_assistants_tx<'e>(
@@ -2361,16 +2516,11 @@ async fn sync_inspection_assistants_tx<'e>(
     primary_tech_id: Uuid,
     allow_assistants: bool,
     assistant_ids: &[Uuid],
+    structured_assistants: Option<&[crate::models::ChecklistInspectionAssistantInput]>,
 ) -> Result<Vec<String>, (StatusCode, String)> {
-    let mut unique_ids = Vec::new();
-    let mut seen = HashSet::new();
-    for raw_id in assistant_ids {
-        if *raw_id != primary_tech_id && seen.insert(*raw_id) {
-            unique_ids.push(*raw_id);
-        }
-    }
+    let entries = normalize_assistant_inputs(primary_tech_id, assistant_ids, structured_assistants)?;
 
-    if !allow_assistants && !unique_ids.is_empty() {
+    if !allow_assistants && !entries.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             "Esta plantilla está configurada como individual y no permite agregar auxiliares de cuadrilla."
@@ -2384,7 +2534,7 @@ async fn sync_inspection_assistants_tx<'e>(
         .await
         .map_err(|e| crate::errors::db_err("sync_inspection_assistants delete", e))?;
 
-    if unique_ids.is_empty() {
+    if entries.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -2397,6 +2547,7 @@ async fn sync_inspection_assistants_tx<'e>(
         is_active: bool,
     }
 
+    let unique_ids: Vec<Uuid> = entries.iter().map(|e| e.technician_id).collect();
     let fetched = sqlx::query_as::<_, AssistTechRow>(
         r#"
         SELECT id, full_name, base_id, crew_role, is_active
@@ -2410,10 +2561,10 @@ async fn sync_inspection_assistants_tx<'e>(
     .map_err(|e| crate::errors::db_err("sync_inspection_assistants fetch", e))?;
 
     let by_id: HashMap<Uuid, AssistTechRow> = fetched.into_iter().map(|r| (r.id, r)).collect();
-    let mut names = Vec::with_capacity(unique_ids.len());
+    let mut names = Vec::with_capacity(entries.len());
 
-    for aid in unique_ids {
-        let Some(row) = by_id.get(&aid) else {
+    for entry in entries {
+        let Some(row) = by_id.get(&entry.technician_id) else {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "Uno de los auxiliares seleccionados ya no existe en el catálogo.".to_string(),
@@ -2438,20 +2589,31 @@ async fn sync_inspection_assistants_tx<'e>(
         sqlx::query(
             r#"
             INSERT INTO checklist_inspection_assistants (
-                inspection_id, technician_id, technician_name_snapshot, crew_role_snapshot
+                inspection_id, technician_id, technician_name_snapshot, crew_role_snapshot,
+                attendance_status, absence_note
             )
-            VALUES ($1, $2, $3, $4)
+            VALUES ($1, $2, $3, $4, $5, $6)
             "#,
         )
         .bind(inspection_id)
         .bind(row.id)
         .bind(&row.full_name)
         .bind(&row.crew_role)
+        .bind(entry.attendance_status)
+        .bind(&entry.absence_note)
         .execute(&mut **tx)
         .await
         .map_err(|e| crate::errors::db_err("sync_inspection_assistants insert", e))?;
 
-        names.push(row.full_name.clone());
+        let log_label = if entry.attendance_status == "AUSENTE" {
+            match entry.absence_note.as_deref() {
+                Some(note) => format!("{} [Ausente: {}]", row.full_name, note),
+                None => format!("{} [Ausente]", row.full_name),
+            }
+        } else {
+            row.full_name.clone()
+        };
+        names.push(log_label);
     }
 
     Ok(names)
@@ -2889,11 +3051,21 @@ pub async fn start_inspection(
         }
     }
 
+    let is_absent = payload.is_absent.unwrap_or(false);
+    if is_absent && !tpl.allow_absent_zero {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Esta plantilla no califica ausencias con 0%. Activa 'Ausente = 0%' en Plantillas solo donde aplique."
+                .to_string(),
+        ));
+    }
+
     let (computed, prepared_answers) = compute_checklist_score(
         tpl.pass_score_pct,
         tpl.allow_na,
         tpl.track_quantities,
         false,
+        is_absent,
         &template_items,
         &default_answers,
     )?;
@@ -2908,7 +3080,8 @@ pub async fn start_inspection(
             contractor_id, contractor_name_snapshot, inspector_user_id, inspector_name_snapshot,
             vehicle_plate, inspection_date, earned_points, max_points, score_pct, result_status,
             workflow_status, started_at,
-            critical_failed_count, minor_count, obs_count, fail_count, pass_count, na_count
+            critical_failed_count, minor_count, obs_count, fail_count, pass_count, na_count,
+            allow_absent_zero_snapshot, is_absent
         )
         VALUES (
             $1, $2, $3, $4,
@@ -2916,7 +3089,8 @@ pub async fn start_inspection(
             $9, $10, $11, $12,
             $13, $14, $15, $16, $17, $18,
             'EN_CURSO', CURRENT_TIMESTAMP,
-            $19, $20, $21, $22, $23, $24
+            $19, $20, $21, $22, $23, $24,
+            $25, $26
         )
         RETURNING id
         "#,
@@ -2945,6 +3119,8 @@ pub async fn start_inspection(
     .bind(computed.fail_count)
     .bind(computed.pass_count)
     .bind(computed.na_count)
+    .bind(tpl.allow_absent_zero)
+    .bind(is_absent)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("start_inspection insert", e))?;
@@ -2986,6 +3162,7 @@ pub async fn start_inspection(
         tech.id,
         tpl.allow_assistants,
         &payload.assistant_ids,
+        payload.assistants.as_deref(),
     )
     .await?;
 
@@ -3103,6 +3280,8 @@ pub async fn save_inspection(
         max_photos: i32,
         track_quantities: bool,
         allow_assistants: bool,
+        allow_absent_zero: bool,
+        is_absent: bool,
     }
 
     let hdr = sqlx::query_as::<_, InspHeaderLockRow>(
@@ -3131,7 +3310,9 @@ pub async fn save_inspection(
                     SELECT 1 FROM checklist_inspection_assistants cia_a
                     WHERE cia_a.inspection_id = ci.id
                 )
-            ) AS allow_assistants
+            ) AS allow_assistants,
+            COALESCE(ct.allow_absent_zero, ci.allow_absent_zero_snapshot, FALSE) AS allow_absent_zero,
+            ci.is_absent
         FROM checklist_inspections ci
         LEFT JOIN checklist_templates ct ON ct.id = ci.template_id
         WHERE ci.id = $1
@@ -3213,11 +3394,21 @@ pub async fn save_inspection(
         });
     }
 
+    let target_is_absent = payload.is_absent.unwrap_or(hdr.is_absent);
+    if target_is_absent && !hdr.allow_absent_zero && !hdr.is_absent {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Esta plantilla está configurada para no calificar ausencias con 0%."
+                .to_string(),
+        ));
+    }
+
     let (computed, prepared_answers) = compute_checklist_score(
         hdr.pass_score_snapshot,
         hdr.allow_na,
         hdr.track_quantities,
         payload.conclude,
+        target_is_absent,
         &template_items,
         &payload.answers,
     )?;
@@ -3337,7 +3528,7 @@ pub async fn save_inspection(
     )
     .await?;
 
-    let synced_assistants = if let Some(ref assist_ids) = payload.assistant_ids {
+    let synced_assistants = if payload.assistants.is_some() || payload.assistant_ids.is_some() {
         Some(
             sync_inspection_assistants_tx(
                 &mut tx,
@@ -3345,7 +3536,8 @@ pub async fn save_inspection(
                 hdr.id,
                 hdr.technician_id,
                 hdr.allow_assistants,
-                assist_ids,
+                payload.assistant_ids.as_deref().unwrap_or(&[]),
+                payload.assistants.as_deref(),
             )
             .await?,
         )
@@ -3382,6 +3574,7 @@ pub async fn save_inspection(
                 na_count = $11,
                 general_notes = $12,
                 vehicle_plate = CASE WHEN $15 THEN $16 ELSE vehicle_plate END,
+                is_absent = $17,
                 workflow_status = 'FINALIZADA',
                 concluded_at = CURRENT_TIMESTAMP,
                 concluded_by = $13,
@@ -3406,6 +3599,7 @@ pub async fn save_inspection(
         .bind(&auth_user.full_name)
         .bind(update_vehicle_plate)
         .bind(&vehicle_plate_val)
+        .bind(target_is_absent)
         .execute(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("save_inspection conclude header", e))?;
@@ -3426,6 +3620,7 @@ pub async fn save_inspection(
                 na_count = $11,
                 general_notes = $12,
                 vehicle_plate = CASE WHEN $13 THEN $14 ELSE vehicle_plate END,
+                is_absent = $15,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = $1
             "#,
@@ -3444,6 +3639,7 @@ pub async fn save_inspection(
         .bind(&general_notes)
         .bind(update_vehicle_plate)
         .bind(&vehicle_plate_val)
+        .bind(target_is_absent)
         .execute(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("save_inspection draft header", e))?;
@@ -3534,6 +3730,13 @@ pub async fn request_reopen_inspection(
         "can_apply_checklists",
         "No tienes permiso para solicitar la reapertura de auditorías.",
     )?;
+    if auth_user.has_perm("can_approve_checklist_reopen") {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Tu nivel cuenta con autorización directa para reabrir auditorías; utiliza Reabrir Auditoría directamente."
+                .to_string(),
+        ));
+    }
     let reason = payload.reason.trim();
     if reason.len() < 5 || reason.len() > 500 {
         return Err((
@@ -3604,6 +3807,7 @@ pub async fn request_reopen_inspection(
             reopen_reviewed_by_name = NULL,
             reopen_reviewed_at = NULL,
             reopen_review_note = NULL,
+            reopen_requester_seen_at = NULL,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = $1
         "#,
@@ -3738,11 +3942,15 @@ pub async fn review_reopen_inspection(
             SET
                 workflow_status = 'REABIERTA',
                 reopen_request_status = 'APROBADA',
-                reopen_request_reason = COALESCE(reopen_request_reason, $2),
+                reopen_requested_by = CASE WHEN $6 THEN reopen_requested_by ELSE NULL END,
+                reopen_requested_by_name = CASE WHEN $6 THEN reopen_requested_by_name ELSE NULL END,
+                reopen_requested_at = CASE WHEN $6 THEN reopen_requested_at ELSE NULL END,
+                reopen_request_reason = CASE WHEN $6 THEN COALESCE(reopen_request_reason, $2) ELSE $2 END,
                 reopen_reviewed_by = $3,
                 reopen_reviewed_by_name = $4,
                 reopen_reviewed_at = CURRENT_TIMESTAMP,
                 reopen_review_note = $5,
+                reopen_requester_seen_at = NULL,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = $1
             "#,
@@ -3752,6 +3960,7 @@ pub async fn review_reopen_inspection(
         .bind(auth_user.user_id)
         .bind(&auth_user.full_name)
         .bind(&note)
+        .bind(has_pending)
         .execute(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("review_reopen approve", e))?;
@@ -3796,6 +4005,7 @@ pub async fn review_reopen_inspection(
                 reopen_reviewed_by_name = $3,
                 reopen_reviewed_at = CURRENT_TIMESTAMP,
                 reopen_review_note = $4,
+                reopen_requester_seen_at = NULL,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = $1
             "#,
@@ -3956,11 +4166,21 @@ pub async fn create_inspection(
         }
     }
 
+    let is_absent = payload.is_absent.unwrap_or(false);
+    if is_absent && !tpl.allow_absent_zero {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Esta plantilla está configurada para no calificar ausencias con 0%. Activa 'Ausente = 0%' en Plantillas solo donde aplique."
+                .to_string(),
+        ));
+    }
+
     let (computed, prepared_answers) = compute_checklist_score(
         tpl.pass_score_pct,
         tpl.allow_na,
         tpl.track_quantities,
         true,
+        is_absent,
         &template_items,
         &payload.answers,
     )?;
@@ -3995,7 +4215,8 @@ pub async fn create_inspection(
             contractor_id, contractor_name_snapshot, inspector_user_id, inspector_name_snapshot,
             vehicle_plate, inspection_date, earned_points, max_points, score_pct, result_status,
             workflow_status, started_at, concluded_at, concluded_by, concluded_by_name,
-            critical_failed_count, minor_count, obs_count, fail_count, pass_count, na_count, general_notes
+            critical_failed_count, minor_count, obs_count, fail_count, pass_count, na_count, general_notes,
+            allow_absent_zero_snapshot, is_absent
         )
         VALUES (
             $1, $2, $3, $4,
@@ -4003,7 +4224,8 @@ pub async fn create_inspection(
             $9, $10, $11, $12,
             $13, $14, $15, $16, $17, $18,
             'FINALIZADA', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, $11, $12,
-            $19, $20, $21, $22, $23, $24, $25
+            $19, $20, $21, $22, $23, $24, $25,
+            $26, $27
         )
         RETURNING id
         "#,
@@ -4033,6 +4255,8 @@ pub async fn create_inspection(
     .bind(computed.pass_count)
     .bind(computed.na_count)
     .bind(&general_notes)
+    .bind(tpl.allow_absent_zero)
+    .bind(is_absent)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| crate::errors::db_err("create_inspection insert header", e))?;
@@ -4083,6 +4307,7 @@ pub async fn create_inspection(
         tech.id,
         tpl.allow_assistants,
         &payload.assistant_ids,
+        payload.assistants.as_deref(),
     )
     .await?;
 
@@ -4227,7 +4452,9 @@ async fn load_inspection_detail_on_conn(
             id,
             technician_id,
             technician_name_snapshot AS technician_name,
-            crew_role_snapshot AS crew_role
+            crew_role_snapshot AS crew_role,
+            attendance_status,
+            absence_note
         FROM checklist_inspection_assistants
         WHERE inspection_id = $1
         ORDER BY created_at ASC, technician_name_snapshot ASC
@@ -4474,6 +4701,7 @@ fn result_status_label(status: &str) -> &'static str {
         "APROBADO_OBS" => "Aprobado c/ Obs.",
         "BAJO_META" => "Bajo Meta",
         "REPROBADO_CRITICO" => "Reprobado (Crítico)",
+        "AUSENTE" => "Ausente (0%)",
         _ => "Evaluado",
     }
 }
@@ -4494,6 +4722,7 @@ fn answer_state_label(state: &str) -> &str {
         "obs" => "Cumple parcial",
         "fail" => "No cumple",
         "na" => "N/A",
+        "absent" => "Ausente",
         _ => state,
     }
 }
@@ -4598,6 +4827,7 @@ pub async fn export_checklists_excel(
             COUNT(*) FILTER (WHERE ci.result_status IN ('APROBADO', 'APROBADO_OBS'))::BIGINT AS approved_count,
             COUNT(*) FILTER (WHERE ci.result_status = 'REPROBADO_CRITICO')::BIGINT AS critical_fail_count,
             COUNT(*) FILTER (WHERE ci.result_status = 'BAJO_META')::BIGINT AS below_goal_count,
+            COUNT(*) FILTER (WHERE ci.result_status = 'AUSENTE')::BIGINT AS absent_count,
             MAX(ci.inspection_date) AS last_inspection_date
         FROM checklist_inspections ci
         LEFT JOIN bases b ON b.id = ci.base_id
@@ -4782,7 +5012,7 @@ pub async fn export_checklists_excel(
             0,
             0,
             0,
-            8,
+            9,
             &sanitize_spreadsheet_cell("ORDEXA · Reporte de Checklists e Inspecciones de Técnicos"),
             &title_fmt,
         )
@@ -4791,7 +5021,7 @@ pub async fn export_checklists_excel(
             1,
             0,
             1,
-            8,
+            9,
             &sanitize_spreadsheet_cell(&format!(
                 "Generado: {} · Responsable: {}",
                 generated_at, exporter_name
@@ -4814,6 +5044,10 @@ pub async fn export_checklists_excel(
             .iter()
             .filter(|i| i.result_status == "REPROBADO_CRITICO")
             .count() as i64;
+        let absent_tot = inspections
+            .iter()
+            .filter(|i| i.result_status == "AUSENTE")
+            .count() as i64;
 
         let kpis = [
             ("Total Inspecciones", total_cnt as f64, false),
@@ -4821,6 +5055,7 @@ pub async fn export_checklists_excel(
             ("Promedio Cumplimiento (%)", (avg_score * 10.0).round() / 10.0, true),
             ("Aprobadas", approved_tot as f64, false),
             ("Con Falla Crítica", critical_tot as f64, false),
+            ("Ausentes (0%)", absent_tot as f64, false),
         ];
         for (idx, (lbl, val, is_pct)) in kpis.iter().enumerate() {
             let col = idx as u16;
@@ -4870,6 +5105,8 @@ pub async fn export_checklists_excel(
                     .map_err(|e| e.to_string())?;
                 ws1.write_number_with_format(row_idx, 8, r.critical_fail_count as f64, &center_fmt)
                     .map_err(|e| e.to_string())?;
+                ws1.write_number_with_format(row_idx, 9, r.absent_count as f64, &center_fmt)
+                    .map_err(|e| e.to_string())?;
             }
             let mut rank_table = Table::new();
             rank_table = rank_table.set_style(TableStyle::Medium2).set_columns(&[
@@ -4882,8 +5119,9 @@ pub async fn export_checklists_excel(
                 TableColumn::new().set_header("Aprobadas"),
                 TableColumn::new().set_header("Bajo Meta"),
                 TableColumn::new().set_header("Fallas Críticas"),
+                TableColumn::new().set_header("Ausencias"),
             ]);
-            ws1.add_table(rank_start_row, 0, rank_end_row, 8, &rank_table)
+            ws1.add_table(rank_start_row, 0, rank_end_row, 9, &rank_table)
                 .map_err(|e| e.to_string())?;
         }
         ws1.set_column_width(0, 10).map_err(|e| e.to_string())?;
@@ -4895,6 +5133,7 @@ pub async fn export_checklists_excel(
         ws1.set_column_width(6, 13).map_err(|e| e.to_string())?;
         ws1.set_column_width(7, 13).map_err(|e| e.to_string())?;
         ws1.set_column_width(8, 16).map_err(|e| e.to_string())?;
+        ws1.set_column_width(9, 13).map_err(|e| e.to_string())?;
         ranking.clear();
         ranking.shrink_to_fit();
         check_export_not_cancelled(&cancel_blocking)?;
@@ -5425,6 +5664,184 @@ pub async fn export_inspection_excel(
     Ok(response)
 }
 
+const CHECKLIST_REOPEN_ALERT_SELECT: &str = r#"
+    SELECT
+        ci.id,
+        ci.inspection_date,
+        ci.technician_name_snapshot AS technician_name,
+        ci.template_name_snapshot AS template_name,
+        ci.base_id,
+        COALESCE(b.name, ci.base_name_snapshot) AS base_name,
+        ci.workflow_status,
+        ci.reopen_request_status,
+        ci.reopen_requested_by_name,
+        ci.reopen_requested_at,
+        ci.reopen_request_reason,
+        ci.reopen_reviewed_by_name,
+        ci.reopen_reviewed_at,
+        ci.reopen_review_note,
+        ci.version
+    FROM checklist_inspections ci
+    LEFT JOIN bases b ON b.id = ci.base_id
+"#;
+
+pub(crate) async fn fetch_checklist_reopen_alert_feed(
+    pool: &PgPool,
+    auth_user: &AuthenticatedUser,
+) -> (
+    i64,
+    Vec<ChecklistReopenAlertItem>,
+    i64,
+    Vec<ChecklistReopenAlertItem>,
+) {
+    if !auth_user.has_perm("can_view_checklists") {
+        return (0, Vec::new(), 0, Vec::new());
+    }
+
+    let base_scope = auth_user.sql_base_scope_clause("ci.base_id");
+    let can_approve = auth_user.has_perm("can_approve_checklist_reopen");
+    let can_apply = auth_user.has_perm("can_apply_checklists");
+
+    let (pending_count, pending_items) = if can_approve {
+        let count_sql = format!(
+            r#"
+            SELECT COUNT(*)
+            FROM checklist_inspections ci
+            WHERE ci.workflow_status = 'FINALIZADA'
+              AND ci.reopen_request_status = 'PENDIENTE'
+              {}
+            "#,
+            base_scope
+        );
+        let cnt = sqlx::query_scalar::<_, i64>(&count_sql)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+
+        let items_sql = format!(
+            r#"
+            {}
+            WHERE ci.workflow_status = 'FINALIZADA'
+              AND ci.reopen_request_status = 'PENDIENTE'
+              {}
+            ORDER BY ci.reopen_requested_at DESC NULLS LAST, ci.updated_at DESC
+            LIMIT 50
+            "#,
+            CHECKLIST_REOPEN_ALERT_SELECT, base_scope
+        );
+        let items = sqlx::query_as::<_, ChecklistReopenAlertItem>(&items_sql)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+        (cnt, items)
+    } else {
+        (0, Vec::new())
+    };
+
+    let (unseen_count, my_decisions) = if can_apply && !can_approve {
+        let unseen_sql = format!(
+            r#"
+            SELECT COUNT(*)
+            FROM checklist_inspections ci
+            WHERE ci.reopen_requested_by = $1
+              AND ci.reopen_requester_seen_at IS NULL
+              AND ci.reopen_request_status IN ('APROBADA', 'RECHAZADA')
+              AND ci.reopen_reviewed_at IS NOT NULL
+              {}
+            "#,
+            base_scope
+        );
+        let cnt = sqlx::query_scalar::<_, i64>(&unseen_sql)
+            .bind(auth_user.user_id)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+
+        let decisions_sql = format!(
+            r#"
+            {}
+            WHERE ci.reopen_requested_by = $1
+              AND ci.reopen_requester_seen_at IS NULL
+              AND ci.reopen_request_status IN ('APROBADA', 'RECHAZADA')
+              AND ci.reopen_reviewed_at IS NOT NULL
+              {}
+            ORDER BY ci.reopen_reviewed_at DESC
+            LIMIT 30
+            "#,
+            CHECKLIST_REOPEN_ALERT_SELECT, base_scope
+        );
+        let items = sqlx::query_as::<_, ChecklistReopenAlertItem>(&decisions_sql)
+            .bind(auth_user.user_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+        (cnt, items)
+    } else {
+        (0, Vec::new())
+    };
+
+    (pending_count, pending_items, unseen_count, my_decisions)
+}
+
+pub async fn acknowledge_checklist_reopen_decisions(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    payload: Option<Json<AcknowledgeChecklistReopenDecisionsPayload>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_perm(
+        &auth_user,
+        "can_apply_checklists",
+        "No tienes permiso para confirmar notificaciones de reapertura de checklists.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+
+    let request_ids = payload.map(|Json(p)| p.request_ids).unwrap_or_default();
+    let base_scope = auth_user.sql_base_scope_clause("base_id");
+    let res = if request_ids.is_empty() {
+        let sql = format!(
+            r#"
+            UPDATE checklist_inspections
+            SET reopen_requester_seen_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE reopen_requested_by = $1
+              AND reopen_requester_seen_at IS NULL
+              AND reopen_request_status IN ('APROBADA', 'RECHAZADA')
+              {}
+            "#,
+            base_scope
+        );
+        sqlx::query(&sql)
+            .bind(auth_user.user_id)
+            .execute(pool.as_ref())
+            .await
+    } else {
+        let sql = format!(
+            r#"
+            UPDATE checklist_inspections
+            SET reopen_requester_seen_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE reopen_requested_by = $1
+              AND reopen_requester_seen_at IS NULL
+              AND reopen_request_status IN ('APROBADA', 'RECHAZADA')
+              AND id = ANY($2)
+              {}
+            "#,
+            base_scope
+        );
+        sqlx::query(&sql)
+            .bind(auth_user.user_id)
+            .bind(&request_ids)
+            .execute(pool.as_ref())
+            .await
+    }
+    .map_err(|e| crate::errors::db_err("acknowledge_checklist_reopen_decisions", e))?;
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "updated_count": res.rows_affected(),
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5479,7 +5896,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let (sc, prepped) =
-            compute_checklist_score(85, true, true, true, &items, &ans_all_pass).unwrap();
+            compute_checklist_score(85, true, true, true, false, &items, &ans_all_pass).unwrap();
         assert_eq!(sc.score_pct, 100.0);
         assert_eq!(sc.category_scores.len(), 2);
         assert_eq!(sc.category_scores[0].score_pct, 100.0);
@@ -5520,7 +5937,7 @@ mod tests {
             ChecklistAnswerInput { item_id: items[2].id, state: "pass".to_string(), note: None, actual_quantity: Some(1) },
         ];
         let (sc2, prepped2) =
-            compute_checklist_score(85, true, true, true, &items, &ans_obs).unwrap();
+            compute_checklist_score(85, true, true, true, false, &items, &ans_obs).unwrap();
         assert_eq!(sc2.category_scores[0].score_pct, 80.0);
         assert_eq!(sc2.category_scores[1].score_pct, 100.0);
         assert_eq!(sc2.score_pct, 90.0);
@@ -5534,7 +5951,7 @@ mod tests {
             ChecklistAnswerInput { item_id: items[2].id, state: "minor".to_string(), note: Some("Sin tapón".to_string()), actual_quantity: Some(1) },
         ];
         let (sc_minor, prepped_minor) =
-            compute_checklist_score(85, true, true, true, &items, &ans_minor).unwrap();
+            compute_checklist_score(85, true, true, true, false, &items, &ans_minor).unwrap();
         assert_eq!(sc_minor.minor_count, 2);
         assert_eq!(sc_minor.category_scores[0].score_pct, 92.0);
         assert_eq!(sc_minor.category_scores[1].score_pct, 80.0);
@@ -5550,7 +5967,7 @@ mod tests {
             ChecklistAnswerInput { item_id: items[2].id, state: "fail".to_string(), note: Some("Sin cleaver".to_string()), actual_quantity: None },
         ];
         let (sc_low, _) =
-            compute_checklist_score(85, true, false, true, &items, &ans_low).unwrap();
+            compute_checklist_score(85, true, false, true, false, &items, &ans_low).unwrap();
         assert_eq!(sc_low.score_pct, 50.0);
         assert_eq!(sc_low.result_status, "BAJO_META");
 
@@ -5560,7 +5977,7 @@ mod tests {
             ChecklistAnswerInput { item_id: items[1].id, state: "pass".to_string(), note: None, actual_quantity: None },
             ChecklistAnswerInput { item_id: items[2].id, state: "pass".to_string(), note: None, actual_quantity: None },
         ];
-        let (sc3, _) = compute_checklist_score(50, true, false, true, &items, &ans_crit).unwrap();
+        let (sc3, _) = compute_checklist_score(50, true, false, true, false, &items, &ans_crit).unwrap();
         assert_eq!(sc3.category_scores[0].score_pct, 40.0);
         assert_eq!(sc3.category_scores[1].score_pct, 100.0);
         assert_eq!(sc3.score_pct, 70.0);
@@ -5573,16 +5990,81 @@ mod tests {
             ChecklistAnswerInput { item_id: items[1].id, state: "pass".to_string(), note: None, actual_quantity: None },
             ChecklistAnswerInput { item_id: items[2].id, state: "na".to_string(), note: None, actual_quantity: None },
         ];
-        let (sc4, _) = compute_checklist_score(85, true, false, true, &items, &ans_na).unwrap();
+        let (sc4, _) = compute_checklist_score(85, true, false, true, false, &items, &ans_na).unwrap();
         assert_eq!(sc4.category_scores.len(), 1);
         assert_eq!(sc4.score_pct, 100.0);
         assert_eq!(sc4.result_status, "APROBADO");
 
         // Estricto en cantidades al concluir rechaza missing actual_quantity
-        assert!(compute_checklist_score(85, true, true, true, &items, &ans_low).is_err());
+        assert!(compute_checklist_score(85, true, true, true, false, &items, &ans_low).is_err());
 
         // N/A bloqueado cuando allow_na = false
-        assert!(compute_checklist_score(85, false, false, true, &items, &ans_na).is_err());
+        assert!(compute_checklist_score(85, false, false, true, false, &items, &ans_na).is_err());
+
+        // Estado 'absent' rechazado si la inspección completa no es ausente
+        let ans_bad_absent = vec![
+            ChecklistAnswerInput { item_id: items[0].id, state: "absent".to_string(), note: None, actual_quantity: None },
+            ChecklistAnswerInput { item_id: items[1].id, state: "pass".to_string(), note: None, actual_quantity: None },
+            ChecklistAnswerInput { item_id: items[2].id, state: "pass".to_string(), note: None, actual_quantity: None },
+        ];
+        assert!(compute_checklist_score(85, true, false, true, false, &items, &ans_bad_absent).is_err());
+
+        // Caso 6: is_absent = true -> 0%, result_status AUSENTE, state 'absent' y sin exigir fotos ni cantidades
+        let (sc_abs, prepped_abs) =
+            compute_checklist_score(85, false, true, true, true, &items, &[]).unwrap();
+        assert_eq!(sc_abs.score_pct, 0.0);
+        assert_eq!(sc_abs.earned_points, 0);
+        assert_eq!(sc_abs.max_points, 200);
+        assert_eq!(sc_abs.result_status, "AUSENTE");
+        assert!(sc_abs.required_photo_items.is_empty());
+        assert_eq!(sc_abs.category_scores.len(), 2);
+        assert_eq!(sc_abs.category_scores[0].score_pct, 0.0);
+        assert_eq!(prepped_abs.len(), 3);
+        assert!(prepped_abs.iter().all(|a| a.state == "absent" && a.points_earned == 0 && a.actual_quantity.is_none()));
+    }
+
+    #[test]
+    fn normalizes_crew_assistant_attendance_and_rejects_invalid_status() {
+        let lead = Uuid::new_v4();
+        let aux1 = Uuid::new_v4();
+        let aux2 = Uuid::new_v4();
+        let structured = vec![
+            crate::models::ChecklistInspectionAssistantInput {
+                technician_id: lead,
+                attendance_status: Some("AUSENTE".to_string()),
+                absence_note: Some("Debe ignorarse por ser el principal".to_string()),
+            },
+            crate::models::ChecklistInspectionAssistantInput {
+                technician_id: aux1,
+                attendance_status: Some("ausente".to_string()),
+                absence_note: Some("  Incapacidad médica  ".to_string()),
+            },
+            crate::models::ChecklistInspectionAssistantInput {
+                technician_id: aux1,
+                attendance_status: Some("PRESENTE".to_string()),
+                absence_note: None,
+            },
+            crate::models::ChecklistInspectionAssistantInput {
+                technician_id: aux2,
+                attendance_status: Some("PRESENTE".to_string()),
+                absence_note: Some("Nota debe limpiarse si está presente".to_string()),
+            },
+        ];
+        let norm = normalize_assistant_inputs(lead, &[], Some(&structured)).unwrap();
+        assert_eq!(norm.len(), 2);
+        assert_eq!(norm[0].technician_id, aux1);
+        assert_eq!(norm[0].attendance_status, "AUSENTE");
+        assert_eq!(norm[0].absence_note.as_deref(), Some("Incapacidad médica"));
+        assert_eq!(norm[1].technician_id, aux2);
+        assert_eq!(norm[1].attendance_status, "PRESENTE");
+        assert_eq!(norm[1].absence_note, None);
+
+        let bad = vec![crate::models::ChecklistInspectionAssistantInput {
+            technician_id: aux1,
+            attendance_status: Some("TARDANZA".to_string()),
+            absence_note: None,
+        }];
+        assert!(normalize_assistant_inputs(lead, &[], Some(&bad)).is_err());
     }
 
     #[test]

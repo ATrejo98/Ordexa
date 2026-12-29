@@ -138,6 +138,7 @@ fn result_dictamen_label(status: &str) -> &'static str {
         "APROBADO_OBS" => "APROBADO CON OBSERVACIONES",
         "BAJO_META" => "BAJO META REQUERIDA",
         "REPROBADO_CRITICO" => "NO CONFORME (FALLA CRÍTICA)",
+        "AUSENTE" => "AUSENTE (0%)",
         _ => "EVALUADO",
     }
 }
@@ -149,6 +150,7 @@ fn state_label_short(state: &str) -> &'static str {
         "obs" => "Parcial",
         "fail" => "No cumple",
         "na" => "N/A",
+        "absent" => "Ausente",
         _ => "Evaluado",
     }
 }
@@ -516,7 +518,7 @@ impl SheetStyles {
             "pass" => &self.state_pass,
             "minor" => &self.state_minor,
             "obs" => &self.state_obs,
-            "fail" => &self.state_fail,
+            "fail" | "absent" => &self.state_fail,
             _ => &self.state_na,
         }
     }
@@ -526,7 +528,7 @@ impl SheetStyles {
             "APROBADO" => &self.badge_approved,
             "APROBADO_OBS" => &self.badge_obs,
             "BAJO_META" => &self.badge_warn,
-            "REPROBADO_CRITICO" => &self.badge_fail,
+            "REPROBADO_CRITICO" | "AUSENTE" => &self.badge_fail,
             _ => &self.value_center,
         }
     }
@@ -702,11 +704,16 @@ fn build_individual_checklist_xlsx_impl(
     write_or_merge(ws1, row, obs_c1, row, obs_c2, "Observación", &styles.table_hdr)?;
     row += 1;
 
+    let main_obs = if insp.is_absent || insp.result_status == "AUSENTE" {
+        "Evaluado principal · AUSENTE".to_string()
+    } else {
+        "Evaluado principal".to_string()
+    };
     let mut crew_rows: Vec<(&str, String, String, String)> = vec![(
         role_label_short(&insp.technician_crew_role),
         clean_text(&insp.technician_name),
         clean_text(input.technician_code.as_deref().unwrap_or("")),
-        "Evaluado principal".to_string(),
+        main_obs,
     )];
     for asst in &input.detail.assistants {
         let code = asst
@@ -714,16 +721,29 @@ fn build_individual_checklist_xlsx_impl(
             .and_then(|tid| input.assistant_codes.get(&tid))
             .map(|s| s.as_str())
             .unwrap_or("");
+        let asst_obs = if asst.attendance_status.eq_ignore_ascii_case("AUSENTE") {
+            match asst
+                .absence_note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(note) => format!("Ausente — {}", clean_text(note)),
+                None => "Ausente en cuadrilla".to_string(),
+            }
+        } else {
+            "Integrante de cuadrilla".to_string()
+        };
         crew_rows.push((
             role_label_short(&asst.crew_role),
             clean_text(&asst.technician_name),
             clean_text(code),
-            "Integrante de cuadrilla".to_string(),
+            asst_obs,
         ));
     }
 
     for (rol, full_name, dni, obs) in &crew_rows {
-        let h = estimate_wrapped_height(&[(full_name, 36), (dni, 18)], 20.0, 36.0);
+        let h = estimate_wrapped_height(&[(full_name, 36), (dni, 18), (obs, 28)], 20.0, 42.0);
         ws1.set_row_height(row, h).map_err(|e| e.to_string())?;
         write_or_merge(ws1, row, 0, row, 0, rol, &styles.cell_bold_center)?;
         write_or_merge(ws1, row, name_c1, row, name_c2, full_name, &styles.value_cell)?;
@@ -869,7 +889,7 @@ fn build_individual_checklist_xlsx_impl(
                     .expected_quantity
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "—".to_string());
-                let real_str = if ans.state == "na" {
+                let real_str = if ans.state == "na" || ans.state == "absent" {
                     "—".to_string()
                 } else {
                     ans.actual_quantity
@@ -975,7 +995,9 @@ fn build_individual_checklist_xlsx_impl(
     )?;
     row += 1;
 
-    let requires_action = insp.fail_count > 0
+    let requires_action = insp.is_absent
+        || insp.result_status == "AUSENTE"
+        || insp.fail_count > 0
         || insp.minor_count > 0
         || insp.obs_count > 0
         || insp.critical_failed_count > 0
@@ -985,7 +1007,9 @@ fn build_individual_checklist_xlsx_impl(
     } else {
         "☐ Requiere seguimiento"
     };
-    let summary_counts = if track_qty && missing_units_total > 0 {
+    let summary_counts = if insp.is_absent || insp.result_status == "AUSENTE" {
+        "Técnico ausente en la jornada · Evaluación cerrada automáticamente en 0%".to_string()
+    } else if track_qty && missing_units_total > 0 {
         format!(
             "Cumple: {}   Obs. leve: {}   Parcial: {}   No cumple: {}   N/A: {}   Críticas: {}   Faltantes: {} u.",
             insp.pass_count,
@@ -1500,11 +1524,14 @@ mod tests {
             audit_type_color: Some("#0080FF".to_string()),
             track_quantities: true,
             allow_assistants: true,
+            allow_absent_zero: false,
+            is_absent: false,
             pass_score_snapshot: 85,
             technician_id: Uuid::new_v4(),
             technician_name: "JUAN CARLOS PEREZ".to_string(),
             technician_crew_role: "LIDER".to_string(),
             assistants_count: 1,
+            absent_assistants_count: 0,
             assistants_summary: Some("CARLOS LOPEZ".to_string()),
             base_id: None,
             base_name: Some("SAN PEDRO SULA".to_string()),
@@ -1583,6 +1610,8 @@ mod tests {
                 technician_id: Some(asst_id),
                 technician_name: "CARLOS LOPEZ".to_string(),
                 crew_role: "AUXILIAR".to_string(),
+                attendance_status: "PRESENTE".to_string(),
+                absence_note: None,
             }],
             category_scores: vec![ChecklistCategoryScoreView {
                 category_name: "Medición".to_string(),
@@ -1626,11 +1655,14 @@ mod tests {
             audit_type_color: None,
             track_quantities: false,
             allow_assistants: false,
+            allow_absent_zero: false,
+            is_absent: false,
             pass_score_snapshot: 80,
             technician_id: Uuid::new_v4(),
             technician_name: "USUARIO DE PRUEBA".to_string(),
             technician_crew_role: "AUXILIAR".to_string(),
             assistants_count: 0,
+            absent_assistants_count: 0,
             assistants_summary: None,
             base_id: None,
             base_name: Some("SAN PEDRO SULA".to_string()),
@@ -1719,11 +1751,14 @@ mod tests {
             audit_type_color: None,
             track_quantities: false,
             allow_assistants: false,
+            allow_absent_zero: false,
+            is_absent: false,
             pass_score_snapshot: 85,
             technician_id: Uuid::new_v4(),
             technician_name: "TECNICO PRUEBA".to_string(),
             technician_crew_role: "LIDER".to_string(),
             assistants_count: 0,
+            absent_assistants_count: 0,
             assistants_summary: None,
             base_id: None,
             base_name: Some("SAN PEDRO SULA".to_string()),
@@ -1800,5 +1835,119 @@ mod tests {
         assert_eq!(state_label_short("minor"), "Obs. leve");
         assert!(bytes.len() > 4_000);
         assert_eq!(&bytes[..4], b"PK\x03\x04");
+    }
+
+    #[test]
+    fn generates_dynamic_xlsx_for_absent_inspection_and_absent_assistant() {
+        let asst_id = Uuid::new_v4();
+        let insp = ChecklistInspectionSummary {
+            id: Uuid::new_v4(),
+            template_id: Some(Uuid::new_v4()),
+            template_name: "Presentación Personal".to_string(),
+            template_category_tag: "Presentación".to_string(),
+            audit_type_id: None,
+            audit_type_color: Some("#EF4444".to_string()),
+            track_quantities: false,
+            allow_assistants: true,
+            allow_absent_zero: true,
+            is_absent: true,
+            pass_score_snapshot: 85,
+            technician_id: Uuid::new_v4(),
+            technician_name: "TECNICO AUSENTE PRUEBA".to_string(),
+            technician_crew_role: "LIDER".to_string(),
+            assistants_count: 1,
+            absent_assistants_count: 1,
+            assistants_summary: Some("AUXILIAR AUSENTE [Ausente: Incapacidad]".to_string()),
+            base_id: None,
+            base_name: Some("SAN PEDRO SULA".to_string()),
+            contractor_id: None,
+            contractor_name: Some("ENSE".to_string()),
+            inspector_user_id: None,
+            inspector_name: "Inspector".to_string(),
+            vehicle_plate: None,
+            inspection_date: NaiveDate::from_ymd_opt(2026, 12, 28).unwrap(),
+            earned_points: 0,
+            max_points: 100,
+            score_pct: 0.0,
+            result_status: "AUSENTE".to_string(),
+            workflow_status: "FINALIZADA".to_string(),
+            started_at: Utc::now(),
+            concluded_at: Some(Utc::now()),
+            concluded_by_name: Some("Inspector".to_string()),
+            reopen_request_status: None,
+            reopen_requested_by_name: None,
+            reopen_requested_at: None,
+            reopen_request_reason: None,
+            reopen_reviewed_by_name: None,
+            reopen_reviewed_at: None,
+            reopen_review_note: None,
+            critical_failed_count: 0,
+            minor_count: 0,
+            obs_count: 0,
+            fail_count: 0,
+            pass_count: 0,
+            na_count: 0,
+            attachments_count: 0,
+            general_notes: Some("No se presentó a formación.".to_string()),
+            version: 1,
+            created_at: Utc::now(),
+        };
+
+        let detail = ChecklistInspectionDetail {
+            inspection: insp,
+            answers: vec![ChecklistInspectionAnswerView {
+                id: Uuid::new_v4(),
+                category_name: "Uniforme y EPP".to_string(),
+                item_id: Some(Uuid::new_v4()),
+                item_label: "Uniforme completo".to_string(),
+                points_possible: 100,
+                points_earned: 0.0,
+                expected_quantity: None,
+                actual_quantity: None,
+                quantity_diff: None,
+                is_critical: false,
+                require_photo: true,
+                state: "absent".to_string(),
+                note: None,
+                sort_order: 1,
+            }],
+            attachments: vec![],
+            assistants: vec![ChecklistInspectionAssistantView {
+                id: Uuid::new_v4(),
+                technician_id: Some(asst_id),
+                technician_name: "AUXILIAR AUSENTE".to_string(),
+                crew_role: "AUXILIAR".to_string(),
+                attendance_status: "AUSENTE".to_string(),
+                absence_note: Some("Incapacidad".to_string()),
+            }],
+            category_scores: vec![ChecklistCategoryScoreView {
+                category_name: "Uniforme y EPP".to_string(),
+                earned_points: 0,
+                max_points: 100,
+                score_pct: 0.0,
+            }],
+            logs: vec![],
+        };
+
+        let bytes = build_individual_checklist_xlsx(&IndividualChecklistExcelInput {
+            detail,
+            technician_code: Some("0501199801234".to_string()),
+            assistant_codes: HashMap::from([(asst_id, "0501199905678".to_string())]),
+            attachments: vec![],
+        })
+        .unwrap();
+
+        assert_eq!(state_label_short("absent"), "Ausente");
+        assert_eq!(result_dictamen_label("AUSENTE"), "AUSENTE (0%)");
+        let mut wb: calamine::Xlsx<_> = calamine::open_workbook_from_rs(Cursor::new(bytes.as_slice())).unwrap();
+        let range = calamine::Reader::worksheet_range(&mut wb, "Ficha Auditoría").unwrap();
+        let joined: String = range
+            .rows()
+            .flat_map(|r| r.iter().map(|c| c.to_string()))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(joined.contains("Evaluado principal · AUSENTE"));
+        assert!(joined.contains("Ausente — Incapacidad"));
+        assert!(joined.contains("AUSENTE (0%)"));
     }
 }

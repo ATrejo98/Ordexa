@@ -16,6 +16,7 @@
     type GeneratedPngFile,
   } from '../fieldVisibilityPng';
   import {
+    formatFieldVisibilityPlan,
     formatLocalDownloadTimestamp,
     getLocalIsoDateOffset,
     groupFieldVisibilityByCompanyAndTech,
@@ -37,6 +38,25 @@
   let exportingExcel = $state<boolean>(false);
 
   let data = $state<FieldVisibilityResponse | null>(null);
+
+  function getPlanPillClass(planName: string | null | undefined, compact = false): string {
+    const hasPlan = formatFieldVisibilityPlan(planName, '') !== '';
+    const sizeCls = compact
+      ? 'inline-block max-w-[180px] truncate align-middle px-2 py-0.5 rounded-full text-[10px] font-medium border'
+      : 'inline-block max-w-full truncate px-2 py-0.5 rounded-full text-[10px] font-medium border';
+    if (hasPlan) {
+      return `${sizeCls} ${
+        appSession.isDarkMode
+          ? 'bg-indigo-950/50 border-indigo-800/70 text-indigo-300'
+          : 'bg-indigo-50 border-indigo-200 text-indigo-700'
+      }`;
+    }
+    return `${sizeCls} ${
+      appSession.isDarkMode
+        ? 'bg-slate-800/60 border-slate-700 text-slate-400'
+        : 'bg-slate-100 border-slate-200 text-slate-500'
+    }`;
+  }
 
   // Filtros locales (sincronizados con las bases seleccionadas arriba)
   let viewMode = $state<FieldVisibilityViewMode>('flat');
@@ -608,7 +628,7 @@
           <input
             type="text"
             bind:value={searchQuery}
-            placeholder="Buscar cliente, código, ticket, dirección, técnico..."
+            placeholder="Buscar cliente, código, ticket, plan, dirección, técnico..."
             class={`w-full h-8 rounded-full pl-8 pr-7 text-xs border transition-colors focus:outline-none ${
               appSession.isDarkMode
                 ? 'bg-white/[0.03] border-white/[0.1] text-white placeholder-slate-400 focus:border-[#0080FF]/50'
@@ -889,6 +909,9 @@
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold inline-block" style={getOrderTypeBadgeStyle(row.order_type)}>
                   {row.order_type}
                 </span>
+                <span class={getPlanPillClass(row.plan_name, true)} title={formatFieldVisibilityPlan(row.plan_name)}>
+                  {formatFieldVisibilityPlan(row.plan_name)}
+                </span>
                 {#if row.order_reason}
                   <span class="text-[10px] text-slate-400 truncate max-w-full">{row.order_reason}</span>
                 {/if}
@@ -948,6 +971,7 @@
               <th class="py-2.5 px-3">Código / Ticket</th>
               <th class="py-2.5 px-3">Cliente</th>
               <th class="py-2.5 px-3">Tipo de Orden</th>
+              <th class="py-2.5 px-3">Plan / Paquete</th>
               <th class="py-2.5 px-3">Ubicación</th>
               {#if showAddressAndNotes}
                 <th class="py-2.5 px-3">Dirección / Notas</th>
@@ -1027,6 +1051,11 @@
                     </div>
                   {/if}
                 </td>
+                <td class="py-2 px-3 max-w-[190px]">
+                  <span class={getPlanPillClass(row.plan_name)} title={formatFieldVisibilityPlan(row.plan_name)}>
+                    {formatFieldVisibilityPlan(row.plan_name)}
+                  </span>
+                </td>
                 <td class="py-2 px-3">
                   <div class={`font-semibold text-[11px] truncate max-w-[180px] ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>
                     {row.colonia || 'Sin Barrio'}
@@ -1094,6 +1123,9 @@
                           <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold" style={getOrderTypeBadgeStyle(r.order_type)}>
                             {r.order_type}
                           </span>
+                          <span class={getPlanPillClass(r.plan_name, true)} title={formatFieldVisibilityPlan(r.plan_name)}>
+                            {formatFieldVisibilityPlan(r.plan_name)}
+                          </span>
                           <span class="text-[10px] text-slate-400">
                             {r.colonia || 'Sin Barrio'} · <span class="text-sky-400">{r.base_name || r.base_code || ''}</span>
                           </span>
@@ -1116,6 +1148,7 @@
                           <th class="py-1.5 px-3">Código / Ticket</th>
                           <th class="py-1.5 px-3">Cliente</th>
                           <th class="py-1.5 px-3">Tipo de Orden</th>
+                          <th class="py-1.5 px-3">Plan / Paquete</th>
                           <th class="py-1.5 px-3">Ubicación</th>
                           {#if showAddressAndNotes}
                             <th class="py-1.5 px-3">Dirección / Notas</th>
@@ -1135,6 +1168,11 @@
                             <td class="py-1.5 px-3">
                               <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold" style={getOrderTypeBadgeStyle(r.order_type)}>
                                 {r.order_type}
+                              </span>
+                            </td>
+                            <td class="py-1.5 px-3 max-w-[190px]">
+                              <span class={getPlanPillClass(r.plan_name)} title={formatFieldVisibilityPlan(r.plan_name)}>
+                                {formatFieldVisibilityPlan(r.plan_name)}
                               </span>
                             </td>
                             <td class="py-1.5 px-3 max-w-[340px]">

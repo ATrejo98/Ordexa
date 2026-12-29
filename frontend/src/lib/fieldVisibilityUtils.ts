@@ -53,6 +53,17 @@ export function sanitizeSlugForFilename(raw: string, fallback = 'reporte'): stri
   return cleaned || fallback;
 }
 
+export function formatFieldVisibilityPlan(
+  planName: string | null | undefined,
+  fallback = 'Sin plan'
+): string {
+  const trimmed = (planName ?? '').trim();
+  if (!trimmed || trimmed.toLowerCase() === 'sin plan reportado') {
+    return fallback;
+  }
+  return trimmed;
+}
+
 export function sortFieldVisibilityOrders(
   rows: readonly FieldVisibilityOrderRow[],
   sortKey: FieldVisibilitySortKey

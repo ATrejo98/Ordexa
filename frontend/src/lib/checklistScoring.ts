@@ -1,6 +1,7 @@
 import type {
   ChecklistAnswerInput,
   ChecklistAnswerState,
+  ChecklistAssistantAttendance,
   ChecklistCategoryScoreView,
   ChecklistCategoryView,
   ChecklistInspectionDetail,
@@ -8,6 +9,11 @@ import type {
   ChecklistResultStatus,
   ChecklistTemplateView,
 } from './types';
+
+export interface AssistantAttendanceDraft {
+  attendanceStatus: ChecklistAssistantAttendance;
+  absenceNote: string;
+}
 
 export interface LiveAnswerDraft {
   state: ChecklistAnswerState;
@@ -90,7 +96,8 @@ export function buildDefaultAnswersForTemplate(
 export function computeLiveChecklistScore(
   tpl: ChecklistTemplateView | null | undefined,
   answersByItem: Record<string, LiveAnswerDraft | undefined>,
-  attachedItemIds?: Set<string>
+  attachedItemIds?: Set<string>,
+  isAbsent = false
 ): LiveChecklistScoreSummary {
   if (!tpl) {
     return {
@@ -114,6 +121,54 @@ export function computeLiveChecklistScore(
       naCount: 0,
       totalActiveItems: 0,
       answeredCount: 0,
+    };
+  }
+
+  if (isAbsent) {
+    let totalActiveItems = 0;
+    let maxPoints = 0;
+    const categoryScores: Record<string, ChecklistCategoryScoreView> = {};
+    const categoryScoreList: ChecklistCategoryScoreView[] = [];
+    for (const cat of tpl.categories) {
+      let catMax = 0;
+      for (const item of cat.items) {
+        if (!item.is_active) continue;
+        totalActiveItems += 1;
+        catMax += item.points;
+        maxPoints += item.points;
+      }
+      if (catMax > 0) {
+        const entry: ChecklistCategoryScoreView = {
+          category_name: cat.name,
+          earned_points: 0,
+          max_points: catMax,
+          score_pct: 0,
+        };
+        categoryScores[cat.id] = entry;
+        categoryScoreList.push(entry);
+      }
+    }
+    return {
+      earnedPoints: 0,
+      maxPoints,
+      scorePct: 0,
+      status: 'AUSENTE',
+      criticalFailures: [],
+      requiredPhotoCount: 0,
+      coveredPhotoCount: 0,
+      missingPhotoItemIds: [],
+      missingPhotoLabels: [],
+      missingQuantityLabels: [],
+      quantityShortageCount: 0,
+      categoryScores,
+      categoryScoreList,
+      minorCount: 0,
+      obsCount: 0,
+      failCount: 0,
+      passCount: 0,
+      naCount: 0,
+      totalActiveItems,
+      answeredCount: totalActiveItems,
     };
   }
 
@@ -144,8 +199,10 @@ export function computeLiveChecklistScore(
     for (const item of cat.items) {
       if (!item.is_active) continue;
       totalActiveItems += 1;
+      const stateRaw = answersByItem[item.id]?.state;
+      const state: ChecklistAnswerState =
+        stateRaw && stateRaw !== 'absent' ? stateRaw : 'pass';
       const ans = answersByItem[item.id];
-      const state: ChecklistAnswerState = ans?.state ?? 'pass';
       if (ans) answeredCount += 1;
 
       if (state === 'na') {
@@ -254,19 +311,31 @@ export function computeLiveChecklistScore(
 
 export function buildAnswerPayloadList(
   tpl: ChecklistTemplateView,
-  answersByItem: Record<string, LiveAnswerDraft | undefined>
+  answersByItem: Record<string, LiveAnswerDraft | undefined>,
+  isAbsent = false
 ): ChecklistAnswerInput[] {
   const out: ChecklistAnswerInput[] = [];
   for (const cat of tpl.categories) {
     for (const item of cat.items) {
       if (!item.is_active) continue;
+      if (isAbsent) {
+        out.push({
+          item_id: item.id,
+          state: 'absent',
+          note: null,
+          actual_quantity: null,
+        });
+        continue;
+      }
       const entry = answersByItem[item.id];
+      const cleanState: ChecklistAnswerState =
+        entry?.state && entry.state !== 'absent' ? entry.state : 'pass';
       out.push({
         item_id: item.id,
-        state: entry?.state ?? 'pass',
+        state: cleanState,
         note: entry?.note?.trim() || null,
         actual_quantity:
-          tpl.track_quantities && (entry?.state ?? 'pass') !== 'na'
+          tpl.track_quantities && cleanState !== 'na'
             ? (entry?.actualQuantity ?? null)
             : null,
       });
@@ -336,6 +405,7 @@ export function buildTemplateViewFromDetail(detail: ChecklistInspectionDetail): 
     allow_na: true,
     track_quantities: insp.track_quantities,
     allow_assistants: insp.allow_assistants,
+    allow_absent_zero: insp.allow_absent_zero,
     is_active: true,
     sort_order: 0,
     total_points: totalPoints,
@@ -357,7 +427,9 @@ export interface ChecklistLocalDraftSnapshot {
   savedAt: number;
   vehiclePlate: string;
   generalNotes: string;
+  isAbsent?: boolean;
   selectedAssistantIds: string[];
+  assistantAttendanceById?: Record<string, AssistantAttendanceDraft>;
   removedAttachmentIds: string[];
   existingAttachmentItemOverrides: Record<string, string>;
   answersByItem: Record<string, LiveAnswerDraft>;
@@ -412,9 +484,11 @@ export function loadChecklistDraftFromStorage(
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
       vehiclePlate: typeof parsed.vehiclePlate === 'string' ? parsed.vehiclePlate : '',
       generalNotes: typeof parsed.generalNotes === 'string' ? parsed.generalNotes : '',
+      isAbsent: Boolean(parsed.isAbsent),
       selectedAssistantIds: Array.isArray(parsed.selectedAssistantIds)
         ? parsed.selectedAssistantIds.filter((x): x is string => typeof x === 'string')
         : [],
+      assistantAttendanceById: sanitizeAssistantAttendanceMap(parsed.assistantAttendanceById),
       removedAttachmentIds: Array.isArray(parsed.removedAttachmentIds)
         ? parsed.removedAttachmentIds.filter((x): x is string => typeof x === 'string')
         : [],
@@ -459,13 +533,31 @@ export function clearChecklistDraftFromStorage(
   }
 }
 
+function sanitizeAssistantAttendanceMap(
+  raw: unknown
+): Record<string, AssistantAttendanceDraft> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, AssistantAttendanceDraft> = {};
+  for (const [techId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!techId || !val || typeof val !== 'object') continue;
+    const obj = val as Record<string, unknown>;
+    const attendanceStatus: ChecklistAssistantAttendance =
+      obj.attendanceStatus === 'AUSENTE' ? 'AUSENTE' : 'PRESENTE';
+    const absenceNote = typeof obj.absenceNote === 'string' ? obj.absenceNote : '';
+    out[techId] = { attendanceStatus, absenceNote };
+  }
+  return out;
+}
+
 export function mergeDraftWithServerDetail(
   draft: ChecklistLocalDraftSnapshot,
   serverDetail: ChecklistInspectionDetail
 ): {
   vehiclePlate: string;
   generalNotes: string;
+  isAbsent: boolean;
   selectedAssistantIds: string[];
+  assistantAttendanceById: Record<string, AssistantAttendanceDraft>;
   removedAttachmentIds: string[];
   existingAttachmentItemOverrides: Record<string, string>;
   answersByItem: Record<string, LiveAnswerDraft>;
@@ -498,10 +590,26 @@ export function mergeDraftWithServerDetail(
     }
   }
 
+  const cleanAttendance: Record<string, AssistantAttendanceDraft> = {};
+  for (const a of serverDetail.assistants) {
+    if (!a.technician_id) continue;
+    cleanAttendance[a.technician_id] = {
+      attendanceStatus: a.attendance_status === 'AUSENTE' ? 'AUSENTE' : 'PRESENTE',
+      absenceNote: a.absence_note || '',
+    };
+  }
+  for (const [techId, entry] of Object.entries(sanitizeAssistantAttendanceMap(draft.assistantAttendanceById))) {
+    if (draft.selectedAssistantIds.includes(techId)) {
+      cleanAttendance[techId] = entry;
+    }
+  }
+
   return {
     vehiclePlate: draft.vehiclePlate,
     generalNotes: draft.generalNotes,
+    isAbsent: draft.isAbsent ?? Boolean(serverDetail.inspection.is_absent),
     selectedAssistantIds: [...draft.selectedAssistantIds],
+    assistantAttendanceById: cleanAttendance,
     removedAttachmentIds: draft.removedAttachmentIds.filter((id) => validAttachmentIds.has(id)),
     existingAttachmentItemOverrides: cleanOverrides,
     answersByItem: mergedAnswers,
@@ -526,6 +634,10 @@ export function getChecklistResultBadgeClasses(status: string, isDarkMode: boole
       return isDarkMode
         ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
         : 'bg-rose-50 text-rose-700 border-rose-300';
+    case 'AUSENTE':
+      return isDarkMode
+        ? 'bg-rose-950/60 text-rose-200 border-rose-500/55'
+        : 'bg-rose-100 text-rose-800 border-rose-400';
     default:
       return isDarkMode
         ? 'bg-slate-800 text-slate-300 border-slate-700'
@@ -543,6 +655,8 @@ export function getChecklistResultLabel(status: string): string {
       return 'BAJO META';
     case 'REPROBADO_CRITICO':
       return 'REPROBADO · CRÍTICO';
+    case 'AUSENTE':
+      return 'AUSENTE (0%)';
     default:
       return status;
   }

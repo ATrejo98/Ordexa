@@ -118,6 +118,14 @@
           : 'bg-rose-50 text-rose-700 border-rose-300',
       };
     }
+    if (state === 'absent') {
+      return {
+        text: 'Ausente',
+        cls: appSession.isDarkMode
+          ? 'bg-rose-950/60 text-rose-200 border-rose-500/45'
+          : 'bg-rose-100 text-rose-800 border-rose-400',
+      };
+    }
     return {
       text: 'N/A',
       cls: appSession.isDarkMode
@@ -214,13 +222,26 @@
               Auxiliares en cuadrilla ({detail.assistants.length}):
             </span>
             {#each detail.assistants as asst (asst.id)}
-              <span class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                appSession.isDarkMode
-                  ? 'bg-slate-800/90 border-slate-700 text-slate-200'
-                  : 'bg-slate-100 border-slate-300 text-slate-800'
-              }`}>
+              {@const isAsstAbsent = asst.attendance_status === 'AUSENTE'}
+              <span
+                title={isAsstAbsent && asst.absence_note ? `Ausente: ${asst.absence_note}` : undefined}
+                class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  isAsstAbsent
+                    ? appSession.isDarkMode
+                      ? 'bg-amber-950/40 border-amber-500/45 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                    : appSession.isDarkMode
+                      ? 'bg-slate-800/90 border-slate-700 text-slate-200'
+                      : 'bg-slate-100 border-slate-300 text-slate-800'
+                }`}
+              >
                 <span>{asst.technician_name}</span>
                 <span class="opacity-65">({asst.crew_role === 'AUXILIAR' ? 'Aux.' : 'Líder'})</span>
+                {#if isAsstAbsent}
+                  <span class="font-bold text-amber-400">
+                    · Ausente{asst.absence_note ? ` (${asst.absence_note})` : ''}
+                  </span>
+                {/if}
               </span>
             {/each}
           </div>
@@ -247,7 +268,7 @@
             {detail.inspection.workflow_status === 'REABIERTA' ? 'Editar / Subir Foto' : 'Continuar Auditoría'}
           </button>
         {:else if detail.inspection.workflow_status === 'FINALIZADA'}
-          {#if appSession.canApplyChecklists && detail.inspection.reopen_request_status !== 'PENDIENTE'}
+          {#if appSession.canApplyChecklists && !appSession.canApproveChecklistReopen && detail.inspection.reopen_request_status !== 'PENDIENTE'}
             <button
               type="button"
               onclick={() => {
@@ -415,7 +436,7 @@
         </div>
       {/if}
 
-      {#if showRequestReopen && detail.inspection.workflow_status === 'FINALIZADA'}
+      {#if showRequestReopen && detail.inspection.workflow_status === 'FINALIZADA' && !appSession.canApproveChecklistReopen}
         <form
           onsubmit={async (e) => {
             e.preventDefault();
@@ -531,6 +552,14 @@
           </div>
         </div>
       </div>
+
+      {#if detail.inspection.is_absent || detail.inspection.result_status === 'AUSENTE'}
+        <div class={`rounded-xl border px-3.5 py-2.5 text-xs ${
+          appSession.isDarkMode ? 'bg-rose-950/25 border-rose-500/40 text-rose-200' : 'bg-rose-50 border-rose-300 text-rose-800'
+        }`}>
+          Inasistencia registrada en la jornada: calificación cerrada automáticamente en <strong>0%</strong> (sin exigencia de fotografías ni cantidades).
+        </div>
+      {/if}
 
       <!-- Desglose Base 100 por categoría -->
       {#if detail.category_scores && detail.category_scores.length > 0}

@@ -115,6 +115,8 @@ export type DomainEventMap = {
   'baseScope:changed': { activeView: string };
   'fieldVisibility:reload': undefined;
   'checklists:reload': undefined;
+  'checklist:openInspection': { inspectionId: string };
+  'checklist:filterPendingReopen': undefined;
   'accessControl:reload': undefined;
   'backup:restored': {
     restoreConfig: boolean;
@@ -134,6 +136,7 @@ const TAB_INSTANCE_ID = `${Date.now().toString(36)}-${Math.random().toString(36)
 export type CrossTabSyncEvent =
   | 'orders:reload'
   | 'checklists:reload'
+  | 'mctAlerts:reload'
   | 'fieldVisibility:reload'
   | 'accessControl:reload'
   | 'backup:restored';

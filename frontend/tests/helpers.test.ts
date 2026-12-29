@@ -58,6 +58,7 @@ import {
   sortTechniciansForMonitoring,
 } from '../src/lib/techMonitoringUtils.ts';
 import {
+  formatFieldVisibilityPlan,
   formatLocalDownloadTimestamp,
   getLocalDateSlug,
   getLocalIsoDateOffset,
@@ -885,4 +886,12 @@ test('resolveEffectiveOrdersAndWarrantyAccess separates read-only warranties fro
     80
   );
   assert.equal(fullAccess.canAuditWarranties, true);
+});
+
+test('formatFieldVisibilityPlan trims plan names and normalizes empty or placeholder values', () => {
+  assert.equal(formatFieldVisibilityPlan('  Fibra 100 Mbps  '), 'Fibra 100 Mbps');
+  assert.equal(formatFieldVisibilityPlan(null), 'Sin plan');
+  assert.equal(formatFieldVisibilityPlan('   '), 'Sin plan');
+  assert.equal(formatFieldVisibilityPlan('Sin plan reportado'), 'Sin plan');
+  assert.equal(formatFieldVisibilityPlan('sin plan reportado', ''), '');
 });

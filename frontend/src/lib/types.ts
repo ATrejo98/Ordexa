@@ -1320,6 +1320,24 @@ export interface CreateOutsideEnseRequestResponse {
   skipped_already_excluded_count: number;
 }
 
+export interface ChecklistReopenAlertItem {
+  id: string;
+  inspection_date: string;
+  technician_name: string;
+  template_name: string;
+  base_id?: string | null;
+  base_name?: string | null;
+  workflow_status: string;
+  reopen_request_status: string;
+  reopen_requested_by_name?: string | null;
+  reopen_requested_at?: string | null;
+  reopen_request_reason?: string | null;
+  reopen_reviewed_by_name?: string | null;
+  reopen_reviewed_at?: string | null;
+  reopen_review_note?: string | null;
+  version: number;
+}
+
 export interface MctAlertsResponse {
   reference_date: string;
   tomorrow_date: string;
@@ -1331,6 +1349,10 @@ export interface MctAlertsResponse {
   pending_outside_ense_requests?: OutsideEnseRequestItem[];
   unseen_outside_ense_decisions_count?: number;
   my_outside_ense_decisions?: OutsideEnseRequestItem[];
+  pending_checklist_reopen_count?: number;
+  pending_checklist_reopen_requests?: ChecklistReopenAlertItem[];
+  unseen_checklist_reopen_decisions_count?: number;
+  my_checklist_reopen_decisions?: ChecklistReopenAlertItem[];
 }
 
 export interface FieldDiff {
@@ -2129,6 +2151,7 @@ export interface FieldVisibilityOrderRow {
   sequential: string | null;
   customer_name: string | null;
   order_type: string;
+  plan_name: string | null;
   operation_category: string | null;
   unified_type_name: string | null;
   order_reason: string | null;
@@ -2191,13 +2214,15 @@ export interface FieldVisibilityResponse {
   order_types_summary: FieldVisibilityTypeSummary[];
 }
 
-export type ChecklistAnswerState = 'pass' | 'minor' | 'obs' | 'fail' | 'na';
+export type ChecklistAnswerState = 'pass' | 'minor' | 'obs' | 'fail' | 'na' | 'absent';
+export type ChecklistAssistantAttendance = 'PRESENTE' | 'AUSENTE';
 
 export type ChecklistResultStatus =
   | 'APROBADO'
   | 'APROBADO_OBS'
   | 'BAJO_META'
-  | 'REPROBADO_CRITICO';
+  | 'REPROBADO_CRITICO'
+  | 'AUSENTE';
 
 export type ChecklistWorkflowStatus = 'EN_CURSO' | 'FINALIZADA' | 'REABIERTA';
 export type ChecklistReopenRequestStatus = 'PENDIENTE' | 'APROBADA' | 'RECHAZADA';
@@ -2271,6 +2296,7 @@ export interface ChecklistTemplateView {
   allow_na: boolean;
   track_quantities: boolean;
   allow_assistants: boolean;
+  allow_absent_zero: boolean;
   is_active: boolean;
   sort_order: number;
   total_points: number;
@@ -2292,6 +2318,7 @@ export interface CreateChecklistTemplateRequest {
   allow_na?: boolean;
   track_quantities?: boolean;
   allow_assistants?: boolean;
+  allow_absent_zero?: boolean;
   is_active?: boolean;
   sort_order?: number;
   starter_category_name?: string | null;
@@ -2307,6 +2334,7 @@ export interface UpdateChecklistTemplateRequest {
   allow_na?: boolean;
   track_quantities?: boolean;
   allow_assistants?: boolean;
+  allow_absent_zero?: boolean;
   is_active?: boolean;
   sort_order?: number;
 }
@@ -2318,6 +2346,12 @@ export interface ChecklistAnswerInput {
   actual_quantity?: number | null;
 }
 
+export interface ChecklistInspectionAssistantInput {
+  technician_id: string;
+  attendance_status?: ChecklistAssistantAttendance;
+  absence_note?: string | null;
+}
+
 export interface StartChecklistInspectionRequest {
   template_id: string;
   technician_id: string;
@@ -2325,6 +2359,8 @@ export interface StartChecklistInspectionRequest {
   inspection_date?: string;
   vehicle_plate?: string;
   assistant_ids?: string[];
+  assistants?: ChecklistInspectionAssistantInput[];
+  is_absent?: boolean;
 }
 
 export interface CheckExistingInspectionResponse {
@@ -2350,11 +2386,14 @@ export interface ChecklistInspectionSummary {
   audit_type_color?: string | null;
   track_quantities: boolean;
   allow_assistants: boolean;
+  allow_absent_zero: boolean;
+  is_absent: boolean;
   pass_score_snapshot: number;
   technician_id: string;
   technician_name: string;
   technician_crew_role?: TechnicianCrewRole;
   assistants_count: number;
+  absent_assistants_count: number;
   assistants_summary?: string | null;
   base_id: string | null;
   base_name: string | null;
@@ -2399,6 +2438,7 @@ export interface ChecklistInspectionsKpis {
   approved_obs_count: number;
   below_goal_count: number;
   critical_fail_count: number;
+  absent_count: number;
   total_attachments: number;
   in_progress_count: number;
   pending_reopen_count: number;
@@ -2414,6 +2454,7 @@ export interface ChecklistTechnicianRankingRow {
   approved_count: number;
   critical_fail_count: number;
   below_goal_count: number;
+  absent_count: number;
   last_inspection_date: string;
 }
 
@@ -2480,6 +2521,8 @@ export interface ChecklistInspectionAssistantView {
   technician_id: string | null;
   technician_name: string;
   crew_role: TechnicianCrewRole | string;
+  attendance_status: ChecklistAssistantAttendance | string;
+  absence_note: string | null;
 }
 
 export interface ChecklistInspectionDetail {

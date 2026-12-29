@@ -3526,6 +3526,8 @@ export async function saveChecklistInspection(
     vehicle_plate?: string;
     general_notes?: string;
     assistant_ids?: string[];
+    assistants?: import('./types').ChecklistInspectionAssistantInput[];
+    is_absent?: boolean;
     answers: ChecklistAnswerInput[];
     photos: Array<{ blob: Blob; filename: string; meta: ChecklistPhotoMetaInput }>;
     removed_attachment_ids?: string[];
@@ -3541,6 +3543,8 @@ export async function saveChecklistInspection(
       vehicle_plate: payload.vehicle_plate !== undefined ? payload.vehicle_plate : undefined,
       general_notes: payload.general_notes || undefined,
       assistant_ids: payload.assistant_ids,
+      assistants: payload.assistants,
+      is_absent: payload.is_absent,
       answers: payload.answers,
       photo_meta: payload.photos.map((p) => p.meta),
       removed_attachment_ids: payload.removed_attachment_ids || [],
@@ -3596,12 +3600,29 @@ export async function reviewChecklistReopen(
   return res.json();
 }
 
+export async function acknowledgeChecklistReopenDecisions(
+  requestIds?: string[]
+): Promise<{ success: boolean; updated_count: number }> {
+  const res = await fetch(
+    `${BASE_URL}/checklists/inspections/reopen-acknowledge`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_ids: requestIds ?? [] }),
+    },
+    'Error marcando notificaciones de reapertura como leídas'
+  );
+  return res.json();
+}
+
 export async function createChecklistInspection(payload: {
   template_id: string;
   technician_id: string;
   base_id?: string | null;
   inspection_date?: string;
   general_notes?: string;
+  assistants?: import('./types').ChecklistInspectionAssistantInput[];
+  is_absent?: boolean;
   answers: ChecklistAnswerInput[];
   photos: Array<{ blob: Blob; filename: string; meta: ChecklistPhotoMetaInput }>;
 }): Promise<ChecklistInspectionDetail> {
@@ -3614,6 +3635,8 @@ export async function createChecklistInspection(payload: {
       base_id: payload.base_id || undefined,
       inspection_date: payload.inspection_date || undefined,
       general_notes: payload.general_notes || undefined,
+      assistants: payload.assistants,
+      is_absent: payload.is_absent,
       answers: payload.answers,
       photo_meta: payload.photos.map((p) => p.meta),
     })

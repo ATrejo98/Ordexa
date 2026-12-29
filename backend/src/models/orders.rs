@@ -475,6 +475,31 @@ pub struct AcknowledgeOutsideEnseDecisionsPayload {
     pub request_ids: Vec<Uuid>,
 }
 
+#[derive(Debug, Serialize, sqlx::FromRow, Clone)]
+pub struct ChecklistReopenAlertItem {
+    pub id: Uuid,
+    pub inspection_date: NaiveDate,
+    pub technician_name: String,
+    pub template_name: String,
+    pub base_id: Option<Uuid>,
+    pub base_name: Option<String>,
+    pub workflow_status: String,
+    pub reopen_request_status: String,
+    pub reopen_requested_by_name: Option<String>,
+    pub reopen_requested_at: Option<DateTime<Utc>>,
+    pub reopen_request_reason: Option<String>,
+    pub reopen_reviewed_by_name: Option<String>,
+    pub reopen_reviewed_at: Option<DateTime<Utc>>,
+    pub reopen_review_note: Option<String>,
+    pub version: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AcknowledgeChecklistReopenDecisionsPayload {
+    #[serde(default)]
+    pub request_ids: Vec<Uuid>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct MctAlertsResponse {
     pub reference_date: NaiveDate,
@@ -487,6 +512,10 @@ pub struct MctAlertsResponse {
     pub pending_outside_ense_requests: Vec<OutsideEnseRequestItem>,
     pub unseen_outside_ense_decisions_count: i64,
     pub my_outside_ense_decisions: Vec<OutsideEnseRequestItem>,
+    pub pending_checklist_reopen_count: i64,
+    pub pending_checklist_reopen_requests: Vec<ChecklistReopenAlertItem>,
+    pub unseen_checklist_reopen_decisions_count: i64,
+    pub my_checklist_reopen_decisions: Vec<ChecklistReopenAlertItem>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -560,6 +589,7 @@ pub struct FieldVisibilityOrderRow {
     pub sequential: Option<String>,
     pub customer_name: Option<String>,
     pub order_type: String,
+    pub plan_name: Option<String>,
     pub operation_category: Option<String>,
     pub unified_type_name: Option<String>,
     pub order_reason: Option<String>,

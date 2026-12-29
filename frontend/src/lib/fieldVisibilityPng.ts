@@ -1,5 +1,6 @@
 import { formatIsoDate } from './dateFormat';
 import {
+  formatFieldVisibilityPlan,
   getLocalDateSlug,
   groupFieldVisibilityByCompanyAndTech,
   sanitizeSlugForFilename,
@@ -252,14 +253,15 @@ async function renderFlatPages(
 ): Promise<GeneratedPngFile[]> {
   const cols = [
     { header: '#', w: 34, align: 'center' as const },
-    { header: 'EMPRESA', w: 134, align: 'left' as const },
-    { header: 'TÉCNICO ASIGNADO', w: 160, align: 'left' as const },
-    { header: 'F. PROG.', w: 80, align: 'center' as const },
-    { header: 'DÍAS / SIT.', w: 108, align: 'left' as const },
-    { header: 'CÓDIGO · TICKET', w: 132, align: 'left' as const },
-    { header: 'CLIENTE', w: 198, align: 'left' as const },
-    { header: 'TIPO DE ORDEN', w: 172, align: 'left' as const },
-    { header: 'COLONIA · DIRECCIÓN · BASE', w: 390, align: 'left' as const },
+    { header: 'EMPRESA', w: 116, align: 'left' as const },
+    { header: 'TÉCNICO ASIGNADO', w: 142, align: 'left' as const },
+    { header: 'F. PROG.', w: 74, align: 'center' as const },
+    { header: 'DÍAS / SIT.', w: 100, align: 'left' as const },
+    { header: 'CÓDIGO · TICKET', w: 122, align: 'left' as const },
+    { header: 'CLIENTE', w: 176, align: 'left' as const },
+    { header: 'TIPO DE ORDEN', w: 142, align: 'left' as const },
+    { header: 'PLAN / PAQUETE', w: 156, align: 'left' as const },
+    { header: 'COLONIA · DIRECCIÓN · BASE', w: 246, align: 'left' as const },
   ];
 
   const rowH = 30;
@@ -442,7 +444,23 @@ async function renderFlatPages(
           );
           x += cols[7].w;
 
-          // 9. Colonia · Dirección · Base
+          // 9. Plan / Paquete
+          const planLabel = formatFieldVisibilityPlan(row.plan_name);
+          const hasPlan = formatFieldVisibilityPlan(row.plan_name, '') !== '';
+          fillPill(
+            ctx,
+            x + 6,
+            pillY,
+            planLabel,
+            hasPlan ? '#EEF2FF' : '#F1F5F9',
+            hasPlan ? '#3730A3' : '#64748B',
+            cols[8].w - 12,
+            '600 10px Inter, system-ui, sans-serif',
+            19
+          );
+          x += cols[8].w;
+
+          // 10. Colonia · Dirección · Base
           ctx.fillStyle = '#334155';
           ctx.font = '500 11px Inter, system-ui, sans-serif';
           const loc = [
@@ -454,7 +472,7 @@ async function renderFlatPages(
             .join(' · ');
           const locLine = wrapTextToLines(
             loc,
-            cols[8].w - 14,
+            cols[9].w - 14,
             (s) => ctx.measureText(s).width,
             1
           )[0];
@@ -653,23 +671,23 @@ async function renderGroupedPages(
             ctx.font = '700 11px Inter, system-ui, sans-serif';
             const codeLine = wrapTextToLines(
               `${r.customer_code} · ${r.sequential || '—'}`,
-              126,
+              120,
               (s) => ctx.measureText(s).width,
               1
             )[0];
             ctx.fillText(codeLine, x, midY);
-            x += 134;
+            x += 128;
 
             ctx.fillStyle = '#0F172A';
             ctx.font = '600 11px Inter, system-ui, sans-serif';
             const cname = wrapTextToLines(
               r.customer_name || 'Sin Nombre',
-              198,
+              182,
               (s) => ctx.measureText(s).width,
               1
             )[0];
             ctx.fillText(cname, x, midY);
-            x += 208;
+            x += 190;
 
             fillPill(
               ctx,
@@ -678,11 +696,26 @@ async function renderGroupedPages(
               r.order_type,
               '#E0F2FE',
               '#0369A1',
-              164,
+              148,
               '600 10px Inter, system-ui, sans-serif',
               18
             );
-            x += 172;
+            x += 156;
+
+            const planTxt = formatFieldVisibilityPlan(r.plan_name);
+            const hasPlan = formatFieldVisibilityPlan(r.plan_name, '') !== '';
+            fillPill(
+              ctx,
+              x,
+              pillY,
+              planTxt,
+              hasPlan ? '#EEF2FF' : '#F1F5F9',
+              hasPlan ? '#3730A3' : '#64748B',
+              178,
+              '600 10px Inter, system-ui, sans-serif',
+              18
+            );
+            x += 186;
 
             ctx.fillStyle = '#334155';
             ctx.font = '500 11px Inter, system-ui, sans-serif';
@@ -693,7 +726,7 @@ async function renderGroupedPages(
             ]
               .filter(Boolean)
               .join(' · ');
-            const locTxt = wrapTextToLines(loc, 586, (s) => ctx.measureText(s).width, 1)[0];
+            const locTxt = wrapTextToLines(loc, 426, (s) => ctx.measureText(s).width, 1)[0];
             ctx.fillText(locTxt, x, midY);
 
             const daysBg = r.days_elapsed >= 4 ? '#FEE2E2' : r.days_elapsed >= 2 ? '#FEF3C7' : '#D1FAE5';

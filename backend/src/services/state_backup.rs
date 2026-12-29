@@ -597,10 +597,16 @@ pub struct BackupChecklistTemplate {
     pub track_quantities: bool,
     #[serde(default = "default_true_bool")]
     pub allow_assistants: bool,
+    #[serde(default)]
+    pub allow_absent_zero: bool,
 }
 
 fn default_true_bool() -> bool {
     true
+}
+
+fn default_present_attendance() -> String {
+    "PRESENTE".to_string()
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
@@ -674,9 +680,15 @@ pub struct BackupChecklistInspection {
     pub reopen_reviewed_by_name: Option<String>,
     pub reopen_reviewed_at: Option<DateTime<Utc>>,
     pub reopen_review_note: Option<String>,
+    #[serde(default)]
+    pub reopen_requester_seen_at: Option<DateTime<Utc>>,
     pub vehicle_plate: Option<String>,
     #[serde(default = "default_one_i32")]
     pub version: i32,
+    #[serde(default)]
+    pub allow_absent_zero_snapshot: bool,
+    #[serde(default)]
+    pub is_absent: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
@@ -706,6 +718,10 @@ pub struct BackupChecklistInspectionAssistant {
     pub technician_name_snapshot: String,
     pub crew_role_snapshot: String,
     pub created_at: DateTime<Utc>,
+    #[serde(default = "default_present_attendance")]
+    pub attendance_status: String,
+    #[serde(default)]
+    pub absence_note: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1579,6 +1595,7 @@ mod tests {
                 audit_type_id: Some(audit_type_id),
                 track_quantities: false,
                 allow_assistants: true,
+                allow_absent_zero: false,
             }],
             checklist_categories: vec![BackupChecklistCategory {
                 id: cat_id,
@@ -1644,8 +1661,11 @@ mod tests {
                 reopen_reviewed_by_name: None,
                 reopen_reviewed_at: None,
                 reopen_review_note: None,
+                reopen_requester_seen_at: None,
                 vehicle_plate: Some("HAA-1122".to_string()),
                 version: 2,
+                allow_absent_zero_snapshot: false,
+                is_absent: false,
             }],
             checklist_inspection_answers: vec![BackupChecklistInspectionAnswer {
                 id: Uuid::new_v4(),

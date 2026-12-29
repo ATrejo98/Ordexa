@@ -278,6 +278,8 @@ export class AppSessionStore {
   isThemeMenuOpen = $state<boolean>(false);
   isAccountMenuOpen = $state<boolean>(false);
   isAlertsBellOpen = $state<boolean>(false);
+  pendingOpenChecklistInspectionId = $state<string | null>(null);
+  pendingChecklistWorkflowFilter = $state<string | null>(null);
 
   ordersTabOrder = $state<OrderTab[]>([...DEFAULT_ORDERS_TAB_ORDER]);
   dashboardTabOrder = $state<DashboardTabKey[]>([...DEFAULT_DASHBOARD_TAB_ORDER]);
@@ -518,6 +520,12 @@ export class AppSessionStore {
   canExportChecklists = $derived(
     this.canViewChecklists &&
       this.hasModulePerm('can_export_checklists', (this.currentUser?.hierarchy_rank ?? 0) >= 50)
+  );
+  canAccessNotificationCenter = $derived(
+    this.canViewOrders ||
+      this.canMoveOutOfEnse ||
+      this.canViewImport ||
+      this.canViewChecklists
   );
   canViewAnyAdminCatalogs = $derived(this.canViewCatalogsMasters || this.canViewGovernance);
   canViewActivityLogs = $derived(
@@ -1241,6 +1249,8 @@ export class AppSessionStore {
     this.isBaseDropdownOpen = false;
     this.isMobileSidebarOpen = false;
     this.isAlertsBellOpen = false;
+    this.pendingOpenChecklistInspectionId = null;
+    this.pendingChecklistWorkflowFilter = null;
     this.isAccountMenuOpen = false;
     this.isThemeMenuOpen = false;
     this.notifications = [];

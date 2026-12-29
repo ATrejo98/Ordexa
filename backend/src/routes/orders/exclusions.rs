@@ -470,6 +470,13 @@ pub(super) async fn fetch_outside_ense_alert_feed(
         (0, Vec::new())
     };
 
+    let can_view_orders_side = ["can_view_orders", "can_move_out_of_ense", "can_view_import"]
+        .iter()
+        .any(|k| auth_user.has_perm(k));
+    if !can_view_orders_side {
+        return (0, Vec::new(), 0, Vec::new());
+    }
+
     let unseen_sql = format!(
         r#"
         SELECT COUNT(*)

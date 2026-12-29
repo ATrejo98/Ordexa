@@ -11304,7 +11304,7 @@ async fn wave6_checklists_security_immutability_concurrency_and_rbac_under_jantr
             "can_view_checklists": true,
             "can_apply_checklists": true,
             "can_manage_checklist_templates": true,
-            "can_approve_checklist_reopen": true,
+            "can_approve_checklist_reopen": false,
             "can_view_orders": true,
             "can_manage_orders": true
         }))
@@ -12030,11 +12030,13 @@ async fn wave7_blk2_migration_0068_from_v67_and_cascade_guards() {
         ).bind(&png_sha).fetch_one(&v67_admin).await.map_err(|e| e.to_string())?;
 
         // 2. Ejecutar migración 0068 sobre la BD v67 ya poblada y aplicar endurecimiento de roles PG
-        run_migrations(&v67_admin).await.map_err(|e| format!("aplicar 0068 sobre v67 falló: {}", e))?;
+        run_migrations(&v67_admin).await.map_err(|e| format!("aplicar 0068+ sobre v67 falló: {}", e))?;
         let max_after: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = TRUE")
             .fetch_one(&v67_admin).await.map_err(|e| e.to_string())?;
-        if max_after != 68 {
-            return Err(format!("Se esperaba esquema v68 tras migrar, fue v{}", max_after));
+        let has_v68: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version = 68 AND success = TRUE)")
+            .fetch_one(&v67_admin).await.map_err(|e| e.to_string())?;
+        if max_after < 68 || !has_v68 {
+            return Err(format!("Se esperaba esquema >= v68 con migración 0068 aplicada, fue v{} (has_v68={})", max_after, has_v68));
         }
 
         let harden_sql = include_str!("../scripts/harden_pg_roles_and_audit.sql");
@@ -15235,28 +15237,24 @@ async fn remediation_val03_val04_target_fields_and_full_uncovered_routes_matrix(
         if !chk_xlsx.starts_with(b"PK\x03\x04") {
             return Err("Checklist inspection export-excel no devolvió XLSX válido".to_string());
         }
-        let req_reopen_bytes = expect_ok(
-            "POST /api/checklists/inspections/{id}/request-reopen",
-            client
-                .post(format!("{}/api/checklists/inspections/{}/request-reopen", base_http, insp_id))
-                .header("Cookie", &ck_ger)
-                .header("X-CSRF-Token", &csrf_ger)
-                .json(&json!({ "reason": "Reabrir HTTP V3", "expected_version": v_after_save }))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?,
-        )
-        .await?;
-        let v_after_req = serde_json::from_slice::<Value>(&req_reopen_bytes).map_err(|e| e.to_string())?["inspection"]["version"]
-            .as_i64()
-            .ok_or("missing version after request-reopen")?;
+        let req_reopen_ger = client
+            .post(format!("{}/api/checklists/inspections/{}/request-reopen", base_http, insp_id))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({ "reason": "Reabrir HTTP V3", "expected_version": v_after_save }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if req_reopen_ger.status() != StatusCode::BAD_REQUEST {
+            return Err(format!("request-reopen por Gerencia con permiso directo debió dar 400, dio {}", req_reopen_ger.status()));
+        }
         expect_ok(
-            "POST /api/checklists/inspections/{id}/review-reopen",
+            "POST /api/checklists/inspections/{id}/review-reopen (directo)",
             client
                 .post(format!("{}/api/checklists/inspections/{}/review-reopen", base_http, insp_id))
                 .header("Cookie", &ck_ger)
                 .header("X-CSRF-Token", &csrf_ger)
-                .json(&json!({ "decision": "APPROVE", "note": "Aprobada reapertura", "expected_version": v_after_req }))
+                .json(&json!({ "decision": "APPROVE", "note": "Aprobada reapertura directa", "expected_version": v_after_save }))
                 .send()
                 .await
                 .map_err(|e| e.to_string())?,
@@ -15309,6 +15307,1069 @@ async fn remediation_val03_val04_target_fields_and_full_uncovered_routes_matrix(
     .await;
 
     let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", iso_db)).execute(&pool).await;
+    role_guard.restore().await;
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn checklist_v69_absence_controls_and_crew_attendance_e2e() {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .with_test_writer()
+        .try_init();
+    let pool = connect_test_pool().await;
+    let role_guard = IsolatedPgRoleGuard::acquire(&pool, &["jantrar_app", "jantrar_migrator"]).await;
+    let tag = alpha_tag();
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL requerida");
+
+    let src_db = format!("ordexa_v69_src_{}", tag.to_lowercase());
+    let dst_db = format!("ordexa_v69_dst_{}", tag.to_lowercase());
+    for dbn in [&src_db, &dst_db] {
+        sqlx::query(&format!("CREATE DATABASE \"{}\"", dbn))
+            .execute(&pool)
+            .await
+            .expect("crear BD aislada v69");
+    }
+
+    let setup_db = |db_name: String, app_pw: String| {
+        let base_url = base_url.clone();
+        async move {
+            let mut adm_u = url::Url::parse(&base_url).map_err(|e| e.to_string())?;
+            adm_u.set_path(&format!("/{}", db_name));
+            let mut app_u = adm_u.clone();
+            let admin_pool = create_pool(adm_u.as_str()).await.map_err(|e| e.to_string())?;
+            run_migrations(&admin_pool).await.map_err(|e| e.to_string())?;
+            sqlx::raw_sql(include_str!("../scripts/harden_pg_roles_and_audit.sql"))
+                .execute(&admin_pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            sqlx::raw_sql(&format!(
+                "ALTER ROLE jantrar_app WITH PASSWORD '{}';",
+                app_pw.replace('\'', "''")
+            ))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            let _ = app_u.set_username("jantrar_app");
+            let _ = app_u.set_password(Some(&app_pw));
+            let app_pool = create_pool(app_u.as_str()).await.map_err(|e| e.to_string())?;
+            Ok::<(PgPool, PgPool), String>((admin_pool, app_pool))
+        }
+    };
+
+    let res: Result<(), String> = async {
+        let pw = format!("V69App!{}", tag);
+        let (admin_pool, app_pool) = setup_db(src_db.clone(), pw.clone()).await?;
+        let mut cfg = Config::from_env();
+        cfg.cookie_secure = false;
+        let router = crate::build_app_router(Some(Arc::new(app_pool.clone())), cfg.clone())
+            .map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+
+        let client = reqwest::Client::new();
+        let base_http = format!("http://{}", addr);
+
+        let ger_role: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+            .fetch_one(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let ger_pw = "V69Gerente#2026";
+        let ger_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, email, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('GERAUS', 'Gerente V69', 'v69ger@jantrar.test', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password(ger_pw).map_err(|e| e.to_string())?)
+        .bind(ger_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let base_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ('B_V69', 'Base V69', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let lead_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, crew_role, is_active) VALUES ('0501199800001', 'Lider V69', $1, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(base_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let aux_present_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, crew_role, is_active) VALUES ('0501199900002', 'Auxiliar Presente V69', $1, 'AUXILIAR', TRUE) RETURNING id",
+        )
+        .bind(base_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let aux_absent_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, crew_role, is_active) VALUES ('0501200000003', 'Auxiliar Ausente V69', $1, 'AUXILIAR', TRUE) RETURNING id",
+        )
+        .bind(base_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let auth_hdrs = |tok: &str| -> (String, String) {
+            let csrf = derive_csrf_token(tok);
+            (
+                format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok, CSRF_COOKIE_NAME, csrf),
+                csrf,
+            )
+        };
+        let (tok_ger, _) = create_user_session(&app_pool, ger_uid, None).await.map_err(|e| e.to_string())?;
+        let (ck_ger, csrf_ger) = auth_hdrs(&tok_ger);
+
+        // 1) Plantilla Herramientas (allow_absent_zero = false, allow_assistants = true)
+        let tools_tpl_resp = client
+            .post(format!("{}/api/checklists/templates", base_http))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({
+                "name": "Herramientas Cuadrilla V69",
+                "pass_score_pct": 85,
+                "max_photos": 6,
+                "allow_na": true,
+                "track_quantities": false,
+                "allow_assistants": true,
+                "allow_absent_zero": false,
+                "starter_category_name": "Herramientas"
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if tools_tpl_resp.status() != StatusCode::OK {
+            return Err(format!("crear plantilla herramientas falló: {}", tools_tpl_resp.status()));
+        }
+        let tools_tpl_v: Value = tools_tpl_resp.json().await.map_err(|e| e.to_string())?;
+        let tools_tpl_id = tools_tpl_v["id"].as_str().ok_or("missing tools_tpl_id")?.to_string();
+        let tools_cat_id = tools_tpl_v["categories"][0]["id"].as_str().ok_or("missing tools_cat_id")?.to_string();
+        let tools_item_v: Value = client
+            .post(format!("{}/api/checklists/categories/{}/items", base_http, tools_cat_id))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({ "label": "Power Meter", "points": 100 }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let tools_item_id = tools_item_v["categories"][0]["items"][0]["id"]
+            .as_str()
+            .ok_or("missing tools_item_id")?
+            .to_string();
+
+        // Bloquear iniciar herramientas con is_absent = true (no aplica 0% por ausencia)
+        let bad_tools_start = client
+            .post(format!("{}/api/checklists/inspections/start", base_http))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({
+                "template_id": tools_tpl_id,
+                "technician_id": lead_id,
+                "base_id": base_id,
+                "inspection_date": "2026-12-28",
+                "is_absent": true
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if bad_tools_start.status() != StatusCode::BAD_REQUEST {
+            return Err(format!("Herramientas con is_absent=true debió dar 400, dio {}", bad_tools_start.status()));
+        }
+
+        // Iniciar herramientas normal con 1 auxiliar PRESENTE y 1 auxiliar AUSENTE con motivo
+        let tools_start: Value = client
+            .post(format!("{}/api/checklists/inspections/start", base_http))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({
+                "template_id": tools_tpl_id,
+                "technician_id": lead_id,
+                "base_id": base_id,
+                "inspection_date": "2026-12-28",
+                "assistants": [
+                    { "technician_id": aux_present_id, "attendance_status": "PRESENTE" },
+                    { "technician_id": aux_absent_id, "attendance_status": "AUSENTE", "absence_note": "Incapacidad" }
+                ]
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let tools_insp_id = tools_start["inspection"]["id"].as_str().ok_or("missing tools_insp_id")?.to_string();
+        let tools_ver = tools_start["inspection"]["version"].as_i64().unwrap_or(1);
+
+        // Rechazar save con is_absent=true sobre plantilla herramientas
+        let boundary = "----OrdexaV69Save";
+        let bad_save_body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{p}\r\n--{b}--\r\n",
+            b = boundary,
+            p = json!({
+                "is_absent": true,
+                "answers": [{ "item_id": tools_item_id, "state": "absent" }],
+                "conclude": true,
+                "expected_version": tools_ver
+            })
+        );
+        let bad_save_resp = client
+            .post(format!("{}/api/checklists/inspections/{}/save", base_http, tools_insp_id))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .header("Content-Type", format!("multipart/form-data; boundary={}", boundary))
+            .body(bad_save_body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if bad_save_resp.status() != StatusCode::BAD_REQUEST {
+            return Err(format!("save herramientas is_absent=true debió dar 400, dio {}", bad_save_resp.status()));
+        }
+
+        // Concluir herramientas normal en 100% manteniendo al auxiliar ausente registrado sin penalizar herramientas
+        let ok_tools_save_body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{p}\r\n--{b}--\r\n",
+            b = boundary,
+            p = json!({
+                "is_absent": false,
+                "assistants": [
+                    { "technician_id": aux_present_id, "attendance_status": "PRESENTE" },
+                    { "technician_id": aux_absent_id, "attendance_status": "AUSENTE", "absence_note": "Incapacidad" }
+                ],
+                "answers": [{ "item_id": tools_item_id, "state": "pass" }],
+                "conclude": true,
+                "expected_version": tools_ver
+            })
+        );
+        let ok_tools_save: Value = client
+            .post(format!("{}/api/checklists/inspections/{}/save", base_http, tools_insp_id))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .header("Content-Type", format!("multipart/form-data; boundary={}", boundary))
+            .body(ok_tools_save_body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if ok_tools_save["inspection"]["score_pct"].as_f64() != Some(100.0)
+            || ok_tools_save["inspection"]["result_status"].as_str() != Some("APROBADO")
+            || ok_tools_save["inspection"]["absent_assistants_count"].as_i64() != Some(1)
+        {
+            return Err(format!("Herramientas con auxiliar ausente inesperado: {}", ok_tools_save["inspection"]));
+        }
+
+        // 2) Plantilla Presentación Personal (allow_absent_zero = true, con foto obligatoria y cantidades)
+        let pers_tpl_v: Value = client
+            .post(format!("{}/api/checklists/templates", base_http))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({
+                "name": "Presentación Personal V69",
+                "pass_score_pct": 85,
+                "max_photos": 4,
+                "allow_na": false,
+                "track_quantities": true,
+                "allow_assistants": false,
+                "allow_absent_zero": true,
+                "starter_category_name": "Imagen y Uniforme"
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let pers_tpl_id = pers_tpl_v["id"].as_str().ok_or("missing pers_tpl_id")?.to_string();
+        let pers_cat_id = pers_tpl_v["categories"][0]["id"].as_str().ok_or("missing pers_cat_id")?.to_string();
+        let pers_item_v: Value = client
+            .post(format!("{}/api/checklists/categories/{}/items", base_http, pers_cat_id))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({
+                "label": "Uniforme limpio",
+                "points": 100,
+                "expected_quantity": 1,
+                "require_photo": true
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let pers_item_id = pers_item_v["categories"][0]["items"][0]["id"]
+            .as_str()
+            .ok_or("missing pers_item_id")?
+            .to_string();
+
+        let pers_start: Value = client
+            .post(format!("{}/api/checklists/inspections/start", base_http))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({
+                "template_id": pers_tpl_id,
+                "technician_id": lead_id,
+                "base_id": base_id,
+                "inspection_date": "2026-12-28",
+                "is_absent": true
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let pers_insp_id = pers_start["inspection"]["id"].as_str().ok_or("missing pers_insp_id")?.to_string();
+        let pers_ver = pers_start["inspection"]["version"].as_i64().unwrap_or(1);
+
+        // Concluir Presentación Personal como Ausente SIN fotos ni cantidades -> 0% AUSENTE
+        let pers_save_body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{p}\r\n--{b}--\r\n",
+            b = boundary,
+            p = json!({
+                "is_absent": true,
+                "general_notes": "Faltó sin aviso a formación",
+                "answers": [{ "item_id": pers_item_id, "state": "absent" }],
+                "conclude": true,
+                "expected_version": pers_ver
+            })
+        );
+        let pers_saved: Value = client
+            .post(format!("{}/api/checklists/inspections/{}/save", base_http, pers_insp_id))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .header("Content-Type", format!("multipart/form-data; boundary={}", boundary))
+            .body(pers_save_body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if pers_saved["inspection"]["score_pct"].as_f64() != Some(0.0)
+            || pers_saved["inspection"]["result_status"].as_str() != Some("AUSENTE")
+            || pers_saved["inspection"]["is_absent"].as_bool() != Some(true)
+            || pers_saved["answers"][0]["state"].as_str() != Some("absent")
+        {
+            return Err(format!("Presentación ausente inesperada: {}", pers_saved));
+        }
+
+        // 3) Historial, filtro result_status=AUSENTE, KPIs y Ranking (100% + 0% => promedio 50.0%, absent_count=1)
+        let list_all: Value = client
+            .get(format!("{}/api/checklists/inspections", base_http))
+            .header("Cookie", &ck_ger)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if list_all["kpis"]["absent_count"].as_i64() != Some(1)
+            || list_all["kpis"]["avg_score_pct"].as_f64() != Some(50.0)
+            || list_all["ranking"][0]["absent_count"].as_i64() != Some(1)
+            || list_all["ranking"][0]["avg_score_pct"].as_f64() != Some(50.0)
+        {
+            return Err(format!("KPIs o Ranking con AUSENTE incorrectos: {}", list_all));
+        }
+        let list_abs: Value = client
+            .get(format!("{}/api/checklists/inspections?result_status=AUSENTE", base_http))
+            .header("Cookie", &ck_ger)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if list_abs["total_count"].as_i64() != Some(1) {
+            return Err(format!("Filtro result_status=AUSENTE debió traer 1, trajo {}", list_abs["total_count"]));
+        }
+
+        // 4) Excel consolidado e individual válidos
+        let xlsx_cons = client
+            .get(format!("{}/api/checklists/export-excel", base_http))
+            .header("Cookie", &ck_ger)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes()
+            .await
+            .map_err(|e| e.to_string())?;
+        let xlsx_indiv = client
+            .get(format!("{}/api/checklists/inspections/{}/export-excel", base_http, pers_insp_id))
+            .header("Cookie", &ck_ger)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !xlsx_cons.starts_with(b"PK\x03\x04") || !xlsx_indiv.starts_with(b"PK\x03\x04") {
+            return Err("Export Excel consolidado o individual de ausencia inválido".to_string());
+        }
+
+        // 5) Backup & Restore preserva allow_absent_zero, is_absent, attendance_status y absence_note
+        let zip_resp = client
+            .post(format!("{}/api/settings/backup/export", base_http))
+            .header("Cookie", &ck_ger)
+            .header("X-CSRF-Token", &csrf_ger)
+            .json(&json!({
+                "include_users": true,
+                "include_orders": false,
+                "include_checklists": true,
+                "confirm_password": ger_pw
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if zip_resp.status() != StatusCode::OK {
+            return Err(format!("Backup export V69 falló: {}", zip_resp.status()));
+        }
+        let zip_bytes = zip_resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
+
+        srv_handle.abort();
+        app_pool.close().await;
+        admin_pool.close().await;
+
+        let dst_pw = format!("V69DstApp!{}", tag);
+        let (dst_admin, dst_app) = setup_db(dst_db.clone(), dst_pw).await?;
+        let dst_ger_role: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+            .fetch_one(&dst_admin)
+            .await
+            .map_err(|e| e.to_string())?;
+        let dst_ger_pw = "DstV69Ger#2026";
+        let dst_ger_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, email, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('DSTGERAUS', 'Dst V69', 'dstv69@jantrar.test', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password(dst_ger_pw).map_err(|e| e.to_string())?)
+        .bind(dst_ger_role)
+        .fetch_one(&dst_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+        let dst_router = crate::build_app_router(Some(Arc::new(dst_app.clone())), cfg)
+            .map_err(|e| e.to_string())?;
+        let dst_listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let dst_addr = dst_listener.local_addr().map_err(|e| e.to_string())?;
+        let dst_srv = tokio::spawn(async move {
+            let _ = axum::serve(dst_listener, dst_router.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+        let (tok_dst, _) = create_user_session(&dst_app, dst_ger_id, None).await.map_err(|e| e.to_string())?;
+        let (ck_dst, csrf_dst) = auth_hdrs(&tok_dst);
+        let (ct, body) = build_multipart_backup(
+            &zip_bytes,
+            &[
+                ("restore_config", "true"),
+                ("restore_users", "true"),
+                ("restore_orders", "false"),
+                ("restore_checklists", "true"),
+                ("replace_existing_checklists", "true"),
+                ("confirm_password", dst_ger_pw),
+            ],
+        );
+        let restore_resp = client
+            .post(format!("http://{}/api/settings/backup/restore", dst_addr))
+            .header("Cookie", &ck_dst)
+            .header("X-CSRF-Token", &csrf_dst)
+            .header("Content-Type", ct)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if restore_resp.status() != StatusCode::OK {
+            let st = restore_resp.status();
+            let txt = restore_resp.text().await.unwrap_or_default();
+            return Err(format!("Backup restore V69 falló: {} {}", st, txt));
+        }
+
+        let restored_pers: (bool, bool, String, f64) = sqlx::query_as(
+            "SELECT ct.allow_absent_zero, ci.is_absent, ci.result_status, ci.score_pct::DOUBLE PRECISION FROM checklist_inspections ci JOIN checklist_templates ct ON ct.id = ci.template_id WHERE ci.id = $1::uuid",
+        )
+        .bind(&pers_insp_id)
+        .fetch_one(&dst_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+        if restored_pers != (true, true, "AUSENTE".to_string(), 0.0) {
+            return Err(format!("Inspección ausente restaurada incorrectamente: {:?}", restored_pers));
+        }
+        let restored_asst: (String, Option<String>) = sqlx::query_as(
+            "SELECT attendance_status, absence_note FROM checklist_inspection_assistants WHERE inspection_id = $1::uuid AND technician_id = $2",
+        )
+        .bind(&tools_insp_id)
+        .bind(aux_absent_id)
+        .fetch_one(&dst_admin)
+        .await
+        .map_err(|e| e.to_string())?;
+        if restored_asst != ("AUSENTE".to_string(), Some("Incapacidad".to_string())) {
+            return Err(format!("Auxiliar ausente restaurado incorrectamente: {:?}", restored_asst));
+        }
+
+        dst_srv.abort();
+        dst_app.close().await;
+        dst_admin.close().await;
+        Ok(())
+    }
+    .await;
+
+    for dbn in [&src_db, &dst_db] {
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", dbn))
+            .execute(&pool)
+            .await;
+    }
+    role_guard.restore().await;
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn checklist_v70_reopen_notifications_and_direct_reopen_e2e() {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .with_test_writer()
+        .try_init();
+    let pool = connect_test_pool().await;
+    let role_guard = IsolatedPgRoleGuard::acquire(&pool, &["jantrar_app", "jantrar_migrator"]).await;
+    let tag = alpha_tag();
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL requerida");
+    let iso_db = format!("ordexa_v70_notif_{}", tag.to_lowercase());
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", iso_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD aislada v70");
+
+    let res: Result<(), String> = async {
+        let mut adm_u = url::Url::parse(&base_url).map_err(|e| e.to_string())?;
+        adm_u.set_path(&format!("/{}", iso_db));
+        let mut app_u = adm_u.clone();
+        let admin_pool = create_pool(adm_u.as_str()).await.map_err(|e| e.to_string())?;
+        run_migrations(&admin_pool).await.map_err(|e| e.to_string())?;
+        sqlx::raw_sql(include_str!("../scripts/harden_pg_roles_and_audit.sql"))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let app_pw = format!("V70App!{}", tag);
+        sqlx::raw_sql(&format!("ALTER ROLE jantrar_app WITH PASSWORD '{}';", app_pw.replace('\'', "''")))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = app_u.set_username("jantrar_app");
+        let _ = app_u.set_password(Some(&app_pw));
+        let app_pool = create_pool(app_u.as_str()).await.map_err(|e| e.to_string())?;
+
+        let mut cfg = Config::from_env();
+        cfg.cookie_secure = false;
+        let router = crate::build_app_router(Some(Arc::new(app_pool.clone())), cfg)
+            .map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+
+        let client = reqwest::Client::new();
+        let base_http = format!("http://{}", addr);
+        let auth_hdrs = |tok: &str| -> (String, String) {
+            let csrf = derive_csrf_token(tok);
+            (
+                format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok, CSRF_COOKIE_NAME, csrf),
+                csrf,
+            )
+        };
+        let expect_ok = |lbl: &str, r: reqwest::Response| {
+            let lbl = lbl.to_string();
+            async move {
+                let st = r.status();
+                let bytes = r.bytes().await.map_err(|e| e.to_string())?;
+                if !st.is_success() {
+                    return Err(format!("{} falló con {} body={}", lbl, st, String::from_utf8_lossy(&bytes)));
+                }
+                Ok::<Vec<u8>, String>(bytes.to_vec())
+            }
+        };
+
+        let base_a: Uuid = sqlx::query_scalar("INSERT INTO bases (code, name, is_active) VALUES ('BVA', 'Base V70 A', TRUE) RETURNING id")
+            .fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let base_b: Uuid = sqlx::query_scalar("INSERT INTO bases (code, name, is_active) VALUES ('BVB', 'Base V70 B', TRUE) RETURNING id")
+            .fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let tech_a: Uuid = sqlx::query_scalar("INSERT INTO technicians (code, full_name, base_id, crew_role, is_active) VALUES ('0501199500010', 'Tecnico Base A', $1, 'LIDER', TRUE) RETURNING id")
+            .bind(base_a).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+
+        let ger_role: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+            .fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let ger_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('GERSEVEN', 'Gerente V70', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        ).bind(hash_password("GerV70#2026").map_err(|e| e.to_string())?).bind(ger_role).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+
+        let sup_role: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('V70_SUP', 'Supervisor V70', 50, TRUE, '{\"can_view_orders\":false,\"can_view_checklists\":true,\"can_apply_checklists\":true,\"can_approve_checklist_reopen\":false}') RETURNING id",
+        ).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let sup_a_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, base_id, all_bases, all_systems, is_active, must_change_password) VALUES ('SUPASEVEN', 'Supervisor A', $1, $2, $3, FALSE, TRUE, TRUE, FALSE) RETURNING id",
+        ).bind(hash_password("SupV70#2026").map_err(|e| e.to_string())?).bind(sup_role).bind(base_a).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let sup_other_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, base_id, all_bases, all_systems, is_active, must_change_password) VALUES ('SUPBSEVEN', 'Supervisor Otro', $1, $2, $3, FALSE, TRUE, TRUE, FALSE) RETURNING id",
+        ).bind(hash_password("SupV70#2026").map_err(|e| e.to_string())?).bind(sup_role).bind(base_a).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+
+        let chk_apr_role: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('V70_CHKAPR', 'Jefe Checklists Solo', 80, TRUE, '{\"can_view_orders\":false,\"can_view_import\":false,\"can_move_out_of_ense\":false,\"can_view_checklists\":true,\"can_apply_checklists\":true,\"can_manage_checklist_templates\":true,\"can_approve_checklist_reopen\":true}') RETURNING id",
+        ).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let chk_apr_a_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, base_id, all_bases, all_systems, is_active, must_change_password) VALUES ('CHKAPRA', 'Aprobador Base A', $1, $2, $3, FALSE, TRUE, TRUE, FALSE) RETURNING id",
+        ).bind(hash_password("AprV70#2026").map_err(|e| e.to_string())?).bind(chk_apr_role).bind(base_a).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let chk_apr_b_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, base_id, all_bases, all_systems, is_active, must_change_password) VALUES ('CHKAPRB', 'Aprobador Base B', $1, $2, $3, FALSE, TRUE, TRUE, FALSE) RETURNING id",
+        ).bind(hash_password("AprV70#2026").map_err(|e| e.to_string())?).bind(chk_apr_role).bind(base_b).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+
+        let no_access_role: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('V70_NONE', 'Sin Modulos', 2, TRUE, '{\"can_view_orders\":false,\"can_view_import\":false,\"can_move_out_of_ense\":false,\"can_view_checklists\":false}') RETURNING id",
+        ).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+        let no_access_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('NOACCESS', 'Sin Acceso', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        ).bind(hash_password("NoAccV70#2026").map_err(|e| e.to_string())?).bind(no_access_role).fetch_one(&admin_pool).await.map_err(|e| e.to_string())?;
+
+        for (uid, bid) in [(sup_a_uid, base_a), (sup_other_uid, base_a), (chk_apr_a_uid, base_a), (chk_apr_b_uid, base_b)] {
+            sqlx::query("INSERT INTO user_bases (user_id, base_id) VALUES ($1, $2)")
+                .bind(uid).bind(bid).execute(&admin_pool).await.map_err(|e| e.to_string())?;
+        }
+
+        let (tok_ger, _) = create_user_session(&app_pool, ger_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_sup_a, _) = create_user_session(&app_pool, sup_a_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_sup_other, _) = create_user_session(&app_pool, sup_other_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_apr_a, _) = create_user_session(&app_pool, chk_apr_a_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_apr_b, _) = create_user_session(&app_pool, chk_apr_b_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_none, _) = create_user_session(&app_pool, no_access_uid, None).await.map_err(|e| e.to_string())?;
+
+        let (ck_ger, csrf_ger) = auth_hdrs(&tok_ger);
+        let (ck_sup_a, csrf_sup_a) = auth_hdrs(&tok_sup_a);
+        let (ck_sup_other, csrf_sup_other) = auth_hdrs(&tok_sup_other);
+        let (ck_apr_a, csrf_apr_a) = auth_hdrs(&tok_apr_a);
+        let (ck_apr_b, _) = auth_hdrs(&tok_apr_b);
+        let (ck_none, _) = auth_hdrs(&tok_none);
+
+        // Usuario sin permisos de órdenes ni checklists -> 403 en mct-alerts
+        let alerts_none = client.get(format!("{}/api/orders/mct-alerts", base_http)).header("Cookie", &ck_none).send().await.map_err(|e| e.to_string())?;
+        if alerts_none.status() != StatusCode::FORBIDDEN {
+            return Err(format!("Sin permisos de órdenes ni checklists debió dar 403 en mct-alerts, dio {}", alerts_none.status()));
+        }
+
+        // Crear plantilla y finalizar inspección con Supervisor A
+        let tpl_bytes = expect_ok(
+            "POST template v70",
+            client.post(format!("{}/api/checklists/templates", base_http)).header("Cookie", &ck_ger).header("X-CSRF-Token", &csrf_ger)
+                .json(&json!({ "name": "Plantilla V70 Notif", "pass_score_pct": 85, "max_photos": 4, "starter_category_name": "General" }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        let tpl_v: Value = serde_json::from_slice(&tpl_bytes).map_err(|e| e.to_string())?;
+        let tpl_id = tpl_v["id"].as_str().ok_or("missing tpl_id")?;
+        let cat_id = tpl_v["categories"][0]["id"].as_str().ok_or("missing cat_id")?;
+        let item_bytes = expect_ok(
+            "POST item v70",
+            client.post(format!("{}/api/checklists/categories/{}/items", base_http, cat_id)).header("Cookie", &ck_ger).header("X-CSRF-Token", &csrf_ger)
+                .json(&json!({ "label": "Uniforme", "points": 100 }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        let item_v: Value = serde_json::from_slice(&item_bytes).map_err(|e| e.to_string())?;
+        let item_id = item_v["categories"][0]["items"][0]["id"].as_str().ok_or("missing item_id")?;
+
+        let start_bytes = expect_ok(
+            "POST start v70",
+            client.post(format!("{}/api/checklists/inspections/start", base_http)).header("Cookie", &ck_sup_a).header("X-CSRF-Token", &csrf_sup_a)
+                .json(&json!({ "template_id": tpl_id, "technician_id": tech_a, "base_id": base_a, "inspection_date": "2026-12-28" }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        let start_v: Value = serde_json::from_slice(&start_bytes).map_err(|e| e.to_string())?;
+        let insp_id = start_v["inspection"]["id"].as_str().ok_or("missing insp_id")?.to_string();
+        let mut ver = start_v["inspection"]["version"].as_i64().unwrap_or(1);
+
+        let save_conc = |ck: &str, csrf: &str, exp_v: i64| {
+            let client = client.clone();
+            let url = format!("{}/api/checklists/inspections/{}/save", base_http, insp_id);
+            let ck = ck.to_string();
+            let csrf = csrf.to_string();
+            let body_json = json!({ "answers": [{ "item_id": item_id, "state": "pass" }], "conclude": true, "expected_version": exp_v }).to_string();
+            async move {
+                let boundary = "----V70SaveBoundary";
+                let body = format!("--{b}\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{p}\r\n--{b}--\r\n", b = boundary, p = body_json);
+                let resp = client.post(url).header("Cookie", ck).header("X-CSRF-Token", csrf)
+                    .header("Content-Type", format!("multipart/form-data; boundary={}", boundary))
+                    .body(body).send().await.map_err(|e| e.to_string())?;
+                let bytes = expect_ok("save conclude v70", resp).await?;
+                let v: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                Ok::<i64, String>(v["inspection"]["version"].as_i64().unwrap_or(exp_v + 1))
+            }
+        };
+        ver = save_conc(&ck_sup_a, &csrf_sup_a, ver).await?;
+
+        // 1) Quien tiene permiso directo (can_approve_checklist_reopen) NO puede enviarse solicitud, solo reabrir directo
+        let self_req = client.post(format!("{}/api/checklists/inspections/{}/request-reopen", base_http, insp_id))
+            .header("Cookie", &ck_apr_a).header("X-CSRF-Token", &csrf_apr_a)
+            .json(&json!({ "reason": "Intento auto solicitud", "expected_version": ver }))
+            .send().await.map_err(|e| e.to_string())?;
+        if self_req.status() != StatusCode::BAD_REQUEST {
+            return Err(format!("Usuario con reapertura directa debió dar 400 al auto-solicitar, dio {}", self_req.status()));
+        }
+
+        // Reapertura directa en 1 paso por aprobador autorizado
+        let direct_bytes = expect_ok(
+            "POST review-reopen directo v70",
+            client.post(format!("{}/api/checklists/inspections/{}/review-reopen", base_http, insp_id))
+                .header("Cookie", &ck_apr_a).header("X-CSRF-Token", &csrf_apr_a)
+                .json(&json!({ "decision": "APPROVE", "note": "Reapertura directa Gerencia/Jefatura", "expected_version": ver }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        let direct_v: Value = serde_json::from_slice(&direct_bytes).map_err(|e| e.to_string())?;
+        if direct_v["inspection"]["workflow_status"].as_str() != Some("REABIERTA") {
+            return Err("Reapertura directa no dejó REABIERTA".to_string());
+        }
+        ver = direct_v["inspection"]["version"].as_i64().unwrap_or(ver + 1);
+
+        // Re-concluir para probar flujo de solicitud + notificaciones por nivel
+        ver = save_conc(&ck_sup_a, &csrf_sup_a, ver).await?;
+        let req_bytes = expect_ok(
+            "POST request-reopen Supervisor A",
+            client.post(format!("{}/api/checklists/inspections/{}/request-reopen", base_http, insp_id))
+                .header("Cookie", &ck_sup_a).header("X-CSRF-Token", &csrf_sup_a)
+                .json(&json!({ "reason": "Faltó fotografía de credencial", "expected_version": ver }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        ver = serde_json::from_slice::<Value>(&req_bytes).map_err(|e| e.to_string())?["inspection"]["version"].as_i64().unwrap_or(ver + 1);
+
+        let fetch_alerts = |ck: &str| {
+            let client = client.clone();
+            let url = format!("{}/api/orders/mct-alerts", base_http);
+            let ck = ck.to_string();
+            async move {
+                let bytes = expect_ok("GET mct-alerts v70", client.get(url).header("Cookie", ck).send().await.map_err(|e| e.to_string())?).await?;
+                serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string())
+            }
+        };
+
+        // 2) Otro supervisor sin permiso de reapertura -> 0 notificaciones
+        let a_sup_other = fetch_alerts(&ck_sup_other).await?;
+        if a_sup_other["pending_checklist_reopen_count"].as_i64() != Some(0) {
+            return Err(format!("Supervisor sin permiso debió ver 0 reaperturas pendientes: {}", a_sup_other));
+        }
+        // Aprobador de OTRA base -> 0 notificaciones (aislamiento por base)
+        let a_apr_b = fetch_alerts(&ck_apr_b).await?;
+        if a_apr_b["pending_checklist_reopen_count"].as_i64() != Some(0) {
+            return Err(format!("Aprobador de Base B no debió ver solicitud de Base A: {}", a_apr_b));
+        }
+        // Aprobador SOLO Checklists (sin permisos de órdenes) de Base A -> 200 OK y 1 notificación
+        let a_apr_a = fetch_alerts(&ck_apr_a).await?;
+        if a_apr_a["pending_checklist_reopen_count"].as_i64() != Some(1)
+            || a_apr_a["critical_sla_count"].as_i64() != Some(0)
+            || a_apr_a["pending_checklist_reopen_requests"][0]["id"].as_str() != Some(insp_id.as_str())
+        {
+            return Err(format!("Aprobador Checklists Base A debió recibir 1 alerta sin órdenes: {}", a_apr_a));
+        }
+        // Gerencia global -> 1 notificación
+        let a_ger = fetch_alerts(&ck_ger).await?;
+        if a_ger["pending_checklist_reopen_count"].as_i64() != Some(1) {
+            return Err(format!("Gerencia debió recibir 1 notificación pendiente: {}", a_ger));
+        }
+
+        // 3) Gerencia aprueba -> baja a 0 para aprobadores y aparece resolución sin leer al solicitante
+        let rev_bytes = expect_ok(
+            "POST approve v70",
+            client.post(format!("{}/api/checklists/inspections/{}/review-reopen", base_http, insp_id))
+                .header("Cookie", &ck_ger).header("X-CSRF-Token", &csrf_ger)
+                .json(&json!({ "decision": "APPROVE", "note": "Autorizada para adjuntar foto", "expected_version": ver }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        ver = serde_json::from_slice::<Value>(&rev_bytes).map_err(|e| e.to_string())?["inspection"]["version"].as_i64().unwrap_or(ver + 1);
+
+        let a_apr_after = fetch_alerts(&ck_apr_a).await?;
+        if a_apr_after["pending_checklist_reopen_count"].as_i64() != Some(0) {
+            return Err("Tras aprobar debe bajar a 0 pendientes para aprobadores".to_string());
+        }
+        let a_sup_a = fetch_alerts(&ck_sup_a).await?;
+        if a_sup_a["unseen_checklist_reopen_decisions_count"].as_i64() != Some(1)
+            || a_sup_a["my_checklist_reopen_decisions"][0]["reopen_request_status"].as_str() != Some("APROBADA")
+        {
+            return Err(format!("Solicitante debió ver 1 resolución APROBADA sin leer: {}", a_sup_a));
+        }
+
+        // Otro supervisor no puede marcar como leída la resolución ajena
+        let ack_other_bytes = expect_ok(
+            "POST reopen-acknowledge otro usuario",
+            client.post(format!("{}/api/checklists/inspections/reopen-acknowledge", base_http))
+                .header("Cookie", &ck_sup_other).header("X-CSRF-Token", &csrf_sup_other)
+                .json(&json!({ "request_ids": [&insp_id] }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        let ack_other_v: Value = serde_json::from_slice(&ack_other_bytes).map_err(|e| e.to_string())?;
+        if ack_other_v["updated_count"].as_i64() != Some(0) {
+            return Err("Otro usuario no debió poder confirmar notificación ajena".to_string());
+        }
+
+        // Solicitante confirma lectura -> unseen baja a 0
+        let ack_ok_bytes = expect_ok(
+            "POST reopen-acknowledge solicitante",
+            client.post(format!("{}/api/checklists/inspections/reopen-acknowledge", base_http))
+                .header("Cookie", &ck_sup_a).header("X-CSRF-Token", &csrf_sup_a)
+                .json(&json!({ "request_ids": [&insp_id] }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        let ack_ok_v: Value = serde_json::from_slice(&ack_ok_bytes).map_err(|e| e.to_string())?;
+        if ack_ok_v["updated_count"].as_i64() != Some(1) {
+            return Err("Solicitante debió marcar 1 notificación como vista".to_string());
+        }
+        let a_sup_a_after = fetch_alerts(&ck_sup_a).await?;
+        if a_sup_a_after["unseen_checklist_reopen_decisions_count"].as_i64() != Some(0) {
+            return Err("Tras acknowledge debe quedar en 0 unseen".to_string());
+        }
+
+        // 4) Si luego Gerencia vuelve a reabrir DIRECTO tras re-concluir, NO debe generar notificación al solicitante previo
+        ver = save_conc(&ck_sup_a, &csrf_sup_a, ver).await?;
+        let direct2_bytes = expect_ok(
+            "POST second direct reopen",
+            client.post(format!("{}/api/checklists/inspections/{}/review-reopen", base_http, insp_id))
+                .header("Cookie", &ck_ger).header("X-CSRF-Token", &csrf_ger)
+                .json(&json!({ "decision": "APPROVE", "note": "Ajuste directo posterior", "expected_version": ver }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        ver = serde_json::from_slice::<Value>(&direct2_bytes).map_err(|e| e.to_string())?["inspection"]["version"].as_i64().unwrap_or(ver + 1);
+        let a_sup_a_direct2 = fetch_alerts(&ck_sup_a).await?;
+        if a_sup_a_direct2["unseen_checklist_reopen_decisions_count"].as_i64() != Some(0) {
+            return Err("Reapertura directa posterior no debe notificar al solicitante previo".to_string());
+        }
+
+        // 5) Re-concluir, solicitar de nuevo y rechazar -> notifica RECHAZADA al solicitante
+        ver = save_conc(&ck_sup_a, &csrf_sup_a, ver).await?;
+        let req2_bytes = expect_ok(
+            "POST request-reopen 2",
+            client.post(format!("{}/api/checklists/inspections/{}/request-reopen", base_http, insp_id))
+                .header("Cookie", &ck_sup_a).header("X-CSRF-Token", &csrf_sup_a)
+                .json(&json!({ "reason": "Segunda solicitud para probar rechazo", "expected_version": ver }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        ver = serde_json::from_slice::<Value>(&req2_bytes).map_err(|e| e.to_string())?["inspection"]["version"].as_i64().unwrap_or(ver + 1);
+        expect_ok(
+            "POST reject v70",
+            client.post(format!("{}/api/checklists/inspections/{}/review-reopen", base_http, insp_id))
+                .header("Cookie", &ck_apr_a).header("X-CSRF-Token", &csrf_apr_a)
+                .json(&json!({ "decision": "REJECT", "note": "Evidencia previa suficiente", "expected_version": ver }))
+                .send().await.map_err(|e| e.to_string())?,
+        ).await?;
+        let a_sup_a_rej = fetch_alerts(&ck_sup_a).await?;
+        if a_sup_a_rej["unseen_checklist_reopen_decisions_count"].as_i64() != Some(1)
+            || a_sup_a_rej["my_checklist_reopen_decisions"][0]["reopen_request_status"].as_str() != Some("RECHAZADA")
+        {
+            return Err(format!("Solicitante debió ver resolución RECHAZADA: {}", a_sup_a_rej));
+        }
+
+        srv_handle.abort();
+        app_pool.close().await;
+        admin_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", iso_db))
+        .execute(&pool)
+        .await;
+    role_guard.restore().await;
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn field_visibility_plan_name_query_search_and_excel_e2e() {
+    use calamine::{open_workbook_from_rs, Data, Reader, Xlsx};
+    use std::io::Cursor;
+
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("warn")
+        .with_test_writer()
+        .try_init();
+    let pool = connect_test_pool().await;
+    let role_guard = IsolatedPgRoleGuard::acquire(&pool, &["jantrar_app", "jantrar_migrator"]).await;
+    let tag = alpha_tag();
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL requerida");
+    let iso_db = format!("ordexa_fv_plan_{}", tag.to_lowercase());
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", iso_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD aislada fv_plan");
+
+    let res: Result<(), String> = async {
+        let mut adm_u = url::Url::parse(&base_url).map_err(|e| e.to_string())?;
+        adm_u.set_path(&format!("/{}", iso_db));
+        let mut app_u = adm_u.clone();
+        let admin_pool = create_pool(adm_u.as_str()).await.map_err(|e| e.to_string())?;
+        run_migrations(&admin_pool).await.map_err(|e| e.to_string())?;
+        sqlx::raw_sql(include_str!("../scripts/harden_pg_roles_and_audit.sql"))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let app_pw = format!("FvPlan!{}", tag);
+        sqlx::raw_sql(&format!("ALTER ROLE jantrar_app WITH PASSWORD '{}';", app_pw.replace('\'', "''")))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = app_u.set_username("jantrar_app");
+        let _ = app_u.set_password(Some(&app_pw));
+        let app_pool = create_pool(app_u.as_str()).await.map_err(|e| e.to_string())?;
+
+        let mut cfg = Config::from_env();
+        cfg.cookie_secure = false;
+        let router = crate::build_app_router(Some(Arc::new(app_pool.clone())), cfg)
+            .map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ('Contratista Fibra S.A.', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let base_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ('FVBS', 'Base Campo FV', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let tech_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active) VALUES ('0501199200077', 'Técnico Plan Campo', $1, $2, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(base_id)
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, plan_name,
+                source_system, base_id, scheduled_technician_id, order_date, scheduled_date,
+                is_excluded_from_ense, resolved_tab
+            )
+            VALUES
+                ('100001', '000000101', 'Cliente Fibra', 'INSTALACION', '  Fibra Hogar 150M  ', 'JIREH_SPS', $1, $2, CURRENT_DATE, CURRENT_DATE, FALSE, 'ABIERTA'),
+                ('100002', '000000102', 'Cliente Formula', 'REPARACION', '=CMD|''/C calc''!A0', 'JIREH_SPS', $1, $2, CURRENT_DATE, CURRENT_DATE, FALSE, 'ABIERTA')
+            "#,
+        )
+        .bind(base_id)
+        .bind(tech_id)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let ger_role: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+            .fetch_one(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('FVPLANUSR', 'Usuario FV Plan', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("FvPlan#2026").map_err(|e| e.to_string())?)
+        .bind(ger_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let (tok, _) = create_user_session(&app_pool, uid, None).await.map_err(|e| e.to_string())?;
+        let csrf = derive_csrf_token(&tok);
+        let cookie = format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok, CSRF_COOKIE_NAME, csrf);
+
+        let client = reqwest::Client::new();
+        let base_http = format!("http://{}", addr);
+
+        // 1) JSON endpoint devuelve plan_name normalizado
+        let list_res = client
+            .get(format!("{}/api/orders/field-visibility", base_http))
+            .header("Cookie", &cookie)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if list_res.status() != StatusCode::OK {
+            return Err(format!("GET field-visibility falló con {}", list_res.status()));
+        }
+        let body: Value = list_res.json().await.map_err(|e| e.to_string())?;
+        let orders = body["orders"].as_array().ok_or("orders debe ser array")?;
+        if orders.len() != 2 {
+            return Err(format!("Se esperaban 2 OTs en visibilidad, got {}", orders.len()));
+        }
+        if orders[0]["plan_name"].as_str() != Some("Fibra Hogar 150M") {
+            return Err(format!("plan_name no fue recortado/devuelto: {:?}", orders[0]["plan_name"]));
+        }
+
+        // 2) Búsqueda ILIKE por plan_name encuentra únicamente la OT del plan buscado
+        let search_res = client
+            .get(format!("{}/api/orders/field-visibility?search=150M", base_http))
+            .header("Cookie", &cookie)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if search_res.status() != StatusCode::OK {
+            return Err(format!("search field-visibility falló con {}", search_res.status()));
+        }
+        let search_body: Value = search_res.json().await.map_err(|e| e.to_string())?;
+        let filtered = search_body["orders"].as_array().ok_or("search orders array")?;
+        if filtered.len() != 1 || filtered[0]["customer_code"].as_str() != Some("100001") {
+            return Err(format!("Búsqueda por plan_name debió devolver solo 100001: {:?}", filtered));
+        }
+
+        // 3) Exportación Excel incluye columna Plan / Paquete y sanitiza fórmulas
+        let xlsx_res = client
+            .get(format!("{}/api/orders/field-visibility/export-excel", base_http))
+            .header("Cookie", &cookie)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if xlsx_res.status() != StatusCode::OK {
+            return Err(format!("export-excel falló con {}", xlsx_res.status()));
+        }
+        let xlsx_bytes = xlsx_res.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let mut book: Xlsx<_> = open_workbook_from_rs(Cursor::new(xlsx_bytes))
+            .map_err(|e| format!("Xlsx inválido: {e}"))?;
+        let range = book
+            .worksheet_range("Asignaciones en Campo")
+            .map_err(|e| format!("Falta hoja Asignaciones en Campo: {e}"))?;
+        if range.get_value((3, 13)) != Some(&Data::String("Plan / Paquete".to_string())) {
+            return Err(format!("Encabezado col 13 inesperado: {:?}", range.get_value((3, 13))));
+        }
+        if range.get_value((4, 13)) != Some(&Data::String("Fibra Hogar 150M".to_string())) {
+            return Err(format!("Valor plan fila 4 inesperado: {:?}", range.get_value((4, 13))));
+        }
+        match range.get_value((5, 13)) {
+            Some(Data::String(s)) if s.starts_with("'=") => {}
+            other => return Err(format!("Plan fórmula no sanitizado en fila 5 col 13: {:?}", other)),
+        }
+
+        srv_handle.abort();
+        app_pool.close().await;
+        admin_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", iso_db))
+        .execute(&pool)
+        .await;
     role_guard.restore().await;
     if let Err(e) = res {
         panic!("{}", e);

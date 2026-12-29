@@ -477,145 +477,168 @@
           {/if}
         </div>
 
-        <!-- CAMPANA PREVENTIVA MCT (REPROGRAMACIONES + SOLICITUDES FUERA ENSE + RESUMEN SLA) -->
-        {#if appSession.canViewOrders || appSession.canMoveOutOfEnse || appSession.canViewImport}
+        <!-- CAMPANA DE ALERTAS Y NOTIFICACIONES POR NIVEL -->
+        {#if appSession.canAccessNotificationCenter}
         <div class="relative" bind:this={alertsBellRef}>
           <button
             type="button"
-            onclick={() => { appSession.closeMobileSidebar(); appSession.isAlertsBellOpen = !appSession.isAlertsBellOpen; if (appSession.isAlertsBellOpen) void alertsStore.loadMctAlerts(); }}
-            class={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-full text-xs font-medium border border-transparent transition-colors cursor-pointer whitespace-nowrap ${
-              alertsStore.totalBellAlertsCount > 0
-                ? (alertsStore.pendingOutsideEnseCount > 0 || alertsStore.unseenOutsideDecisionsCount > 0) && alertsStore.activeReprogrammedAlertsCount === 0
-                  ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
-                  : 'bg-purple-500/15 text-purple-300 hover:bg-purple-500/25'
-                : appSession.isDarkMode
-                  ? 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+            onclick={() => { appSession.closeMobileSidebar(); appSession.isAlertsBellOpen = !appSession.isAlertsBellOpen; if (appSession.isAlertsBellOpen) void alertsStore.loadMctAlerts({ suppressToasts: true }); }}
+            class={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              appSession.isDarkMode
+                ? alertsStore.totalBellAlertsCount > 0
+                  ? 'border-slate-700/80 bg-white/[0.08] text-slate-100 hover:bg-white/[0.12]'
+                  : 'border-transparent bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]'
+                : alertsStore.totalBellAlertsCount > 0
+                  ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200/80'
+                  : 'border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200/80'
             }`}
-            title="Alertas preventivas de reprogramaciones MCT y solicitudes Fuera de Área"
-            aria-label="Alertas preventivas MCT"
+            title={appSession.canViewOrders || appSession.canMoveOutOfEnse ? 'Notificaciones y alertas pendientes' : 'Notificaciones de reapertura de Checklists'}
+            aria-label="Centro de notificaciones"
           >
-            <svg class={`w-3.5 h-3.5 ${alertsStore.totalBellAlertsCount > 0 ? 'text-purple-400' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg class={`w-3.5 h-3.5 ${alertsStore.totalBellAlertsCount > 0 ? (appSession.isDarkMode ? 'text-slate-200' : 'text-slate-700') : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
             </svg>
-            <span class="hidden sm:inline text-xs font-medium">Alertas MCT</span>
+            <span class="hidden sm:inline text-xs font-medium">
+              {appSession.canViewOrders || appSession.canMoveOutOfEnse || appSession.canViewImport ? 'Alertas' : 'Notificaciones'}
+            </span>
             {#if alertsStore.totalBellAlertsCount > 0}
-              <span class={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums leading-none ${
-                alertsStore.pendingOutsideEnseCount > 0 || alertsStore.unseenOutsideDecisionsCount > 0 ? 'bg-amber-500 text-slate-950 animate-pulse' : 'bg-purple-500 text-white'
+              <span class={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums leading-none ${
+                alertsStore.pendingOutsideEnseCount > 0 || alertsStore.unseenOutsideDecisionsCount > 0 || alertsStore.pendingChecklistReopenCount > 0 || alertsStore.unseenChecklistReopenDecisionsCount > 0
+                  ? 'bg-amber-400/90 text-slate-950'
+                  : appSession.isDarkMode
+                    ? 'bg-slate-600 text-white'
+                    : 'bg-slate-700 text-white'
               }`}>
                 {alertsStore.totalBellAlertsCount}
               </span>
-            {:else if (alertsStore.mctAlerts?.critical_sla_count ?? 0) > 0}
-              <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" title="Resumen SLA disponible"></span>
+            {:else if appSession.canViewOrders && (alertsStore.mctAlerts?.critical_sla_count ?? 0) > 0}
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-400/80" title="Resumen SLA disponible"></span>
             {/if}
           </button>
 
           {#if appSession.isAlertsBellOpen}
-            <div class={`fixed sm:absolute right-2 sm:right-0 top-14 sm:top-auto sm:mt-1.5 w-[calc(100vw-1rem)] sm:w-[410px] rounded-lg border shadow-lg z-50 overflow-hidden ${
-              appSession.isDarkMode ? 'bg-[#0b1222] border-slate-700 text-slate-100 shadow-black/50' : 'bg-white border-slate-300 text-slate-800 shadow-slate-900/10'
+            <div class={`fixed sm:absolute right-2 sm:right-0 top-14 sm:top-auto sm:mt-2 w-[calc(100vw-1rem)] sm:w-[436px] rounded-xl border shadow-2xl z-50 overflow-hidden ${
+              appSession.isDarkMode ? 'bg-[#0e1526] border-slate-800/90 text-slate-100 shadow-black/60' : 'bg-white border-slate-200 text-slate-800 shadow-slate-900/12'
             }`}>
               <!-- Cabecera Popover -->
-              <div class={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
-                appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
+              <div class={`px-4 py-3.5 border-b flex items-center justify-between gap-3 ${
+                appSession.isDarkMode ? 'bg-[#0b1120] border-slate-800/80' : 'bg-slate-50/80 border-slate-200/80'
               }`}>
-                <div>
-                  <div class="text-xs font-semibold flex items-center gap-1.5">
-                    <span class="w-2 h-2 rounded-full bg-purple-400"></span>
-                    <span>Centro de notificaciones MCT</span>
+                <div class="min-w-0">
+                  <div class="text-[13px] font-semibold tracking-tight">
+                    Notificaciones
                   </div>
-                  <div class="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-                    Preventiva mañana desde {catalogsStore.slaSettings.reprogram_alert_time || '14:30'} · cada {catalogsStore.slaSettings.reprogram_reminder_minutes || 40} min
-                  </div>
+                  {#if appSession.canViewOrders}
+                    <div class="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                      Preventivas desde {catalogsStore.slaSettings.reprogram_alert_time || '14:30'} · cada {catalogsStore.slaSettings.reprogram_reminder_minutes || 40} min
+                    </div>
+                  {:else}
+                    <div class="text-[11px] text-slate-400 mt-0.5">
+                      Avisos y autorizaciones según tu nivel
+                    </div>
+                  {/if}
                 </div>
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onclick={alertsStore.toggleAlertsSoundMute}
-                    class={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
-                      alertsStore.isAlertsSoundMuted || !catalogsStore.slaSettings.reprogram_sound_enabled
-                        ? appSession.isDarkMode
-                          ? 'border-slate-700 bg-slate-800/70 text-slate-400'
-                          : 'border-slate-300 bg-slate-100 text-slate-600'
-                        : 'border-sky-500/40 bg-sky-500/15 text-sky-400'
+                    class={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                      appSession.isDarkMode
+                        ? 'border-slate-700/80 bg-white/[0.04] hover:bg-white/[0.08] text-slate-300'
+                        : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-600'
                     }`}
                     title={alertsStore.isAlertsSoundMuted ? 'Activar sonido del timbre' : 'Silenciar timbre temporalmente'}
                   >
-                    {alertsStore.isAlertsSoundMuted || !catalogsStore.slaSettings.reprogram_sound_enabled ? 'Silenciado' : 'Sonido ON'}
+                    <span class={`w-1.5 h-1.5 rounded-full ${
+                      alertsStore.isAlertsSoundMuted || !catalogsStore.slaSettings.reprogram_sound_enabled
+                        ? 'bg-slate-500'
+                        : 'bg-emerald-400'
+                    }`}></span>
+                    <span>{alertsStore.isAlertsSoundMuted || !catalogsStore.slaSettings.reprogram_sound_enabled ? 'Silenciado' : 'Sonido'}</span>
                   </button>
                   <button
                     type="button"
                     onclick={() => void alertsStore.loadMctAlerts()}
-                    class={`p-2 sm:p-1.5 rounded-md border transition-colors cursor-pointer ${
+                    class={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
                       appSession.isDarkMode
-                        ? 'border-slate-700 hover:bg-slate-800 text-slate-400 hover:text-white'
-                        : 'border-slate-300 hover:bg-slate-100 text-slate-600 hover:text-slate-900'
+                        ? 'border-slate-700/80 bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-slate-100'
+                        : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-900'
                     }`}
-                    title="Actualizar alertas"
+                    title="Actualizar"
                   >
-                    <svg class={`w-3.5 h-3.5 ${alertsStore.mctAlertsLoading ? 'animate-spin text-sky-400' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class={`w-3.5 h-3.5 ${alertsStore.mctAlertsLoading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
                     </svg>
                   </button>
                 </div>
               </div>
 
-              <!-- Resumen general de SLA (1 sola línea discreta, sin lista ni timbre) -->
-              {#if alertsStore.mctAlerts}
+              <!-- Resumen general de SLA (1 sola línea discreta) -->
+              {#if appSession.canViewOrders && alertsStore.mctAlerts}
                 <div class={`px-4 py-2 border-b text-[11px] flex items-center justify-between gap-2 tabular-nums ${
-                  appSession.isDarkMode ? 'bg-slate-900/50 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+                  appSession.isDarkMode ? 'bg-white/[0.02] border-slate-800/70 text-slate-400' : 'bg-slate-50/50 border-slate-200/70 text-slate-600'
                 }`}>
                   <span>
-                    Resumen SLA: <strong class="text-rose-400 font-mono">{alertsStore.mctAlerts.critical_sla_count}</strong> abiertas &ge; {alertsStore.mctAlerts.critical_sla_min_days} días
+                    SLA crítico: <strong class={`font-semibold font-mono ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{alertsStore.mctAlerts.critical_sla_count}</strong> abiertas &ge; {alertsStore.mctAlerts.critical_sla_min_days} días
                   </span>
                   {#if alertsStore.mctAlerts.critical_sla_count > 0}
                     <button
                       type="button"
                       onclick={ordersStore.filterCriticalSlaInMesa}
-                      class="text-[11px] font-semibold text-[#0080FF] hover:underline cursor-pointer"
+                      class={`text-[11px] font-medium hover:underline cursor-pointer ${appSession.isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}
                     >
-                      Ver críticas
+                      Ver críticas &rarr;
                     </button>
                   {/if}
                 </div>
               {/if}
 
-              <!-- Lista de Solicitudes Fuera de ENSE + Resoluciones + Reprogramadas -->
-              <div class={`max-h-96 overflow-y-auto divide-y ${appSession.isDarkMode ? 'divide-slate-800/70' : 'divide-slate-200'}`}>
+              <!-- Contenido de notificaciones limpio y espaciado -->
+              <div class={`max-h-[70vh] sm:max-h-[420px] overflow-y-auto ${appSession.isDarkMode ? 'divide-y divide-slate-800/50' : 'divide-y divide-slate-100'}`}>
                 {#if appSession.canMoveOutOfEnse && alertsStore.pendingOutsideEnseItems.length > 0}
-                  <div class="px-4 py-2 bg-amber-500/12 text-[11px] font-semibold text-amber-400 flex items-center justify-between gap-2">
-                    <span>Solicitudes Fuera de Área por aprobar ({alertsStore.pendingOutsideEnseCount})</span>
+                  <div class={`px-4 pt-3 pb-1.5 border-l-2 border-l-amber-400 flex items-center justify-between gap-2 ${
+                    appSession.isDarkMode ? 'bg-amber-500/[0.06]' : 'bg-amber-50/75'
+                  }`}>
+                    <span class={`flex items-center gap-1.5 text-[11px] font-semibold ${appSession.isDarkMode ? 'text-amber-300/95' : 'text-amber-800'}`}>
+                      <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                      <span>Solicitudes · Fuera de Área ({alertsStore.pendingOutsideEnseCount})</span>
+                    </span>
                     <button
                       type="button"
                       onclick={() => importStore.openOutsideEnseRequestsModule('PENDING')}
-                      class={`text-[11px] font-semibold hover:underline cursor-pointer ${appSession.isDarkMode ? 'text-amber-200' : 'text-amber-800'}`}
+                      class={`text-[11px] font-medium hover:underline cursor-pointer ${appSession.isDarkMode ? 'text-amber-200/90 hover:text-amber-100' : 'text-amber-800 hover:text-amber-950'}`}
                     >
                       Abrir cola
                     </button>
                   </div>
                   {#each alertsStore.pendingOutsideEnseItems.slice(0, 8) as req (req.id)}
-                    <div class={`px-4 py-2.5 flex items-start justify-between gap-2 ${
-                      appSession.isDarkMode ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'
+                    <div class={`px-4 py-3 border-l-2 border-l-amber-400/75 flex items-center justify-between gap-3 transition-colors ${
+                      appSession.isDarkMode ? 'bg-amber-500/[0.035] hover:bg-amber-500/[0.075]' : 'bg-amber-50/50 hover:bg-amber-100/60'
                     }`}>
                       <button
                         type="button"
                         onclick={() => importStore.openOutsideEnseRequestsModule('PENDING')}
-                        class="min-w-0 text-left flex-1 cursor-pointer"
+                        class="min-w-0 text-left flex-1 cursor-pointer space-y-0.5"
                       >
-                        <div class="flex items-center gap-1.5 text-xs font-semibold">
-                          <span class="font-mono tabular-nums text-[#0080FF]">#{req.customer_code}</span>
-                          <span class="truncate">{req.customer_name || 'Sin nombre'}</span>
+                        <div class="flex items-center gap-2 text-[12.5px] font-medium">
+                          <span class="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">#{req.customer_code}</span>
+                          <span class={`truncate ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{req.customer_name || 'Sin nombre'}</span>
                         </div>
-                        <div class="text-[11px] text-slate-400 truncate mt-0.5">
-                          Solicitó: <strong class={appSession.isDarkMode ? 'text-slate-200' : 'text-slate-700'}>{req.requested_by_name}</strong> · {req.base_name || 'Sin base'}
+                        <div class="text-[11px] text-slate-400 truncate">
+                          Solicitó {req.requested_by_name} · {req.base_name || 'Sin base'}
                         </div>
-                        <div class="text-[11px] text-amber-400/90 truncate mt-0.5">
-                          "{req.request_reason}"
+                        <div class={`text-[11px] truncate ${appSession.isDarkMode ? 'text-slate-300/80' : 'text-slate-600'}`}>
+                          {req.request_reason}
                         </div>
                       </button>
                       <button
                         type="button"
                         onclick={() => importStore.openOutsideEnseRequestsModule('PENDING')}
-                        class="flex-shrink-0 px-2 py-1 rounded-md text-[11px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/35 hover:bg-amber-500/25 cursor-pointer"
+                        class={`flex-shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          appSession.isDarkMode
+                            ? 'border-amber-400/30 bg-amber-400/12 hover:bg-amber-400/20 text-amber-200'
+                            : 'border-amber-300 bg-amber-100/80 hover:bg-amber-200/80 text-amber-900'
+                        }`}
                       >
                         Revisar
                       </button>
@@ -624,52 +647,55 @@
                 {/if}
 
                 {#if alertsStore.myOutsideEnseDecisions.length > 0}
-                  <div class="px-4 py-2 bg-sky-500/10 text-[11px] font-semibold text-sky-400 flex items-center justify-between gap-2">
-                    <span>Resoluciones de tus solicitudes ({alertsStore.unseenOutsideDecisionsCount})</span>
+                  <div class={`px-4 pt-3 pb-1.5 flex items-center justify-between gap-2 ${
+                    appSession.isDarkMode ? 'bg-white/[0.015]' : 'bg-slate-50/40'
+                  }`}>
+                    <span class="text-[11px] font-semibold text-slate-400">
+                      Tus solicitudes Fuera de Área ({alertsStore.unseenOutsideDecisionsCount})
+                    </span>
                     <button
                       type="button"
                       onclick={() => void importStore.handleAcknowledgeOutsideDecisions()}
-                      class="text-[11px] font-semibold text-sky-400 hover:underline cursor-pointer"
+                      class={`text-[11px] font-medium hover:underline cursor-pointer ${appSession.isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}
                     >
                       Marcar vistas
                     </button>
                   </div>
                   {#each alertsStore.myOutsideEnseDecisions.slice(0, 8) as dec (dec.id)}
-                    <div class={`px-4 py-2.5 flex items-start justify-between gap-2 ${
-                      appSession.isDarkMode ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'
+                    <div class={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                      appSession.isDarkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'
                     }`}>
                       <button
                         type="button"
                         onclick={() => void importStore.openOutsideRequestOrderDetail(dec)}
-                        class="min-w-0 text-left flex-1 cursor-pointer"
+                        class="min-w-0 text-left flex-1 cursor-pointer space-y-0.5"
                       >
-                        <div class="flex items-center gap-1.5 text-xs font-semibold">
-                          <span class={`px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${
-                            dec.status === 'REJECTED'
-                              ? 'bg-rose-500/15 text-rose-400 border border-rose-500/35'
-                              : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
+                        <div class="flex items-center gap-2 text-[12.5px] font-medium">
+                          <span class={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
+                            dec.status === 'REJECTED' ? 'text-rose-400' : 'text-emerald-400'
                           }`}>
+                            <span class={`w-1.5 h-1.5 rounded-full ${dec.status === 'REJECTED' ? 'bg-rose-400' : 'bg-emerald-400'}`}></span>
                             {dec.status === 'REJECTED' ? 'Rechazada' : 'Aprobada'}
                           </span>
-                          <span class="font-mono tabular-nums text-[#0080FF]">#{dec.customer_code}</span>
-                          <span class="truncate">{dec.customer_name || 'Sin nombre'}</span>
+                          <span class="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">#{dec.customer_code}</span>
+                          <span class={`truncate ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{dec.customer_name || 'Sin nombre'}</span>
                         </div>
-                        <div class="text-[11px] text-slate-400 truncate mt-0.5">
-                          Revisó: {dec.reviewed_by_name || 'Supervisión'} · {dec.status === 'REJECTED' ? 'Permanece en tu cuadro' : 'Movida a Fuera de Área'}
+                        <div class="text-[11px] text-slate-400 truncate">
+                          Revisó {dec.reviewed_by_name || 'Supervisión'} · {dec.status === 'REJECTED' ? 'Permanece en tu cuadro' : 'Movida a Fuera de Área'}
                         </div>
                         {#if dec.review_note}
-                          <div class={`text-[11px] truncate mt-0.5 ${dec.status === 'REJECTED' ? 'text-rose-400' : 'text-emerald-400'}`}>
-                            "{dec.review_note}"
+                          <div class={`text-[11px] truncate ${appSession.isDarkMode ? 'text-slate-400/80' : 'text-slate-500'}`}>
+                            {dec.review_note}
                           </div>
                         {/if}
                       </button>
                       <button
                         type="button"
                         onclick={() => void importStore.handleAcknowledgeOutsideDecisions([dec.id])}
-                        class={`flex-shrink-0 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer ${
+                        class={`flex-shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
                           appSession.isDarkMode
-                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                            ? 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-300'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                         }`}
                         title="Marcar notificación como vista"
                       >
@@ -679,95 +705,223 @@
                   {/each}
                 {/if}
 
-                {#if alertsStore.alertDueTodayItems.length === 0 && alertsStore.alertTomorrowItems.length === 0 && alertsStore.pendingOutsideEnseItems.length === 0 && alertsStore.myOutsideEnseDecisions.length === 0}
-                  <div class="p-5 text-center space-y-2">
-                    <div class="text-xs font-semibold text-emerald-400">Sin alertas activas en este momento</div>
+                {#if appSession.canApproveChecklistReopen && alertsStore.pendingChecklistReopenItems.length > 0}
+                  <div class={`px-4 pt-3 pb-1.5 border-l-2 border-l-amber-400 flex items-center justify-between gap-2 ${
+                    appSession.isDarkMode ? 'bg-amber-500/[0.06]' : 'bg-amber-50/75'
+                  }`}>
+                    <span class={`flex items-center gap-1.5 text-[11px] font-semibold ${appSession.isDarkMode ? 'text-amber-300/95' : 'text-amber-800'}`}>
+                      <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                      <span>Solicitudes · Reapertura Checklist ({alertsStore.pendingChecklistReopenCount})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onclick={alertsStore.openPendingChecklistReopensQueue}
+                      class={`text-[11px] font-medium hover:underline cursor-pointer ${appSession.isDarkMode ? 'text-amber-200/90 hover:text-amber-100' : 'text-amber-800 hover:text-amber-950'}`}
+                    >
+                      Ver cola
+                    </button>
+                  </div>
+                  {#each alertsStore.pendingChecklistReopenItems.slice(0, 8) as chkReq (chkReq.id)}
+                    <div class={`px-4 py-3 border-l-2 border-l-amber-400/75 flex items-center justify-between gap-3 transition-colors ${
+                      appSession.isDarkMode ? 'bg-amber-500/[0.035] hover:bg-amber-500/[0.075]' : 'bg-amber-50/50 hover:bg-amber-100/60'
+                    }`}>
+                      <button
+                        type="button"
+                        onclick={() => alertsStore.openChecklistReopenItem(chkReq)}
+                        class="min-w-0 text-left flex-1 cursor-pointer space-y-0.5"
+                      >
+                        <div class="flex items-center gap-2 text-[12.5px] font-medium">
+                          <span class={`truncate ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{chkReq.technician_name}</span>
+                          <span class={`text-[10.5px] font-medium shrink-0 ${appSession.isDarkMode ? 'text-amber-300/80' : 'text-amber-700'}`}>· Por autorizar</span>
+                        </div>
+                        <div class="text-[11px] text-slate-400 truncate">
+                          {chkReq.reopen_requested_by_name || 'Supervisor'} · {chkReq.template_name} · {chkReq.base_name || 'Sin base'}
+                        </div>
+                        {#if chkReq.reopen_request_reason}
+                          <div class={`text-[11px] truncate ${appSession.isDarkMode ? 'text-slate-300/80' : 'text-slate-600'}`}>
+                            {chkReq.reopen_request_reason}
+                          </div>
+                        {/if}
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => alertsStore.openChecklistReopenItem(chkReq)}
+                        class={`flex-shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          appSession.isDarkMode
+                            ? 'border-amber-400/30 bg-amber-400/12 hover:bg-amber-400/20 text-amber-200'
+                            : 'border-amber-300 bg-amber-100/80 hover:bg-amber-200/80 text-amber-900'
+                        }`}
+                      >
+                        Revisar
+                      </button>
+                    </div>
+                  {/each}
+                {/if}
+
+                {#if alertsStore.myChecklistReopenDecisions.length > 0}
+                  <div class={`px-4 pt-3 pb-1.5 flex items-center justify-between gap-2 ${
+                    appSession.isDarkMode ? 'bg-white/[0.015]' : 'bg-slate-50/40'
+                  }`}>
+                    <span class="text-[11px] font-semibold text-slate-400">
+                      Respuestas a tus reaperturas ({alertsStore.unseenChecklistReopenDecisionsCount})
+                    </span>
+                    <button
+                      type="button"
+                      onclick={() => void alertsStore.acknowledgeChecklistDecisions()}
+                      class={`text-[11px] font-medium hover:underline cursor-pointer ${appSession.isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      Marcar vistas
+                    </button>
+                  </div>
+                  {#each alertsStore.myChecklistReopenDecisions.slice(0, 8) as chkDec (chkDec.id)}
+                    <div class={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                      appSession.isDarkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'
+                    }`}>
+                      <button
+                        type="button"
+                        onclick={() => alertsStore.openChecklistReopenItem(chkDec)}
+                        class="min-w-0 text-left flex-1 cursor-pointer space-y-0.5"
+                      >
+                        <div class="flex items-center gap-2 text-[12.5px] font-medium">
+                          <span class={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
+                            chkDec.reopen_request_status === 'RECHAZADA' ? 'text-rose-400' : 'text-emerald-400'
+                          }`}>
+                            <span class={`w-1.5 h-1.5 rounded-full ${chkDec.reopen_request_status === 'RECHAZADA' ? 'bg-rose-400' : 'bg-emerald-400'}`}></span>
+                            {chkDec.reopen_request_status === 'RECHAZADA' ? 'Rechazada' : 'Aprobada'}
+                          </span>
+                          <span class={`truncate ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{chkDec.technician_name}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-400 truncate">
+                          Revisó {chkDec.reopen_reviewed_by_name || 'Jefatura/Gerencia'} · {chkDec.template_name}
+                        </div>
+                        {#if chkDec.reopen_review_note}
+                          <div class={`text-[11px] truncate ${appSession.isDarkMode ? 'text-slate-400/80' : 'text-slate-500'}`}>
+                            {chkDec.reopen_review_note}
+                          </div>
+                        {/if}
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => void alertsStore.acknowledgeChecklistDecisions([chkDec.id])}
+                        class={`flex-shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                          appSession.isDarkMode
+                            ? 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-300'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        }`}
+                        title="Marcar notificación como vista"
+                      >
+                        Entendido
+                      </button>
+                    </div>
+                  {/each}
+                {/if}
+
+                {#if alertsStore.alertDueTodayItems.length === 0 && alertsStore.alertTomorrowItems.length === 0 && alertsStore.pendingOutsideEnseItems.length === 0 && alertsStore.myOutsideEnseDecisions.length === 0 && alertsStore.pendingChecklistReopenItems.length === 0 && alertsStore.myChecklistReopenDecisions.length === 0}
+                  <div class="p-6 text-center space-y-2">
+                    <div class="text-xs font-medium text-emerald-400">Todo al día</div>
                     {#if !alertsStore.isPreventiveTimeWindowActive && (alertsStore.mctAlerts?.preventive_tomorrow?.length ?? 0) > 0}
                       <div class="text-[11px] text-slate-400 leading-relaxed">
-                        Tienes <strong class="text-purple-400 font-mono">{alertsStore.mctAlerts?.preventive_tomorrow.length}</strong> reprogramada(s) para mañana ({formatDate(alertsStore.mctAlerts?.tomorrow_date)}). Su recordatorio se activará desde las <strong class={`font-mono ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{catalogsStore.slaSettings.reprogram_alert_time || '14:30'}</strong>.
+                        Tienes <strong class={`font-mono ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{alertsStore.mctAlerts?.preventive_tomorrow.length}</strong> reprogramada(s) para mañana ({formatDate(alertsStore.mctAlerts?.tomorrow_date)}). Se recordarán desde las <strong class={`font-mono ${appSession.isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{catalogsStore.slaSettings.reprogram_alert_time || '14:30'}</strong>.
                       </div>
                       {#if appSession.canViewOrders}
                         <button
                           type="button"
                           onclick={ordersStore.filterReprogrammedInMesa}
-                          class="mt-1 px-2.5 py-1 rounded-md bg-purple-500/15 border border-purple-500/35 text-purple-400 text-[11px] font-semibold hover:bg-purple-500/25 cursor-pointer"
+                          class={`mt-1 px-3 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                            appSession.isDarkMode
+                              ? 'bg-white/[0.07] hover:bg-white/[0.12] text-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                          }`}
                         >
                           Ver reprogramadas en Mesa
                         </button>
                       {/if}
                     {:else}
-                      <div class="text-[11px] text-slate-500">
-                        No hay órdenes reprogramadas ni solicitudes Fuera de Área pendientes.
+                      <div class="text-[11px] text-slate-400">
+                        No hay alertas ni solicitudes pendientes para tu nivel.
                       </div>
                     {/if}
                   </div>
                 {:else if alertsStore.alertDueTodayItems.length > 0 || alertsStore.alertTomorrowItems.length > 0}
                   {#if alertsStore.alertDueTodayItems.length > 0}
-                    <div class="px-4 py-1.5 bg-amber-500/10 text-[11px] font-semibold text-amber-400 flex items-center justify-between">
-                      <span>Hoy / Atrasadas reprogramadas ({alertsStore.alertDueTodayItems.length})</span>
+                    <div class={`px-4 pt-3 pb-1.5 flex items-center justify-between ${
+                      appSession.isDarkMode ? 'bg-white/[0.015]' : 'bg-slate-50/40'
+                    }`}>
+                      <span class="text-[11px] font-semibold text-slate-400">
+                        Hoy y atrasadas reprogramadas ({alertsStore.alertDueTodayItems.length})
+                      </span>
                     </div>
                     {#each alertsStore.alertDueTodayItems as item (item.id)}
                       <button
                         type="button"
                         onclick={() => void alertsStore.openAlertOrderDetail(item)}
-                        class={`w-full text-left px-4 py-2.5 transition-colors flex items-start justify-between gap-2 cursor-pointer ${
-                          appSession.isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-50'
+                        class={`w-full text-left px-4 py-3 transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                          appSession.isDarkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'
                         }`}
                       >
-                        <div class="min-w-0">
-                          <div class="flex items-center gap-1.5 text-xs font-semibold">
-                            <span class="font-mono tabular-nums text-[#0080FF]">#{item.customer_code}</span>
-                            <span class="truncate">{item.customer_name || 'Sin nombre'}</span>
+                        <div class="min-w-0 space-y-0.5">
+                          <div class="flex items-center gap-2 text-[12.5px] font-medium">
+                            <span class="font-mono text-[11px] tabular-nums text-slate-400 shrink-0">#{item.customer_code}</span>
+                            <span class={`truncate ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{item.customer_name || 'Sin nombre'}</span>
                           </div>
-                          <div class="text-[11px] text-slate-400 truncate mt-0.5 tabular-nums">
-                            {item.base_name} · {item.colonia || 'Sin colonia'} · Cita: <span class="font-mono text-amber-400">{formatDate(item.scheduled_date)}</span>
+                          <div class="text-[11px] text-slate-400 truncate tabular-nums">
+                            {item.base_name} · {item.colonia || 'Sin colonia'} · Cita {formatDate(item.scheduled_date)}
                           </div>
                           {#if item.last_reschedule_note}
-                            <div class="text-[11px] text-slate-400/90 truncate mt-0.5">
-                              "{item.last_reschedule_note}"
+                            <div class={`text-[11px] truncate ${appSession.isDarkMode ? 'text-slate-400/80' : 'text-slate-500'}`}>
+                              {item.last_reschedule_note}
                             </div>
                           {/if}
                         </div>
-                        <span class={`flex-shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                          item.scheduled_technician_id ? 'bg-purple-500/15 text-purple-400 border border-purple-500/35' : 'bg-rose-500/15 text-rose-400 border border-rose-500/35'
-                        }`}>
-                          {item.scheduled_technician_id ? 'Confirmar' : 'Sin Técnico'}
-                        </span>
+                        {#if item.scheduled_technician_id}
+                          <span class="flex-shrink-0 text-[11px] font-medium text-slate-400">
+                            Confirmar
+                          </span>
+                        {:else}
+                          <span class="flex-shrink-0 inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-400/90">
+                            <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
+                            <span>Sin técnico</span>
+                          </span>
+                        {/if}
                       </button>
                     {/each}
                   {/if}
 
                   {#if alertsStore.alertTomorrowItems.length > 0}
-                    <div class="px-4 py-1.5 bg-purple-500/10 text-[11px] font-semibold text-purple-400 flex items-center justify-between">
-                      <span>Preventivas para mañana ({alertsStore.alertTomorrowItems.length})</span>
-                      <span class="font-mono tabular-nums">{formatDate(alertsStore.mctAlerts?.tomorrow_date)}</span>
+                    <div class={`px-4 pt-3 pb-1.5 flex items-center justify-between ${
+                      appSession.isDarkMode ? 'bg-white/[0.015]' : 'bg-slate-50/40'
+                    }`}>
+                      <span class="text-[11px] font-semibold text-slate-400">
+                        Preventivas para mañana ({alertsStore.alertTomorrowItems.length})
+                      </span>
+                      <span class="text-[11px] font-mono tabular-nums text-slate-400">{formatDate(alertsStore.mctAlerts?.tomorrow_date)}</span>
                     </div>
                     {#each alertsStore.alertTomorrowItems as item (item.id)}
                       <button
                         type="button"
                         onclick={() => void alertsStore.openAlertOrderDetail(item)}
-                        class={`w-full text-left px-4 py-2.5 transition-colors flex items-start justify-between gap-2 cursor-pointer ${
-                          appSession.isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-50'
+                        class={`w-full text-left px-4 py-3 transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                          appSession.isDarkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'
                         }`}
                       >
-                        <div class="min-w-0">
-                          <div class="flex items-center gap-1.5 text-xs font-semibold">
-                            <span class="font-mono tabular-nums text-[#0080FF]">#{item.customer_code}</span>
-                            <span class="truncate">{item.customer_name || 'Sin nombre'}</span>
+                        <div class="min-w-0 space-y-0.5">
+                          <div class="flex items-center gap-2 text-[12.5px] font-medium">
+                            <span class="font-mono text-[11px] tabular-nums text-slate-400 shrink-0">#{item.customer_code}</span>
+                            <span class={`truncate ${appSession.isDarkMode ? 'text-slate-100' : 'text-slate-900'}`}>{item.customer_name || 'Sin nombre'}</span>
                           </div>
-                          <div class="text-[11px] text-slate-400 truncate mt-0.5">
+                          <div class="text-[11px] text-slate-400 truncate">
                             {item.base_name} · {item.colonia || 'Sin colonia'} · {item.order_type}
                           </div>
                           {#if item.last_reschedule_note}
-                            <div class="text-[11px] text-slate-400/90 truncate mt-0.5">
-                              "{item.last_reschedule_note}"
+                            <div class={`text-[11px] truncate ${appSession.isDarkMode ? 'text-slate-400/80' : 'text-slate-500'}`}>
+                              {item.last_reschedule_note}
                             </div>
                           {/if}
                         </div>
-                        <span class={`flex-shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                          item.scheduled_technician_id ? 'bg-purple-500/15 text-purple-400 border border-purple-500/35' : 'bg-amber-500/15 text-amber-400 border border-amber-500/35'
+                        <span class={`flex-shrink-0 text-[11px] font-medium ${
+                          item.scheduled_technician_id ? 'text-slate-400' : 'text-amber-400/90'
                         }`}>
-                          {item.scheduled_technician_name ? item.scheduled_technician_name.split(' ')[0] : 'Por Asignar'}
+                          {item.scheduled_technician_name ? item.scheduled_technician_name.split(' ')[0] : 'Por asignar'}
                         </span>
                       </button>
                     {/each}
@@ -777,29 +931,29 @@
 
               <!-- Footer Popover -->
               <div class={`px-4 py-2.5 border-t flex items-center justify-between gap-2 text-[11px] ${
-                appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
+                appSession.isDarkMode ? 'bg-[#0b1120] border-slate-800/80' : 'bg-slate-50/80 border-slate-200/80'
               }`}>
                 {#if appSession.canViewOrders}
                   <button
                     type="button"
                     onclick={ordersStore.filterReprogrammedInMesa}
-                    class="font-semibold text-[#0080FF] hover:underline cursor-pointer"
+                    class={`font-medium hover:underline cursor-pointer ${appSession.isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}
                   >
-                    Filtrar reprogramadas en Mesa
+                    Filtrar reprogramadas en Mesa &rarr;
                   </button>
                 {:else}
-                  <span class="text-slate-400">Alertas de solicitudes</span>
+                  <span class="text-slate-400">Actualización automática</span>
                 {/if}
                 {#if alertsStore.activeReprogrammedAlertsCount > 0}
                   <button
                     type="button"
                     onclick={alertsStore.dismissAlertsTemporarily}
-                    class={`px-2.5 py-1 rounded-md font-medium border cursor-pointer ${
+                    class={`px-2.5 py-1 rounded-lg font-medium border transition-colors cursor-pointer ${
                       appSession.isDarkMode
-                        ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                        : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                        ? 'border-slate-700/80 bg-white/[0.04] hover:bg-white/[0.08] text-slate-300'
+                        : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-600'
                     }`}
-                    title="Oculta temporalmente el aviso; volverá a sonar/recordar automáticamente"
+                    title="Oculta temporalmente el aviso; volverá a recordar automáticamente"
                   >
                     {alertsStore.snoozeRemainingMinutes > 0 ? `Recordar en ${alertsStore.snoozeRemainingMinutes}m` : `Posponer ${catalogsStore.slaSettings.reprogram_reminder_minutes || 40}m`}
                   </button>

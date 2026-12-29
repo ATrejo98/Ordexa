@@ -47,6 +47,7 @@
   let newTplAllowNa = $state(true);
   let newTplTrackQty = $state(false);
   let newTplAllowAssistants = $state(true);
+  let newTplAllowAbsentZero = $state(false);
   let newTplStarterCat = $state('');
   let newTplDesc = $state('');
 
@@ -60,6 +61,7 @@
   let editTplAllowNa = $state(true);
   let editTplTrackQty = $state(false);
   let editTplAllowAssistants = $state(true);
+  let editTplAllowAbsentZero = $state(false);
   let editTplActive = $state(true);
   let lastSyncedTplKey = $state('');
   let lastAutoOpenedTplId = $state('');
@@ -155,7 +157,7 @@
   $effect(() => {
     const tpl = selectedTpl;
     if (!tpl) return;
-    const key = `${tpl.id}:${tpl.updated_at}:${tpl.categories.length}:${tpl.audit_type_id || ''}:${tpl.category_tag}:${tpl.track_quantities}:${tpl.allow_assistants}`;
+    const key = `${tpl.id}:${tpl.updated_at}:${tpl.categories.length}:${tpl.audit_type_id || ''}:${tpl.category_tag}:${tpl.track_quantities}:${tpl.allow_assistants}:${tpl.allow_absent_zero}`;
     if (key !== lastSyncedTplKey) {
       lastSyncedTplKey = key;
       editTplName = tpl.name;
@@ -166,6 +168,7 @@
       editTplAllowNa = tpl.allow_na;
       editTplTrackQty = tpl.track_quantities;
       editTplAllowAssistants = tpl.allow_assistants;
+      editTplAllowAbsentZero = tpl.allow_absent_zero;
       editTplActive = tpl.is_active;
 
       if (tpl.id !== lastAutoOpenedTplId) {
@@ -284,6 +287,7 @@
       allow_na: newTplAllowNa,
       track_quantities: newTplTrackQty,
       allow_assistants: newTplAllowAssistants,
+      allow_absent_zero: newTplAllowAbsentZero,
       starter_category_name: newTplStarterCat.trim() || 'Categoría Principal',
     });
     if (created) {
@@ -310,6 +314,7 @@
       allow_na: editTplAllowNa,
       track_quantities: editTplTrackQty,
       allow_assistants: editTplAllowAssistants,
+      allow_absent_zero: editTplAllowAbsentZero,
       is_active: editTplActive,
     });
     if (ok) {
@@ -328,6 +333,7 @@
       allow_na: tpl.allow_na,
       track_quantities: tpl.track_quantities,
       allow_assistants: tpl.allow_assistants,
+      allow_absent_zero: tpl.allow_absent_zero,
       is_active: tpl.is_active,
     });
     if (ok) {
@@ -960,6 +966,9 @@
               <span>
                 Auxiliares <strong class={appSession.isDarkMode ? 'text-slate-200' : 'text-slate-900'}>{selectedTpl.allow_assistants ? 'Sí' : 'No'}</strong>
               </span>
+              <span>
+                Ausente 0% <strong class={appSession.isDarkMode ? 'text-slate-200' : 'text-slate-900'}>{selectedTpl.allow_absent_zero ? 'Sí' : 'No'}</strong>
+              </span>
             </div>
           {:else}
             <form
@@ -1067,6 +1076,13 @@
                   >
                     <input type="checkbox" bind:checked={editTplAllowAssistants} class="accent-violet-400" />
                     <span>Auxiliares</span>
+                  </label>
+                  <label
+                    class="flex items-center gap-1.5 cursor-pointer"
+                    title="Si el técnico evaluado falta en la jornada, permite cerrar la auditoría en 0% (Ausente) sin pedir fotos ni cantidades"
+                  >
+                    <input type="checkbox" bind:checked={editTplAllowAbsentZero} class="accent-rose-400" />
+                    <span>Ausente = 0%</span>
                   </label>
                   <label class="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" bind:checked={editTplActive} class="accent-emerald-500" />
@@ -1682,7 +1698,7 @@
           />
         </label>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label class={`p-2.5 rounded-xl border flex items-start gap-2 cursor-pointer ${
             appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}>
@@ -1708,6 +1724,15 @@
             <div>
               <div class="font-semibold text-xs">Auxiliares de Cuadrilla</div>
               <div class="text-[10px] text-slate-400">Habilita elegir 0..N acompañantes en campo.</div>
+            </div>
+          </label>
+          <label class={`p-2.5 rounded-xl border flex items-start gap-2 cursor-pointer ${
+            appSession.isDarkMode ? 'bg-[#060a14] border-slate-800' : 'bg-slate-50 border-slate-200'
+          }`}>
+            <input type="checkbox" bind:checked={newTplAllowAbsentZero} class="accent-rose-400 mt-0.5" />
+            <div>
+              <div class="font-semibold text-xs">Ausente = 0%</div>
+              <div class="text-[10px] text-slate-400">Cierra en 0% sin fotos si el técnico falta (ej. Presentación).</div>
             </div>
           </label>
         </div>

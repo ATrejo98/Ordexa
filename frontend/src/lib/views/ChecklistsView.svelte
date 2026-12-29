@@ -187,6 +187,7 @@
     { id: 'APROBADO_OBS', label: 'Aprobado c/ Obs.' },
     { id: 'BAJO_META', label: 'Bajo Meta' },
     { id: 'REPROBADO_CRITICO', label: 'Reprobado Crítico' },
+    { id: 'AUSENTE', label: 'Ausente (0%)' },
   ];
 
   const HISTORY_WORKFLOW_OPTIONS: SingleFilterOption[] = [
@@ -217,6 +218,20 @@
     if (!appSession.isChecklistSubtabAllowed(appSession.checklistSubtab)) {
       appSession.checklistSubtab = appSession.getFirstAllowedChecklistSubtab();
     }
+    if (appSession.pendingChecklistWorkflowFilter) {
+      checklistsStore.historyWorkflowStatus = appSession.pendingChecklistWorkflowFilter;
+      appSession.pendingChecklistWorkflowFilter = null;
+      if (appSession.isChecklistSubtabAllowed('history')) {
+        appSession.checklistSubtab = 'history';
+      }
+    }
+    const pendingOpenId = appSession.pendingOpenChecklistInspectionId;
+    if (pendingOpenId) {
+      appSession.pendingOpenChecklistInspectionId = null;
+      if (appSession.isChecklistSubtabAllowed('history')) {
+        appSession.checklistSubtab = 'history';
+      }
+    }
     if (catalogsStore.allTechnicians.length === 0) {
       void catalogsStore.loadTechnicians();
     }
@@ -225,7 +240,10 @@
     }
     void checklistsStore.loadAuditTypes();
     void checklistsStore.loadTemplates();
-    void checklistsStore.loadInspections();
+    void checklistsStore.loadInspections(Boolean(pendingOpenId));
+    if (pendingOpenId) {
+      void checklistsStore.openInspectionDetail(pendingOpenId);
+    }
   });
 
   $effect(() => {
@@ -308,7 +326,7 @@
   }
 
   function scoreBarColor(status: string): string {
-    if (status === 'REPROBADO_CRITICO') return '#EF4444';
+    if (status === 'REPROBADO_CRITICO' || status === 'AUSENTE') return '#EF4444';
     if (status === 'BAJO_META') return '#F59E0B';
     if (status === 'APROBADO_OBS') return '#0EA5E9';
     return '#10B981';
@@ -371,6 +389,97 @@
     void checklistsStore.loadInspections(true);
   }
 </script>
+
+{#snippet assistantAttendanceRows(editable: boolean)}
+  {#if selectedAssistantObjects.length > 0}
+    <div class="space-y-1.5 pt-1">
+      {#each selectedAssistantObjects as asst (asst.id)}
+        {@const att = checklistsStore.assistantAttendanceById[asst.id] ?? { attendanceStatus: 'PRESENTE', absenceNote: '' }}
+        {@const isAsstAbsent = att.attendanceStatus === 'AUSENTE'}
+        <div class={`rounded-lg border px-2.5 py-1.5 space-y-1.5 ${
+          isAsstAbsent
+            ? appSession.isDarkMode
+              ? 'bg-amber-950/20 border-amber-500/40'
+              : 'bg-amber-50 border-amber-300'
+            : appSession.isDarkMode
+              ? 'bg-[#060a14] border-slate-800'
+              : 'bg-slate-50 border-slate-200'
+        }`}>
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <div class="min-w-0 flex-1 flex items-center gap-1.5">
+              <span class="text-[11px] font-semibold truncate">{asst.full_name}</span>
+              <span class="text-[10px] text-slate-400 shrink-0">({asst.crew_role === 'AUXILIAR' ? 'Aux.' : 'Líder'})</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              {#if editable}
+                <div class={`inline-flex rounded-md border p-0.5 text-[10px] font-semibold ${
+                  appSession.isDarkMode ? 'border-slate-700 bg-[#0d1424]' : 'border-slate-300 bg-white'
+                }`}>
+                  <button
+                    type="button"
+                    onclick={() => checklistsStore.setAssistantAttendance(asst.id, 'PRESENTE')}
+                    class={`px-2 py-0.5 rounded transition cursor-pointer ${
+                      !isAsstAbsent
+                        ? 'bg-emerald-600 text-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Presente
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => checklistsStore.setAssistantAttendance(asst.id, 'AUSENTE')}
+                    class={`px-2 py-0.5 rounded transition cursor-pointer ${
+                      isAsstAbsent
+                        ? 'bg-amber-600 text-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Ausente
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onclick={() => checklistsStore.removeAssistant(asst.id)}
+                  aria-label={`Quitar a ${asst.full_name}`}
+                  class="px-1.5 py-0.5 text-xs text-slate-400 hover:text-rose-400 cursor-pointer font-bold"
+                >
+                  ✕
+                </button>
+              {:else}
+                <span class={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  isAsstAbsent
+                    ? appSession.isDarkMode ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-amber-100 border-amber-300 text-amber-800'
+                    : appSession.isDarkMode ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                }`}>
+                  {isAsstAbsent ? 'Ausente' : 'Presente'}
+                </span>
+              {/if}
+            </div>
+          </div>
+          {#if isAsstAbsent}
+            {#if editable}
+              <input
+                type="text"
+                maxlength={250}
+                value={att.absenceNote}
+                oninput={(e) => checklistsStore.setAssistantAbsenceNote(asst.id, (e.currentTarget as HTMLInputElement).value)}
+                placeholder="Motivo de ausencia (opcional, ej. Incapacidad / Faltó)..."
+                class={`w-full rounded-md border px-2 py-1 text-[11px] ${
+                  appSession.isDarkMode
+                    ? 'bg-[#0b1220] border-amber-500/35 text-amber-100 placeholder:text-slate-500'
+                    : 'bg-white border-amber-300 text-slate-900 placeholder:text-slate-400'
+                }`}
+              />
+            {:else if att.absenceNote}
+              <div class="text-[10px] text-amber-400">Motivo: {att.absenceNote}</div>
+            {/if}
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 
 <div class="space-y-2.5 w-full min-w-0">
   <!-- Barra superior compacta de submódulos -->
@@ -720,7 +829,9 @@
           {/if}
 
           <p class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {#if liveScore.criticalFailures.length > 0}
+            {#if liveScore.status === 'AUSENTE'}
+              Inasistencia registrada: cerrará automáticamente en <strong>0%</strong> sin exigir fotos ni cantidades.
+            {:else if liveScore.criticalFailures.length > 0}
               Falla crítica en: <strong class="text-rose-400">{liveScore.criticalFailures[0]}</strong>
             {:else if liveScore.maxPoints === 0}
               Marca al menos un ítem evaluable distinto de N/A.
@@ -740,7 +851,59 @@
         !unlocked ? 'opacity-50 pointer-events-none select-none' : ''
       }`}>
         <div class="lg:col-span-8 space-y-3.5 sm:space-y-2.5 min-w-0">
-          {#if currentTemplate.categories.length === 0}
+          {#if unlocked && (currentTemplate.allow_absent_zero || checklistsStore.isInspectionAbsent)}
+            <div class={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+              checklistsStore.isInspectionAbsent
+                ? appSession.isDarkMode ? 'bg-rose-950/25 border-rose-500/45' : 'bg-rose-50 border-rose-300'
+                : appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'
+            }`}>
+              <div class="min-w-0">
+                <div class="text-xs font-bold">Asistencia del técnico evaluado</div>
+                <div class={`text-[11px] ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Si faltó a la jornada, marca Ausente para cerrar la auditoría en 0%.
+                </div>
+              </div>
+              <div class={`inline-flex rounded-lg border p-0.5 text-xs font-semibold shrink-0 ${
+                appSession.isDarkMode ? 'border-slate-700 bg-[#060a14]' : 'border-slate-300 bg-slate-100'
+              }`}>
+                <button
+                  type="button"
+                  onclick={() => checklistsStore.setInspectionAbsent(false)}
+                  class={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                    !checklistsStore.isInspectionAbsent
+                      ? 'bg-emerald-600 text-white'
+                      : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Presente
+                </button>
+                {#if currentTemplate.allow_absent_zero}
+                  <button
+                    type="button"
+                    onclick={() => checklistsStore.setInspectionAbsent(true)}
+                    class={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                      checklistsStore.isInspectionAbsent
+                        ? 'bg-rose-600 text-white'
+                        : appSession.isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Ausente (0%)
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/if}
+
+          {#if checklistsStore.isInspectionAbsent && (currentTemplate.allow_absent_zero || checklistsStore.activeWorkflowStatus === 'REABIERTA')}
+            <div class={`rounded-xl border p-5 text-center space-y-2 ${
+              appSession.isDarkMode ? 'bg-[#0d1424] border-rose-500/35 text-slate-200' : 'bg-white border-rose-200 text-slate-800'
+            }`}>
+              <div class="text-sm font-bold text-rose-400">Evaluación cerrada por inasistencia (0%)</div>
+              <p class={`text-xs max-w-lg mx-auto ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                Los {liveScore.totalActiveItems} ítems quedan en estado <strong>Ausente (0/{liveScore.maxPoints} pts)</strong> y no se exigen fotografías ni cantidades para concluir. Puedes dejar un motivo en Observación General y presionar <strong>Concluir Auditoría</strong>.
+              </p>
+            </div>
+          {:else if currentTemplate.categories.length === 0}
             <EmptyState
               isDarkMode={appSession.isDarkMode}
               message="Esta plantilla todavía no tiene categorías ni ítems activos."
@@ -1290,28 +1453,7 @@
                 emptyLabel="+ Agregar auxiliar / acompañante..."
               />
               {#if selectedAssistantObjects.length > 0}
-                <div class="flex flex-wrap gap-1.5 pt-0.5">
-                  {#each selectedAssistantObjects as asst (asst.id)}
-                    <span class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                      appSession.isDarkMode
-                        ? 'bg-violet-500/15 border-violet-500/35 text-violet-200'
-                        : 'bg-violet-50 border-violet-300 text-violet-800'
-                    }`}>
-                      <span>{asst.full_name}</span>
-                      <span class="opacity-70">({asst.crew_role === 'AUXILIAR' ? 'Aux.' : 'Líder'})</span>
-                      {#if unlocked}
-                        <button
-                          type="button"
-                          onclick={() => checklistsStore.removeAssistant(asst.id)}
-                          aria-label={`Quitar a ${asst.full_name}`}
-                          class="ml-0.5 px-1.5 py-0.5 sm:p-0 hover:text-rose-400 cursor-pointer font-bold"
-                        >
-                          ✕
-                        </button>
-                      {/if}
-                    </span>
-                  {/each}
-                </div>
+                {@render assistantAttendanceRows(unlocked)}
               {/if}
             </div>
           {/if}
@@ -1449,6 +1591,22 @@
           />
         </label>
 
+        {#if currentTemplate.allow_absent_zero}
+          <label class={`pt-2 border-t flex items-start gap-2 cursor-pointer ${
+            appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'
+          }`}>
+            <input
+              type="checkbox"
+              bind:checked={checklistsStore.isInspectionAbsent}
+              class="accent-rose-500 mt-0.5"
+            />
+            <div>
+              <div class="text-[11px] font-semibold text-rose-400">El técnico faltó hoy (marcar Ausente · 0%)</div>
+              <div class="text-[10px] text-slate-400">Desbloquea directo en 0% sin exigir fotos ni ítems.</div>
+            </div>
+          </label>
+        {/if}
+
         {#if currentTemplate.allow_assistants}
           <div class={`pt-2 border-t space-y-1.5 ${appSession.isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
             <div class="text-[11px] font-semibold text-slate-400">
@@ -1469,24 +1627,7 @@
               emptyLabel="+ Elegir auxiliar / ayudante..."
             />
             {#if selectedAssistantObjects.length > 0}
-              <div class="flex flex-wrap gap-1.5 pt-0.5">
-                {#each selectedAssistantObjects as asst (asst.id)}
-                  <span class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                    appSession.isDarkMode
-                      ? 'bg-violet-500/15 border-violet-500/35 text-violet-200'
-                      : 'bg-violet-50 border-violet-300 text-violet-800'
-                  }`}>
-                    <span>{asst.full_name}</span>
-                    <button
-                      type="button"
-                      onclick={() => checklistsStore.removeAssistant(asst.id)}
-                      class="ml-0.5 px-1.5 py-0.5 sm:p-0 hover:text-rose-400 cursor-pointer font-bold"
-                    >
-                      ✕
-                    </button>
-                  </span>
-                {/each}
-              </div>
+              {@render assistantAttendanceRows(true)}
             {/if}
           </div>
         {/if}
@@ -1558,11 +1699,11 @@
 
       <div class={`rounded-xl border px-3 py-2 flex flex-col items-start sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800' : 'bg-white border-slate-200'}`}>
         <div class="min-w-0">
-          <div class="text-[11px] text-slate-400">Bajo Meta / Críticas</div>
+          <div class="text-[11px] text-slate-400">Bajo Meta / Críticas / Aus.</div>
           <div class="text-[11px] text-slate-400">Seguimiento / En curso: {hData?.kpis.in_progress_count ?? 0}</div>
         </div>
         <div class="text-lg sm:text-xl font-extrabold font-mono text-rose-400">
-          {hData?.kpis.below_goal_count ?? 0}/{hData?.kpis.critical_fail_count ?? 0}
+          {hData?.kpis.below_goal_count ?? 0}/{hData?.kpis.critical_fail_count ?? 0}/{hData?.kpis.absent_count ?? 0}
         </div>
       </div>
 
@@ -1834,9 +1975,13 @@
                     {#if row.assistants_count > 0}
                       <span
                         title={row.assistants_summary || ''}
-                        class="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[9px] font-bold"
+                        class={`px-1.5 py-0.2 rounded border text-[9px] font-bold ${
+                          row.absent_assistants_count > 0
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                        }`}
                       >
-                        +{row.assistants_count} aux.
+                        +{row.assistants_count} aux.{row.absent_assistants_count > 0 ? ` · ${row.absent_assistants_count} aus.` : ''}
                       </span>
                     {/if}
                   </div>
@@ -1921,9 +2066,13 @@
                         {#if row.assistants_count > 0}
                           <span
                             title={`Auxiliares: ${row.assistants_summary || ''}`}
-                            class="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[9px] font-bold shrink-0"
+                            class={`px-1.5 py-0.2 rounded border text-[9px] font-bold shrink-0 ${
+                              row.absent_assistants_count > 0
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                            }`}
                           >
-                            +{row.assistants_count} aux.
+                            +{row.assistants_count} aux.{row.absent_assistants_count > 0 ? ` · ${row.absent_assistants_count} aus.` : ''}
                           </span>
                         {/if}
                       </div>
@@ -2034,6 +2183,7 @@
                 <span class="text-emerald-400">Aprob: <strong class="font-mono">{r.approved_count}</strong></span>
                 <span class="text-amber-400">Bajo meta: <strong class="font-mono">{r.below_goal_count}</strong></span>
                 <span class="text-rose-400">Crít: <strong class="font-mono">{r.critical_fail_count}</strong></span>
+                <span class="text-rose-300">Aus: <strong class="font-mono">{r.absent_count}</strong></span>
               </div>
             </div>
           {/each}
@@ -2057,6 +2207,7 @@
                   <th class="py-2 px-2.5 font-semibold">Aprobadas</th>
                   <th class="py-2 px-2.5 font-semibold">Bajo Meta</th>
                   <th class="py-2 px-2.5 font-semibold">Críticas</th>
+                  <th class="py-2 px-2.5 font-semibold">Ausencias</th>
                   <th class="py-2 px-2.5 font-semibold">Última Eval.</th>
                 </tr>
               </thead>
@@ -2071,6 +2222,7 @@
                     <td class="py-1.5 px-2.5 font-mono text-emerald-400">{r.approved_count}</td>
                     <td class="py-1.5 px-2.5 font-mono text-amber-400">{r.below_goal_count}</td>
                     <td class="py-1.5 px-2.5 font-mono text-rose-400">{r.critical_fail_count}</td>
+                    <td class="py-1.5 px-2.5 font-mono text-rose-300">{r.absent_count}</td>
                     <td class="py-1.5 px-2.5 font-mono text-slate-400">{formatIsoDate(r.last_inspection_date)}</td>
                   </tr>
                 {/each}

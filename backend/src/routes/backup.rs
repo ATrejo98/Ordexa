@@ -411,7 +411,7 @@ async fn load_config_and_catalogs_tx(
     .map_err(|e| crate::errors::db_err("export checklist_audit_types", e))?;
 
     let checklist_templates = sqlx::query_as::<_, BackupChecklistTemplate>(
-        "SELECT id, code, name, category_tag, description, pass_score_pct, max_photos, allow_na, is_active, sort_order, created_by, updated_by, created_at, updated_at, audit_type_id, track_quantities, allow_assistants FROM checklist_templates ORDER BY sort_order ASC, name ASC",
+        "SELECT id, code, name, category_tag, description, pass_score_pct, max_photos, allow_na, is_active, sort_order, created_by, updated_by, created_at, updated_at, audit_type_id, track_quantities, allow_assistants, allow_absent_zero FROM checklist_templates ORDER BY sort_order ASC, name ASC",
     )
     .fetch_all(&mut **tx)
     .await
@@ -570,7 +570,7 @@ async fn load_checklists_tx(
     state: &mut BackupStatePayload,
 ) -> Result<Vec<BackupChecklistAttachmentRow>, (StatusCode, String)> {
     state.checklist_inspections = sqlx::query_as::<_, BackupChecklistInspection>(
-        "SELECT id, template_id, template_name_snapshot, template_category_tag, pass_score_snapshot, technician_id, technician_name_snapshot, base_id, base_name_snapshot, contractor_id, contractor_name_snapshot, inspector_user_id, inspector_name_snapshot, inspection_date, earned_points, max_points, score_pct::DOUBLE PRECISION AS score_pct, result_status, critical_failed_count, minor_count, obs_count, fail_count, pass_count, na_count, general_notes, created_at, updated_at, workflow_status, started_at, concluded_at, concluded_by, concluded_by_name, reopen_request_status, reopen_requested_by, reopen_requested_by_name, reopen_requested_at, reopen_request_reason, reopen_reviewed_by, reopen_reviewed_by_name, reopen_reviewed_at, reopen_review_note, vehicle_plate, version FROM checklist_inspections ORDER BY inspection_date ASC, created_at ASC, id ASC",
+        "SELECT id, template_id, template_name_snapshot, template_category_tag, pass_score_snapshot, technician_id, technician_name_snapshot, base_id, base_name_snapshot, contractor_id, contractor_name_snapshot, inspector_user_id, inspector_name_snapshot, inspection_date, earned_points, max_points, score_pct::DOUBLE PRECISION AS score_pct, result_status, critical_failed_count, minor_count, obs_count, fail_count, pass_count, na_count, general_notes, created_at, updated_at, workflow_status, started_at, concluded_at, concluded_by, concluded_by_name, reopen_request_status, reopen_requested_by, reopen_requested_by_name, reopen_requested_at, reopen_request_reason, reopen_reviewed_by, reopen_reviewed_by_name, reopen_reviewed_at, reopen_review_note, reopen_requester_seen_at, vehicle_plate, version, allow_absent_zero_snapshot, is_absent FROM checklist_inspections ORDER BY inspection_date ASC, created_at ASC, id ASC",
     )
     .fetch_all(&mut **tx)
     .await
@@ -585,7 +585,7 @@ async fn load_checklists_tx(
 
     state.checklist_inspection_assistants =
         sqlx::query_as::<_, BackupChecklistInspectionAssistant>(
-            "SELECT id, inspection_id, technician_id, technician_name_snapshot, crew_role_snapshot, created_at FROM checklist_inspection_assistants ORDER BY inspection_id ASC, created_at ASC, id ASC",
+            "SELECT id, inspection_id, technician_id, technician_name_snapshot, crew_role_snapshot, created_at, attendance_status, absence_note FROM checklist_inspection_assistants ORDER BY inspection_id ASC, created_at ASC, id ASC",
         )
         .fetch_all(&mut **tx)
         .await
@@ -2901,7 +2901,7 @@ async fn restore_remaining_catalogs_tx(
             let updated_by = tpl.updated_by.and_then(|u| remap.users.get(&u).copied());
             let target_id: Uuid = if is_clean_replace {
                 sqlx::query_scalar(
-                    "INSERT INTO checklist_templates (id, code, name, category_tag, description, pass_score_pct, max_photos, allow_na, is_active, sort_order, created_by, updated_by, created_at, updated_at, audit_type_id, track_quantities, allow_assistants) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
+                    "INSERT INTO checklist_templates (id, code, name, category_tag, description, pass_score_pct, max_photos, allow_na, is_active, sort_order, created_by, updated_by, created_at, updated_at, audit_type_id, track_quantities, allow_assistants, allow_absent_zero) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id",
                 )
                 .bind(tpl.id)
                 .bind(&tpl.code)
@@ -2920,6 +2920,7 @@ async fn restore_remaining_catalogs_tx(
                 .bind(audit_type_id)
                 .bind(tpl.track_quantities)
                 .bind(tpl.allow_assistants)
+                .bind(tpl.allow_absent_zero)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(|e| crate::errors::db_err("restore insert checklist_template", e))?
@@ -2929,7 +2930,7 @@ async fn restore_remaining_catalogs_tx(
 
                 if let Some(eid) = existing {
                     sqlx::query(
-                        "UPDATE checklist_templates SET name = $1, category_tag = $2, description = $3, pass_score_pct = $4, max_photos = $5, allow_na = $6, is_active = $7, sort_order = $8, updated_by = $9, updated_at = $10, audit_type_id = $11, track_quantities = $12, allow_assistants = $13 WHERE id = $14",
+                        "UPDATE checklist_templates SET name = $1, category_tag = $2, description = $3, pass_score_pct = $4, max_photos = $5, allow_na = $6, is_active = $7, sort_order = $8, updated_by = $9, updated_at = $10, audit_type_id = $11, track_quantities = $12, allow_assistants = $13, allow_absent_zero = $14 WHERE id = $15",
                     )
                     .bind(&tpl.name)
                     .bind(&tpl.category_tag)
@@ -2944,6 +2945,7 @@ async fn restore_remaining_catalogs_tx(
                     .bind(audit_type_id)
                     .bind(tpl.track_quantities)
                     .bind(tpl.allow_assistants)
+                    .bind(tpl.allow_absent_zero)
                     .bind(eid)
                     .execute(&mut **tx)
                     .await
@@ -2951,7 +2953,7 @@ async fn restore_remaining_catalogs_tx(
                     eid
                 } else {
                     sqlx::query_scalar(
-                        "INSERT INTO checklist_templates (id, code, name, category_tag, description, pass_score_pct, max_photos, allow_na, is_active, sort_order, created_by, updated_by, created_at, updated_at, audit_type_id, track_quantities, allow_assistants) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
+                        "INSERT INTO checklist_templates (id, code, name, category_tag, description, pass_score_pct, max_photos, allow_na, is_active, sort_order, created_by, updated_by, created_at, updated_at, audit_type_id, track_quantities, allow_assistants, allow_absent_zero) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id",
                     )
                     .bind(tpl.id)
                     .bind(&tpl.code)
@@ -2970,6 +2972,7 @@ async fn restore_remaining_catalogs_tx(
                     .bind(audit_type_id)
                     .bind(tpl.track_quantities)
                     .bind(tpl.allow_assistants)
+                    .bind(tpl.allow_absent_zero)
                     .fetch_one(&mut **tx)
                     .await
                     .map_err(|e| crate::errors::db_err("restore insert checklist_template upsert", e))?
@@ -3735,14 +3738,14 @@ async fn restore_checklists_tx(
                 general_notes, created_at, updated_at, workflow_status, started_at,
                 concluded_at, concluded_by, concluded_by_name,
                 reopen_request_status, reopen_requested_by, reopen_requested_by_name, reopen_requested_at, reopen_request_reason,
-                reopen_reviewed_by, reopen_reviewed_by_name, reopen_reviewed_at, reopen_review_note,
-                vehicle_plate, version
+                reopen_reviewed_by, reopen_reviewed_by_name, reopen_reviewed_at, reopen_review_note, reopen_requester_seen_at,
+                vehicle_plate, version, allow_absent_zero_snapshot, is_absent
             )
             VALUES (
                 $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
                 $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
                 $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37,
-                $38, $39, $40, $41, $42, $43
+                $38, $39, $40, $41, $42, $43, $44, $45, $46
             )
             "#,
         )
@@ -3787,8 +3790,11 @@ async fn restore_checklists_tx(
         .bind(&insp.reopen_reviewed_by_name)
         .bind(insp.reopen_reviewed_at)
         .bind(&insp.reopen_review_note)
+        .bind(insp.reopen_requester_seen_at)
         .bind(&insp.vehicle_plate)
         .bind(insp.version.max(1))
+        .bind(insp.allow_absent_zero_snapshot)
+        .bind(insp.is_absent || insp.result_status == "AUSENTE")
         .execute(&mut **tx)
         .await
         .map_err(|e| crate::errors::db_err("restore insert checklist_inspection", e))?;
@@ -3863,8 +3869,13 @@ async fn restore_checklists_tx(
                 asst.technician_name_snapshot
             ),
         )?;
+        let normalized_att = if asst.attendance_status.trim().eq_ignore_ascii_case("AUSENTE") {
+            "AUSENTE"
+        } else {
+            "PRESENTE"
+        };
         sqlx::query(
-            "INSERT INTO checklist_inspection_assistants (id, inspection_id, technician_id, technician_name_snapshot, crew_role_snapshot, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+            "INSERT INTO checklist_inspection_assistants (id, inspection_id, technician_id, technician_name_snapshot, crew_role_snapshot, created_at, attendance_status, absence_note) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
         )
         .bind(asst.id)
         .bind(asst.inspection_id)
@@ -3872,6 +3883,8 @@ async fn restore_checklists_tx(
         .bind(&asst.technician_name_snapshot)
         .bind(&asst.crew_role_snapshot)
         .bind(asst.created_at)
+        .bind(normalized_att)
+        .bind(&asst.absence_note)
         .execute(&mut **tx)
         .await
         .map_err(|e| crate::errors::db_err("restore checklist_inspection_assistants", e))?;

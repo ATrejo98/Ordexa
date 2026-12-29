@@ -1,6 +1,7 @@
-import { fetchMctAlerts } from '../api';
+import { acknowledgeChecklistReopenDecisions, fetchMctAlerts } from '../api';
 import { getLocalTodayYYYYMMDD, parseMinutesHHMM, playAlertChime } from '../uiHelpers';
 import type {
+  ChecklistReopenAlertItem,
   MctAlertsResponse,
   MctReprogrammedAlertItem,
   OutsideEnseRequestItem,
@@ -20,6 +21,8 @@ export class AlertsStore {
   alertClockTick = $state<number>(Date.now());
   private notifiedPendingOutsideIds = new Set<string>();
   private notifiedOutsideDecisionIds = new Set<string>();
+  private notifiedPendingChecklistReopenKeys = new Set<string>();
+  private notifiedChecklistDecisionKeys = new Set<string>();
   private mctAlertsInFlight: Promise<void> | null = null;
   private mctAlertsInFlightKey = '';
   private mctAlertsSeq = 0;
@@ -69,10 +72,40 @@ export class AlertsStore {
     appSession.canMoveOutOfEnse ? this.pendingOutsideEnseCount : this.unseenOutsideDecisionsCount
   );
 
+  pendingChecklistReopenCount = $derived<number>(
+    appSession.canApproveChecklistReopen ? (this.mctAlerts?.pending_checklist_reopen_count ?? 0) : 0
+  );
+
+  pendingChecklistReopenItems = $derived<ChecklistReopenAlertItem[]>(
+    appSession.canApproveChecklistReopen
+      ? (this.mctAlerts?.pending_checklist_reopen_requests ?? [])
+      : []
+  );
+
+  myChecklistReopenDecisions = $derived<ChecklistReopenAlertItem[]>(
+    appSession.canApplyChecklists && !appSession.canApproveChecklistReopen
+      ? (this.mctAlerts?.my_checklist_reopen_decisions ?? [])
+      : []
+  );
+
+  unseenChecklistReopenDecisionsCount = $derived<number>(
+    appSession.canApplyChecklists && !appSession.canApproveChecklistReopen
+      ? (this.mctAlerts?.unseen_checklist_reopen_decisions_count ?? 0)
+      : 0
+  );
+
+  checklistsNavBadgeCount = $derived<number>(
+    appSession.canApproveChecklistReopen
+      ? this.pendingChecklistReopenCount
+      : this.unseenChecklistReopenDecisionsCount
+  );
+
   totalBellAlertsCount = $derived<number>(
     this.activeReprogrammedAlertsCount +
       this.pendingOutsideEnseCount +
-      this.unseenOutsideDecisionsCount
+      this.unseenOutsideDecisionsCount +
+      this.pendingChecklistReopenCount +
+      this.unseenChecklistReopenDecisionsCount
   );
 
   snoozeRemainingMinutes = $derived<number>(
@@ -123,6 +156,8 @@ export class AlertsStore {
     this.mctAlerts = null;
     this.notifiedPendingOutsideIds.clear();
     this.notifiedOutsideDecisionIds.clear();
+    this.notifiedPendingChecklistReopenKeys.clear();
+    this.notifiedChecklistDecisionKeys.clear();
     if (clearStorage && typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(SNOOZE_STORAGE_KEY);
@@ -149,7 +184,7 @@ export class AlertsStore {
     }
   };
 
-  evaluateReprogramReminderTrigger = (): void => {
+  evaluateReprogramReminderTrigger = (suppressToast = false): void => {
     this.alertClockTick = Date.now();
     const sla = catalogsStore.slaSettings;
     if (!sla.reprogram_alert_enabled) return;
@@ -175,6 +210,8 @@ export class AlertsStore {
       const intervalMins = Math.max(5, Number(sla.reprogram_reminder_minutes || 40));
       this.setReprogramSnooze(intervalMins);
 
+      if (suppressToast || appSession.isAlertsBellOpen) return;
+
       if (sla.reprogram_sound_enabled && !this.isAlertsSoundMuted) {
         playAlertChime();
       }
@@ -184,7 +221,7 @@ export class AlertsStore {
       if (dueCount > 0) parts.push(`${dueCount} de hoy/vencida(s) por confirmar o asignar`);
       appSession.showNotification(
         `${parts.join(' • ')}. Se volverá a recordar en ${intervalMins} min si siguen pendientes.`,
-        'warning',
+        'info',
         'Recordatorio MCT: Reprogramaciones'
       );
     }
@@ -204,9 +241,9 @@ export class AlertsStore {
     );
   };
 
-  loadMctAlerts = async (opts?: { isBackgroundPoll?: boolean }): Promise<void> => {
+  loadMctAlerts = async (opts?: { isBackgroundPoll?: boolean; suppressToasts?: boolean }): Promise<void> => {
     if (!appSession.health?.database?.connected || !appSession.currentUser) return;
-    if (!appSession.canViewOrders && !appSession.canMoveOutOfEnse && !appSession.canViewImport) {
+    if (!appSession.canAccessNotificationCenter) {
       this.mctAlerts = null;
       return;
     }
@@ -238,7 +275,8 @@ export class AlertsStore {
           return;
         }
         this.mctAlerts = nextAlerts;
-        this.evaluateReprogramReminderTrigger();
+        const hideToasts = Boolean(opts?.suppressToasts || appSession.isAlertsBellOpen);
+        this.evaluateReprogramReminderTrigger(hideToasts);
 
         if (
           appSession.canMoveOutOfEnse &&
@@ -250,7 +288,7 @@ export class AlertsStore {
           for (const item of nextAlerts.pending_outside_ense_requests) {
             this.notifiedPendingOutsideIds.add(item.id);
           }
-          if (newlyPending.length > 0) {
+          if (newlyPending.length > 0 && !hideToasts) {
             if (catalogsStore.slaSettings.reprogram_sound_enabled && !this.isAlertsSoundMuted) {
               playAlertChime();
             }
@@ -258,7 +296,7 @@ export class AlertsStore {
               newlyPending.length === 1
                 ? `${newlyPending[0].requested_by_name} solicitó mover la OT #${newlyPending[0].customer_code} a Fuera de Área. Revísala en Ingestión y Solicitudes.`
                 : `Tienes ${newlyPending.length} solicitud(es) pendiente(s) de traslado Fuera de Área por revisar en Ingestión y Solicitudes.`;
-            appSession.showNotification(msg, 'info', 'Solicitud Fuera de Área');
+            appSession.showNotification(msg, 'warning', 'Solicitud Fuera de Área');
           }
         }
 
@@ -272,7 +310,7 @@ export class AlertsStore {
           for (const item of nextAlerts.my_outside_ense_decisions) {
             this.notifiedOutsideDecisionIds.add(item.id);
           }
-          if (newDecisions.length > 0) {
+          if (newDecisions.length > 0 && !hideToasts) {
             const rejected = newDecisions.filter((d) => d.status === 'REJECTED');
             const approved = newDecisions.filter((d) => d.status === 'APPROVED');
             if (rejected.length > 0) {
@@ -294,6 +332,71 @@ export class AlertsStore {
             }
             if (appSession.activeView === 'import') {
               emitDomainEvent('outsideRequests:reload', undefined);
+            }
+          }
+        }
+
+        if (
+          appSession.canApproveChecklistReopen &&
+          Array.isArray(nextAlerts.pending_checklist_reopen_requests)
+        ) {
+          const makePendingKey = (it: ChecklistReopenAlertItem) =>
+            `${it.id}:${it.reopen_requested_at ?? it.version}`;
+          const newlyPendingReopen = nextAlerts.pending_checklist_reopen_requests.filter(
+            (item) => !this.notifiedPendingChecklistReopenKeys.has(makePendingKey(item))
+          );
+          for (const item of nextAlerts.pending_checklist_reopen_requests) {
+            this.notifiedPendingChecklistReopenKeys.add(makePendingKey(item));
+          }
+          if (newlyPendingReopen.length > 0 && !hideToasts) {
+            if (catalogsStore.slaSettings.reprogram_sound_enabled && !this.isAlertsSoundMuted) {
+              playAlertChime();
+            }
+            const first = newlyPendingReopen[0];
+            const msg =
+              newlyPendingReopen.length === 1
+                ? `${first.reopen_requested_by_name || 'Un supervisor'} solicitó reabrir la auditoría de ${first.technician_name} (${first.template_name}).`
+                : `Tienes ${newlyPendingReopen.length} solicitudes pendientes de reapertura en Checklists.`;
+            appSession.showNotification(msg, 'warning', 'Solicitud de Reapertura');
+            if (appSession.activeView === 'checklists') {
+              emitDomainEvent('checklists:reload');
+            }
+          }
+        }
+
+        if (
+          appSession.canApplyChecklists &&
+          !appSession.canApproveChecklistReopen &&
+          Array.isArray(nextAlerts.my_checklist_reopen_decisions) &&
+          nextAlerts.my_checklist_reopen_decisions.length > 0
+        ) {
+          const makeDecKey = (it: ChecklistReopenAlertItem) =>
+            `${it.id}:${it.reopen_reviewed_at ?? it.reopen_request_status}`;
+          const newChkDecisions = nextAlerts.my_checklist_reopen_decisions.filter(
+            (item) => !this.notifiedChecklistDecisionKeys.has(makeDecKey(item))
+          );
+          for (const item of nextAlerts.my_checklist_reopen_decisions) {
+            this.notifiedChecklistDecisionKeys.add(makeDecKey(item));
+          }
+          if (newChkDecisions.length > 0 && !hideToasts) {
+            const approved = newChkDecisions.filter((d) => d.reopen_request_status === 'APROBADA');
+            const rejected = newChkDecisions.filter((d) => d.reopen_request_status === 'RECHAZADA');
+            if (approved.length > 0) {
+              const msg =
+                approved.length === 1
+                  ? `Reapertura aprobada para ${approved[0].technician_name} (${approved[0].template_name}). Ya puedes editar o adjuntar fotos.`
+                  : `Se aprobaron ${approved.length} solicitudes de reapertura en Checklists.`;
+              appSession.showNotification(msg, 'success', 'Reapertura Aprobada');
+            }
+            if (rejected.length > 0) {
+              const msg =
+                rejected.length === 1
+                  ? `Solicitud de reapertura rechazada para ${rejected[0].technician_name}${rejected[0].reopen_review_note ? `: "${rejected[0].reopen_review_note}"` : ''}.`
+                  : `Se rechazaron ${rejected.length} solicitudes de reapertura en Checklists.`;
+              appSession.showNotification(msg, 'warning', 'Reapertura Rechazada');
+            }
+            if (appSession.activeView === 'checklists') {
+              emitDomainEvent('checklists:reload');
             }
           }
         }
@@ -327,6 +430,42 @@ export class AlertsStore {
       orderId: item.id,
       customerCode: item.customer_code,
     });
+  };
+
+  openChecklistReopenItem = (item: ChecklistReopenAlertItem): void => {
+    appSession.isAlertsBellOpen = false;
+    appSession.pendingOpenChecklistInspectionId = item.id;
+    appSession.activeView = 'checklists';
+    appSession.checklistSubtab = 'history';
+    appSession.isChecklistsExpanded = true;
+    if (typeof window !== 'undefined') window.location.hash = '#checklists';
+    emitDomainEvent('checklist:openInspection', { inspectionId: item.id });
+  };
+
+  openPendingChecklistReopensQueue = (): void => {
+    appSession.isAlertsBellOpen = false;
+    appSession.pendingChecklistWorkflowFilter = 'PENDIENTE_REAPERTURA';
+    appSession.activeView = 'checklists';
+    appSession.checklistSubtab = 'history';
+    appSession.isChecklistsExpanded = true;
+    if (typeof window !== 'undefined') window.location.hash = '#checklists';
+    emitDomainEvent('checklist:filterPendingReopen');
+  };
+
+  acknowledgeChecklistDecisions = async (requestIds?: string[]): Promise<void> => {
+    const startGen = appSession.sessionGeneration;
+    try {
+      await acknowledgeChecklistReopenDecisions(requestIds);
+      if (startGen !== appSession.sessionGeneration) return;
+      await this.loadMctAlerts();
+    } catch (e: any) {
+      if (startGen !== appSession.sessionGeneration) return;
+      appSession.showNotification(
+        e?.message || 'No se pudo marcar la notificación de reapertura como leída.',
+        'error',
+        'Error'
+      );
+    }
   };
 }
 

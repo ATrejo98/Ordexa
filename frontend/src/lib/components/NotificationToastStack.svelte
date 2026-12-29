@@ -17,14 +17,14 @@
 </script>
 
 <div
-  class={`fixed inset-x-3 sm:inset-x-auto sm:right-5 z-[9999] flex flex-col gap-2.5 max-w-[400px] sm:w-[372px] mx-auto sm:mx-0 pointer-events-none ${
-    appSession.currentUser ? 'top-[62px] sm:top-[66px]' : 'top-4 sm:top-5'
+  class={`fixed inset-x-3 sm:inset-x-auto sm:right-5 bottom-4 sm:bottom-5 z-[9999] flex flex-col-reverse gap-2.5 max-w-[400px] sm:w-[372px] mx-auto sm:mx-0 pointer-events-none transition-opacity duration-150 ${
+    appSession.isAlertsBellOpen ? 'opacity-0 pointer-events-none sm:opacity-100' : ''
   }`}
   aria-live="assertive"
 >
   {#each appSession.notifications as notif (notif.id)}
     <div
-      in:fly={{ y: -8, duration: 200 }}
+      in:fly={{ y: 8, duration: 200 }}
       out:fade={{ duration: 150 }}
       class={`pointer-events-auto rounded-2xl px-3.5 py-3 border transition-colors duration-200 ${
         appSession.isDarkMode

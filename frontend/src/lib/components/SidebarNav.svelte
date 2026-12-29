@@ -576,7 +576,7 @@
                 }
               }}
               title="Inspecciones y Checklists de Técnicos"
-              class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
+              class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2 relative' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
                 isCompactSidebar && appSession.activeView === 'checklists'
                   ? 'bg-[#0080FF] text-white font-semibold'
                   : appSession.activeView === 'checklists'
@@ -597,9 +597,33 @@
                 {/if}
               </div>
               {#if !isCompactSidebar}
-                <svg class={`w-3.5 h-3.5 flex-shrink-0 opacity-70 transition-transform duration-150 ${appSession.isChecklistsExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path>
-                </svg>
+                <div class="flex items-center gap-1.5 flex-shrink-0">
+                  {#if alertsStore.checklistsNavBadgeCount > 0 && !appSession.isChecklistsExpanded}
+                    <span
+                      class={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none ${
+                        appSession.canApproveChecklistReopen
+                          ? 'bg-amber-400/90 text-slate-950'
+                          : 'bg-sky-500 text-white'
+                      }`}
+                      title={appSession.canApproveChecklistReopen ? 'Solicitudes de reapertura pendientes' : 'Resoluciones de reapertura sin leer'}
+                    >
+                      {alertsStore.checklistsNavBadgeCount}
+                    </span>
+                  {/if}
+                  <svg class={`w-3.5 h-3.5 opacity-70 transition-transform duration-150 ${appSession.isChecklistsExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path>
+                  </svg>
+                </div>
+              {:else if alertsStore.checklistsNavBadgeCount > 0}
+                <span
+                  class={`absolute top-1 right-1 text-[9px] px-1 py-0 rounded-full font-semibold tabular-nums leading-none ${
+                    appSession.canApproveChecklistReopen
+                      ? 'bg-amber-400/90 text-slate-950'
+                      : 'bg-sky-500 text-white'
+                  }`}
+                >
+                  {alertsStore.checklistsNavBadgeCount}
+                </span>
               {/if}
             </button>
 
@@ -625,7 +649,7 @@
                 <button
                   type="button"
                   onclick={() => { appSession.activeView = 'checklists'; appSession.checklistSubtab = 'history'; catalogsStore.loadTechnicians(); appSession.closeMobileSidebar(); }}
-                  class={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                  class={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                     appSession.activeView === 'checklists' && appSession.checklistSubtab === 'history'
                       ? 'bg-[#0080FF] text-white font-semibold'
                       : appSession.isDarkMode
@@ -633,8 +657,24 @@
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                  <span class="truncate">Historial y Ranking</span>
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                    <span class="truncate">Historial y Ranking</span>
+                  </div>
+                  {#if alertsStore.checklistsNavBadgeCount > 0}
+                    <span
+                      data-sidebar-active-badge={appSession.activeView === 'checklists' && appSession.checklistSubtab === 'history' ? 'true' : undefined}
+                      class={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none flex-shrink-0 ${
+                        appSession.activeView === 'checklists' && appSession.checklistSubtab === 'history'
+                          ? 'bg-white/20 text-white'
+                          : appSession.canApproveChecklistReopen
+                            ? 'bg-amber-400/90 text-slate-950'
+                            : 'bg-sky-500 text-white'
+                      }`}
+                    >
+                      {alertsStore.checklistsNavBadgeCount}
+                    </span>
+                  {/if}
                 </button>
 
                 {#if appSession.canManageChecklistTemplates}
@@ -790,7 +830,7 @@
                 }
               }}
               title="Configuraciones Admin"
-              class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
+              class={`w-full flex items-center ${isCompactSidebar ? 'justify-center px-2 relative' : 'justify-between px-3.5'} py-2.5 rounded-lg transition-colors cursor-pointer ${
                 isCompactSidebar && appSession.activeView === 'catalogs' && appSession.adminScope === 'masters'
                   ? 'bg-[#0080FF] text-white font-semibold'
                   : appSession.activeView === 'catalogs'

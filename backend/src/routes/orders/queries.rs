@@ -1464,8 +1464,13 @@ pub async fn get_mct_alerts(
 ) -> Result<Json<MctAlertsResponse>, (StatusCode, String)> {
     require_any_perm(
         &auth_user,
-        &["can_view_orders", "can_view_import", "can_move_out_of_ense"],
-        "No tienes permiso para consultar alertas MCT.",
+        &[
+            "can_view_orders",
+            "can_view_import",
+            "can_move_out_of_ense",
+            "can_view_checklists",
+        ],
+        "No tienes permiso para consultar notificaciones y alertas.",
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
@@ -1623,6 +1628,13 @@ pub async fn get_mct_alerts(
         my_outside_ense_decisions,
     ) = fetch_outside_ense_alert_feed(pool.as_ref(), &auth_user).await;
 
+    let (
+        pending_checklist_reopen_count,
+        pending_checklist_reopen_requests,
+        unseen_checklist_reopen_decisions_count,
+        my_checklist_reopen_decisions,
+    ) = crate::routes::checklists::fetch_checklist_reopen_alert_feed(pool.as_ref(), &auth_user).await;
+
     Ok(Json(MctAlertsResponse {
         reference_date: ref_date,
         tomorrow_date,
@@ -1634,5 +1646,9 @@ pub async fn get_mct_alerts(
         pending_outside_ense_requests,
         unseen_outside_ense_decisions_count,
         my_outside_ense_decisions,
+        pending_checklist_reopen_count,
+        pending_checklist_reopen_requests,
+        unseen_checklist_reopen_decisions_count,
+        my_checklist_reopen_decisions,
     }))
 }

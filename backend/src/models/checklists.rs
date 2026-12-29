@@ -82,6 +82,7 @@ pub struct ChecklistTemplateView {
     pub allow_na: bool,
     pub track_quantities: bool,
     pub allow_assistants: bool,
+    pub allow_absent_zero: bool,
     pub is_active: bool,
     pub sort_order: i32,
     pub total_points: i64,
@@ -109,6 +110,7 @@ pub struct CreateChecklistTemplateRequest {
     pub allow_na: Option<bool>,
     pub track_quantities: Option<bool>,
     pub allow_assistants: Option<bool>,
+    pub allow_absent_zero: Option<bool>,
     pub is_active: Option<bool>,
     pub sort_order: Option<i32>,
     pub starter_category_name: Option<String>,
@@ -125,6 +127,7 @@ pub struct UpdateChecklistTemplateRequest {
     pub allow_na: Option<bool>,
     pub track_quantities: Option<bool>,
     pub allow_assistants: Option<bool>,
+    pub allow_absent_zero: Option<bool>,
     pub is_active: Option<bool>,
     pub sort_order: Option<i32>,
 }
@@ -172,6 +175,13 @@ pub struct ChecklistAnswerInput {
 }
 
 #[derive(Debug, Deserialize, Clone)]
+pub struct ChecklistInspectionAssistantInput {
+    pub technician_id: Uuid,
+    pub attendance_status: Option<String>,
+    pub absence_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
 pub struct ChecklistPhotoMetaInput {
     pub caption: Option<String>,
     pub item_id: Option<Uuid>,
@@ -188,6 +198,10 @@ pub struct CreateChecklistInspectionPayload {
     pub general_notes: Option<String>,
     #[serde(default)]
     pub assistant_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub assistants: Option<Vec<ChecklistInspectionAssistantInput>>,
+    #[serde(default)]
+    pub is_absent: Option<bool>,
     pub answers: Vec<ChecklistAnswerInput>,
     #[serde(default)]
     pub photo_meta: Vec<ChecklistPhotoMetaInput>,
@@ -202,6 +216,10 @@ pub struct StartChecklistInspectionRequest {
     pub vehicle_plate: Option<String>,
     #[serde(default)]
     pub assistant_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub assistants: Option<Vec<ChecklistInspectionAssistantInput>>,
+    #[serde(default)]
+    pub is_absent: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -232,6 +250,10 @@ pub struct SaveChecklistInspectionPayload {
     pub general_notes: Option<String>,
     #[serde(default)]
     pub assistant_ids: Option<Vec<Uuid>>,
+    #[serde(default)]
+    pub assistants: Option<Vec<ChecklistInspectionAssistantInput>>,
+    #[serde(default)]
+    pub is_absent: Option<bool>,
     pub answers: Vec<ChecklistAnswerInput>,
     #[serde(default)]
     pub photo_meta: Vec<ChecklistPhotoMetaInput>,
@@ -292,11 +314,14 @@ pub struct ChecklistInspectionSummary {
     pub audit_type_color: Option<String>,
     pub track_quantities: bool,
     pub allow_assistants: bool,
+    pub allow_absent_zero: bool,
+    pub is_absent: bool,
     pub pass_score_snapshot: i32,
     pub technician_id: Uuid,
     pub technician_name: String,
     pub technician_crew_role: String,
     pub assistants_count: i64,
+    pub absent_assistants_count: i64,
     pub assistants_summary: Option<String>,
     pub base_id: Option<Uuid>,
     pub base_name: Option<String>,
@@ -342,6 +367,7 @@ pub struct ChecklistInspectionsKpis {
     pub approved_obs_count: i64,
     pub below_goal_count: i64,
     pub critical_fail_count: i64,
+    pub absent_count: i64,
     pub total_attachments: i64,
     pub in_progress_count: i64,
     pub pending_reopen_count: i64,
@@ -358,6 +384,7 @@ pub struct ChecklistTechnicianRankingRow {
     pub approved_count: i64,
     pub critical_fail_count: i64,
     pub below_goal_count: i64,
+    pub absent_count: i64,
     pub last_inspection_date: NaiveDate,
 }
 
@@ -430,6 +457,8 @@ pub struct ChecklistInspectionAssistantView {
     pub technician_id: Option<Uuid>,
     pub technician_name: String,
     pub crew_role: String,
+    pub attendance_status: String,
+    pub absence_note: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
