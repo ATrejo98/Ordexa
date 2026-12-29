@@ -982,7 +982,7 @@
                 id="drawer-tech"
                 items={catalogsStore.technicians}
                 bind:value={store.newLogTechId}
-                emptyLabel="(Sin cambio de técnico)"
+                emptyLabel={store.detailedOrder?.scheduled_technician_id ? '(Quitar técnico — Sin asignar)' : '(Sin técnico asignado)'}
                 allowClear={true}
                 variant="compact"
                 isDarkMode={appSession.isDarkMode}
@@ -990,7 +990,21 @@
             </div>
 
             <div>
-              <label for="drawer-date" class={`block text-[11px] mb-1 font-medium ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Fecha programación</label>
+              <div class="flex items-center justify-between mb-1">
+                <label for="drawer-date" class={`text-[11px] font-medium ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Fecha programación</label>
+                {#if store.newLogDate}
+                  <button
+                    type="button"
+                    onclick={() => { store.newLogDate = ''; }}
+                    class={`text-[10px] font-medium transition cursor-pointer ${
+                      appSession.isDarkMode ? 'text-slate-400 hover:text-amber-300' : 'text-slate-500 hover:text-amber-700'
+                    }`}
+                    title="Quitar fecha de programación"
+                  >
+                    Quitar fecha
+                  </button>
+                {/if}
+              </div>
               <input 
                 id="drawer-date"
                 type="date" 

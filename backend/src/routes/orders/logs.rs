@@ -149,6 +149,21 @@ pub async fn add_order_log(
     )?;
     let pool = crate::db::require_pool(&pool)?;
 
+    let is_clearing_tech = payload.clear_technician == Some(true);
+    let is_clearing_date = payload.clear_date == Some(true);
+    if is_clearing_tech && payload.scheduled_technician_id.is_some() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "No puedes enviar clear_technician=true junto con un técnico asignado.".to_string(),
+        ));
+    }
+    if is_clearing_date && payload.scheduled_date.is_some() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "No puedes enviar clear_date=true junto con una fecha programada.".to_string(),
+        ));
+    }
+
     ensure_orders_in_user_scope(pool.as_ref(), &auth_user, &[order_id]).await?;
 
     if let Some(tid) = payload.scheduled_technician_id {
@@ -239,9 +254,20 @@ pub async fn add_order_log(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let actually_cleared_tech = is_clearing_tech && current_order.scheduled_technician_id.is_some();
+    let actually_cleared_date = is_clearing_date && current_order.scheduled_date.is_some();
+
     let final_notes = if raw_notes.is_empty() {
         if is_date_rescheduled {
             "Fecha reprogramada".to_string()
+        } else if actually_cleared_tech {
+            if payload.was_in_route == Some(true) {
+                "Técnico retirado de la orden (registrado como salida en ruta).".to_string()
+            } else {
+                "Técnico retirado de la orden desde Ficha y Gestión.".to_string()
+            }
+        } else if actually_cleared_date {
+            "Fecha de programación eliminada.".to_string()
         } else {
             "Bitácora de gestión registrada".to_string()
         }
@@ -256,8 +282,16 @@ pub async fn add_order_log(
         .filter(|s| !s.is_empty());
     let final_title = custom_title.unwrap_or(if is_date_rescheduled {
         "Reprogramación de Fecha"
+    } else if actually_cleared_tech {
+        if payload.was_in_route == Some(true) {
+            "Retiro de técnico (Sí anduvo en ruta)"
+        } else {
+            "Retiro de técnico asignado"
+        }
     } else if payload.mct_status_code.is_some() {
         "Actualización de Situación MCT"
+    } else if actually_cleared_date {
+        "Retiro de fecha programada"
     } else {
         "Bitácora MCT"
     });
@@ -279,6 +313,8 @@ pub async fn add_order_log(
     let mutates_order_state = payload.mct_status_code.is_some()
         || payload.scheduled_date.is_some()
         || payload.scheduled_technician_id.is_some()
+        || is_clearing_tech
+        || is_clearing_date
         || payload.priority_level.is_some();
     if mutates_order_state {
         let exp_ver = require_expected_version(payload.expected_version)?;
@@ -325,37 +361,75 @@ pub async fn add_order_log(
             .await
             .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
         } else {
-            sqlx::query!(
+            sqlx::query(
                 r#"
                 UPDATE work_orders
                 SET mct_status_id = $1,
-                    scheduled_date = COALESCE($2, scheduled_date),
-                    scheduled_technician_id = COALESCE($3, scheduled_technician_id),
+                    scheduled_date = CASE WHEN $4 THEN NULL ELSE COALESCE($2, scheduled_date) END,
+                    scheduled_technician_id = CASE WHEN $5 THEN NULL ELSE COALESCE($3, scheduled_technician_id) END,
+                    counts_toward_quota = CASE
+                        WHEN $5 THEN CASE
+                            WHEN warranty_audit_status IN ('CONFIRMADA', 'GARANTIA_OCULTA') THEN FALSE
+                            ELSE TRUE
+                        END
+                        ELSE counts_toward_quota
+                    END,
+                    quota_exempt_reason = CASE
+                        WHEN $5 THEN CASE
+                            WHEN warranty_audit_status = 'CONFIRMADA' THEN COALESCE(quota_exempt_reason, 'GARANTIA_PROVEEDOR')
+                            WHEN warranty_audit_status = 'GARANTIA_OCULTA' THEN COALESCE(quota_exempt_reason, 'GARANTIA_OCULTA_REINCIDENCIA')
+                            ELSE NULL
+                        END
+                        ELSE quota_exempt_reason
+                    END,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = $4
+                WHERE id = $6
                 "#,
-                status.id,
-                payload.scheduled_date,
-                payload.scheduled_technician_id,
-                order_id
             )
+            .bind(status.id)
+            .bind(payload.scheduled_date)
+            .bind(payload.scheduled_technician_id)
+            .bind(is_clearing_date)
+            .bind(is_clearing_tech)
+            .bind(order_id)
             .execute(&mut *tx)
             .await
             .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;
         }
-    } else if payload.scheduled_date.is_some() || payload.scheduled_technician_id.is_some() {
-        sqlx::query!(
+    } else if payload.scheduled_date.is_some()
+        || payload.scheduled_technician_id.is_some()
+        || is_clearing_tech
+        || is_clearing_date
+    {
+        sqlx::query(
             r#"
             UPDATE work_orders
-            SET scheduled_date = COALESCE($1, scheduled_date),
-                scheduled_technician_id = COALESCE($2, scheduled_technician_id),
+            SET scheduled_date = CASE WHEN $3 THEN NULL ELSE COALESCE($1, scheduled_date) END,
+                scheduled_technician_id = CASE WHEN $4 THEN NULL ELSE COALESCE($2, scheduled_technician_id) END,
+                counts_toward_quota = CASE
+                    WHEN $4 THEN CASE
+                        WHEN warranty_audit_status IN ('CONFIRMADA', 'GARANTIA_OCULTA') THEN FALSE
+                        ELSE TRUE
+                    END
+                    ELSE counts_toward_quota
+                END,
+                quota_exempt_reason = CASE
+                    WHEN $4 THEN CASE
+                        WHEN warranty_audit_status = 'CONFIRMADA' THEN COALESCE(quota_exempt_reason, 'GARANTIA_PROVEEDOR')
+                        WHEN warranty_audit_status = 'GARANTIA_OCULTA' THEN COALESCE(quota_exempt_reason, 'GARANTIA_OCULTA_REINCIDENCIA')
+                        ELSE NULL
+                    END
+                    ELSE quota_exempt_reason
+                END,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = $3
+            WHERE id = $5
             "#,
-            payload.scheduled_date,
-            payload.scheduled_technician_id,
-            order_id
         )
+        .bind(payload.scheduled_date)
+        .bind(payload.scheduled_technician_id)
+        .bind(is_clearing_date)
+        .bind(is_clearing_tech)
+        .bind(order_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| crate::errors::db_err("orders/logs operation", e))?;

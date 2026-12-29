@@ -1109,6 +1109,8 @@ export interface AddLogRequest {
   mct_status_code?: string;
   scheduled_date?: string;
   scheduled_technician_id?: string;
+  clear_technician?: boolean;
+  clear_date?: boolean;
   was_in_route?: boolean;
   allow_exception?: boolean;
   exception_reason?: string;
@@ -1144,6 +1146,106 @@ export interface JirehTechnicianMappingView {
   origin_base_ids?: string | null;
   origin_base_names?: string | null;
   source_systems?: string | null;
+}
+
+export interface TechnicianDependencyOrder {
+  id: string;
+  customer_code?: string | null;
+  sequential?: string | null;
+  customer_name?: string | null;
+  source_system: string;
+  base_name?: string | null;
+  tab_bucket: string;
+  resolved_tab: string;
+  is_excluded_from_ense: boolean;
+  jireh_official_status?: string | null;
+  jireh_official_tech?: string | null;
+  scheduled_date?: string | null;
+  scheduled_technician_id?: string | null;
+  scheduled_technician_name?: string | null;
+  resolved_jireh_tech_id?: string | null;
+  link_type: 'PROGRAMADO' | 'HOMOLOGADO_JIREH' | 'AMBOS' | string;
+}
+
+export interface TechnicianRouteDependency {
+  id: string;
+  work_order_id: string;
+  customer_code?: string | null;
+  sequential?: string | null;
+  customer_name?: string | null;
+  source_system?: string | null;
+  tab_bucket: string;
+  route_date: string;
+  outcome: string;
+  mct_label_snapshot?: string | null;
+  is_valid: boolean;
+  masked_scope: boolean;
+}
+
+export interface TechnicianDailyDependency {
+  id: string;
+  work_date: string;
+  assigned_category_code?: string | null;
+  role_source: string;
+  adjusted_quota?: number | null;
+  shortage_justified: boolean;
+  shortage_justification_note?: string | null;
+}
+
+export interface TechnicianChecklistDependency {
+  id: string;
+  template_name_snapshot: string;
+  inspection_date: string;
+  result_status: string;
+  score_pct: number;
+  role_in_checklist: 'TITULAR' | 'AUXILIAR' | string;
+}
+
+export interface TechnicianJirehMappingDependency {
+  id: string;
+  jireh_tech_name: string;
+  linked_orders_count: number;
+}
+
+export interface TechnicianDependenciesReport {
+  technician_id: string;
+  full_name: string;
+  code?: string | null;
+  is_active: boolean;
+  crew_role: string;
+  base_name?: string | null;
+  can_delete: boolean;
+  blocking_reasons: string[];
+  scheduled_orders_count: number;
+  jireh_linked_orders_count: number;
+  route_history_count: number;
+  daily_assignments_count: number;
+  cleanable_free_daily_count: number;
+  checklists_count: number;
+  jireh_mappings_count: number;
+  hidden_scope_orders_count: number;
+  orders: TechnicianDependencyOrder[];
+  route_history: TechnicianRouteDependency[];
+  daily_assignments: TechnicianDailyDependency[];
+  checklists: TechnicianChecklistDependency[];
+  jireh_mappings: TechnicianJirehMappingDependency[];
+}
+
+export interface GovernanceDeleteTechnicianResponse {
+  success: boolean;
+  technician_id: string;
+  full_name: string;
+  unlinked_scheduled_orders: number;
+  cleared_jireh_links: number;
+  archived_route_events: number;
+  archived_daily_assignments: number;
+  removed_jireh_mappings: number;
+  message: string;
+}
+
+export interface SyncTechJirehLinksResponse {
+  cleared_orders_count: number;
+  message: string;
 }
 
 export interface Sector {

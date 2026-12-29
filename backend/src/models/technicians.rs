@@ -366,3 +366,117 @@ pub struct SaveJirehTechnicianMappingRequest {
     pub technician_id: Uuid,
 }
 
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct TechnicianDependencyOrder {
+    pub id: Uuid,
+    pub customer_code: Option<String>,
+    pub sequential: Option<String>,
+    pub customer_name: Option<String>,
+    pub source_system: String,
+    pub base_name: Option<String>,
+    pub tab_bucket: String,
+    pub resolved_tab: String,
+    pub is_excluded_from_ense: bool,
+    pub jireh_official_status: Option<String>,
+    pub jireh_official_tech: Option<String>,
+    pub scheduled_date: Option<NaiveDate>,
+    pub scheduled_technician_id: Option<Uuid>,
+    pub scheduled_technician_name: Option<String>,
+    pub resolved_jireh_tech_id: Option<Uuid>,
+    pub link_type: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct TechnicianRouteDependency {
+    pub id: Uuid,
+    pub work_order_id: Uuid,
+    pub customer_code: Option<String>,
+    pub sequential: Option<String>,
+    pub customer_name: Option<String>,
+    pub source_system: Option<String>,
+    pub tab_bucket: String,
+    pub route_date: NaiveDate,
+    pub outcome: String,
+    pub mct_label_snapshot: Option<String>,
+    pub is_valid: bool,
+    pub masked_scope: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct TechnicianDailyDependency {
+    pub id: Uuid,
+    pub work_date: NaiveDate,
+    pub assigned_category_code: Option<String>,
+    pub role_source: String,
+    pub adjusted_quota: Option<i32>,
+    pub shortage_justified: bool,
+    pub shortage_justification_note: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct TechnicianChecklistDependency {
+    pub id: Uuid,
+    pub template_name_snapshot: String,
+    pub inspection_date: NaiveDate,
+    pub result_status: String,
+    pub score_pct: f64,
+    pub role_in_checklist: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow, Clone)]
+pub struct TechnicianJirehMappingDependency {
+    pub id: Uuid,
+    pub jireh_tech_name: String,
+    pub linked_orders_count: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TechnicianDependenciesReport {
+    pub technician_id: Uuid,
+    pub full_name: String,
+    pub code: Option<String>,
+    pub is_active: bool,
+    pub crew_role: String,
+    pub base_name: Option<String>,
+    pub can_delete: bool,
+    pub blocking_reasons: Vec<String>,
+    pub scheduled_orders_count: i64,
+    pub jireh_linked_orders_count: i64,
+    pub route_history_count: i64,
+    pub daily_assignments_count: i64,
+    pub cleanable_free_daily_count: i64,
+    pub checklists_count: i64,
+    pub jireh_mappings_count: i64,
+    pub hidden_scope_orders_count: i64,
+    pub orders: Vec<TechnicianDependencyOrder>,
+    pub route_history: Vec<TechnicianRouteDependency>,
+    pub daily_assignments: Vec<TechnicianDailyDependency>,
+    pub checklists: Vec<TechnicianChecklistDependency>,
+    pub jireh_mappings: Vec<TechnicianJirehMappingDependency>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GovernanceDeleteTechnicianRequest {
+    pub reason: String,
+    pub confirm_password: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GovernanceDeleteTechnicianResponse {
+    pub success: bool,
+    pub technician_id: Uuid,
+    pub full_name: String,
+    pub unlinked_scheduled_orders: i64,
+    pub cleared_jireh_links: i64,
+    pub archived_route_events: i64,
+    pub archived_daily_assignments: i64,
+    pub removed_jireh_mappings: i64,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SyncTechJirehLinksResponse {
+    pub cleared_orders_count: i64,
+    pub message: String,
+}
+

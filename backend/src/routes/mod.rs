@@ -97,6 +97,9 @@ pub fn create_router_with_config(pool: Option<Arc<PgPool>>, config: Config) -> R
         .route("/api/technicians/{id}/unlink-base", post(technicians::unlink_technician_base))
         .route("/api/technicians/{id}/daily-role", put(technicians::set_technician_daily_role))
         .route("/api/technicians/{id}/orders", get(technicians::get_technician_orders))
+        .route("/api/technicians/{id}/dependencies", get(technicians::get_technician_dependencies))
+        .route("/api/technicians/{id}/sync-jireh-links", post(technicians::sync_technician_jireh_links))
+        .route("/api/technicians/{id}/governance-delete", post(technicians::governance_delete_technician))
         .route("/api/sectors", get(sectors::list_sectors).post(sectors::create_sector))
         .route(
             "/api/sectors/import-kml",

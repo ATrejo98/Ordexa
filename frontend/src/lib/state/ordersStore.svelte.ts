@@ -2338,6 +2338,8 @@ export class OrdersStore {
     this.isSavingLog = true;
     try {
       const hadPrevTech = Boolean(this.detailedOrder.scheduled_technician_id);
+      const isClearingTech = hadPrevTech && !this.newLogTechId;
+      const isClearingDate = Boolean(originalDate) && !this.newLogDate;
       const isDrawerRouteEvent =
         hadPrevTech &&
         (!this.newLogTechId ||
@@ -2354,6 +2356,8 @@ export class OrdersStore {
         mct_status_code: selectedDrawerRouteStatus?.code || this.newLogStatus || undefined,
         scheduled_date: this.newLogDate || undefined,
         scheduled_technician_id: this.newLogTechId || undefined,
+        clear_technician: isClearingTech ? true : undefined,
+        clear_date: isClearingDate ? true : undefined,
         was_in_route: isDrawerRouteEvent ? this.drawerRouteWasInRoute : undefined,
         allow_exception: this.drawerAllowException ? true : undefined,
         exception_reason: this.drawerAllowException
@@ -2381,12 +2385,26 @@ export class OrdersStore {
         await catalogsStore.loadMctDailyAvailability(this.newLogDate, 'drawer');
       }
       emitDomainEvent('dashboard:techProdReload');
-      const refreshed = this.orders.find((o) => o.id === this.detailedOrder!.id);
-      if (refreshed) this.detailedOrder = refreshed;
+      let refreshed = this.orders.find((o) => o.id === this.detailedOrder!.id);
+      if (!refreshed) {
+        try {
+          refreshed = await fetchOrderById(this.detailedOrder!.id);
+        } catch {
+          // Si ya no está disponible en el alcance actual, conservar ficha hasta cerrar
+        }
+      }
+      if (refreshed) {
+        this.detailedOrder = refreshed;
+        this.newLogTechId = refreshed.scheduled_technician_id || '';
+        this.newLogDate = refreshed.scheduled_date || '';
+        this.newLogStatus = refreshed.mct_status_code || '';
+      }
       appSession.showNotification(
-        'Gestión registrada correctamente en la bitácora.',
+        isClearingTech
+          ? 'Técnico retirado de la orden y movimiento registrado en bitácora.'
+          : 'Gestión registrada correctamente en la bitácora.',
         'success',
-        'Gestión Guardada'
+        isClearingTech ? 'Técnico Desasignado' : 'Gestión Guardada'
       );
     } catch (e: any) {
       if (String(e?.message || '').includes('REQUIERE_EXCEPCION_MCT') && this.newLogDate) {

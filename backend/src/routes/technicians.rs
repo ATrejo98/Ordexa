@@ -17,13 +17,16 @@ use crate::auth::{require_any_perm, require_governance_admin, require_perm, Auth
 use crate::routes::filters::{build_base_clause, build_uuid_list_clause};
 use crate::models::{
     ContractorCategoryLimit, ContractorOpsSummary, CreateTechnicianRequest,
-    ExportTechniciansQueryParams, JirehTechnicianMapping, JirehTechnicianMappingView,
+    ExportTechniciansQueryParams, GovernanceDeleteTechnicianRequest,
+    GovernanceDeleteTechnicianResponse, JirehTechnicianMapping, JirehTechnicianMappingView,
     PriorOpenOrderHint, SaveJirehTechnicianMappingRequest, SetTechnicianActiveStatusRequest,
-    SetTechnicianDailyRoleRequest, Technician, TechnicianCategoryCount,
-    TechnicianDailyAvailability, TechnicianDailyAvailabilityQuery, TechnicianOpsCard,
+    SetTechnicianDailyRoleRequest, SyncTechJirehLinksResponse, Technician,
+    TechnicianCategoryCount, TechnicianChecklistDependency, TechnicianDailyAvailability,
+    TechnicianDailyAvailabilityQuery, TechnicianDailyDependency, TechnicianDependenciesReport,
+    TechnicianDependencyOrder, TechnicianJirehMappingDependency, TechnicianOpsCard,
     TechnicianOpsCardRow, TechnicianOpsFilterParams, TechnicianOpsKpis,
-    TechnicianOpsRealtimeResponse, TechnicianOrdersQueryParams, UpdateTechnicianRequest,
-    WorkOrder,
+    TechnicianOpsRealtimeResponse, TechnicianOrdersQueryParams, TechnicianRouteDependency,
+    UpdateTechnicianRequest, WorkOrder,
 };
 use crate::services::export_security::{
     acquire_export_permit, map_blocking_export_result, ExportCancelGuard,
@@ -679,18 +682,104 @@ pub async fn delete_technician(
 
     let mut tx = pool.begin().await.map_err(|e| crate::errors::db_err("delete_technician begin tx", e))?;
 
-    let history_count: i64 = sqlx::query_scalar(
-        "SELECT (SELECT COUNT(*) FROM technician_route_history WHERE technician_id = $1) + (SELECT COUNT(*) FROM technician_daily_assignments WHERE technician_id = $1)"
+    let route_history_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM technician_route_history WHERE technician_id = $1"
     )
     .bind(id)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|e| crate::errors::db_err("delete_technician check history", e))?;
+    .map_err(|e| crate::errors::db_err("delete_technician check route history", e))?;
 
-    if history_count > 0 {
+    let daily_assignments_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*) FROM technician_daily_assignments tda
+        WHERE tda.technician_id = $1
+          AND (
+              tda.role_source <> 'FREE'
+              OR NULLIF(TRIM(COALESCE(tda.assigned_category_code, '')), '') IS NOT NULL
+              OR tda.adjusted_quota IS NOT NULL
+              OR tda.shortage_justified = TRUE
+              OR EXISTS (
+                  SELECT 1 FROM technician_route_history trh
+                  WHERE trh.technician_id = tda.technician_id
+                    AND trh.route_date = tda.work_date
+              )
+          )
+        "#,
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("delete_technician check daily assignments", e))?;
+
+    if route_history_count + daily_assignments_count > 0 {
+        let wo_scope = build_technician_wo_scope(&auth_user);
+        let route_samples_sql = format!(
+            r#"
+            SELECT CASE
+                WHEN TRUE {wo_scope} THEN
+                    COALESCE(NULLIF(TRIM(wo.customer_code), ''), NULLIF(TRIM(wo.sequential), ''), 'OT')
+                    || ' (' || TO_CHAR(trh.route_date, 'DD/MM/YYYY') || ')'
+                ELSE
+                    'OT fuera de alcance (' || TO_CHAR(trh.route_date, 'DD/MM/YYYY') || ')'
+            END AS sample_label
+            FROM technician_route_history trh
+            JOIN work_orders wo ON wo.id = trh.work_order_id
+            WHERE trh.technician_id = $1
+            ORDER BY trh.route_date DESC, trh.created_at DESC
+            LIMIT 3
+            "#
+        );
+        let route_samples: Vec<String> = sqlx::query_scalar(&route_samples_sql)
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| crate::errors::db_err("delete_technician route samples", e))?;
+
+        let daily_samples: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT TO_CHAR(tda.work_date, 'DD/MM/YYYY')
+            FROM technician_daily_assignments tda
+            WHERE tda.technician_id = $1
+              AND (
+                  tda.role_source <> 'FREE'
+                  OR NULLIF(TRIM(COALESCE(tda.assigned_category_code, '')), '') IS NOT NULL
+                  OR tda.adjusted_quota IS NOT NULL
+                  OR tda.shortage_justified = TRUE
+              )
+            ORDER BY tda.work_date DESC
+            LIMIT 3
+            "#,
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("delete_technician daily samples", e))?;
+
+        let mut parts: Vec<String> = Vec::new();
+        if route_history_count > 0 {
+            let suffix = if route_samples.is_empty() {
+                String::new()
+            } else {
+                format!(" (ej. {})", route_samples.join(", "))
+            };
+            parts.push(format!("{route_history_count} evento(s) en historial de rutas{suffix}"));
+        }
+        if daily_assignments_count > 0 {
+            let suffix = if daily_samples.is_empty() {
+                String::new()
+            } else {
+                format!(" (fechas: {})", daily_samples.join(", "))
+            };
+            parts.push(format!("{daily_assignments_count} turno(s)/cuota(s) diarios{suffix}"));
+        }
+
         return Err((
             StatusCode::CONFLICT,
-            "No se puede eliminar este técnico porque registra historial de rutas o asignaciones diarias. Para conservar las métricas históricas, desactívalo en lugar de eliminarlo.".to_string(),
+            format!(
+                "No se puede eliminar este técnico porque registra {}. Para conservar las métricas históricas, desactívalo en lugar de eliminarlo.",
+                parts.join(" y ")
+            ),
         ));
     }
 
@@ -703,11 +792,57 @@ pub async fn delete_technician(
     .map_err(|e| crate::errors::db_err("delete_technician check checklists", e))?;
 
     if checklist_history_count > 0 {
+        let checklist_samples: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT TO_CHAR(ci.inspection_date, 'DD/MM/YYYY') || ' · ' || ci.template_name_snapshot
+            FROM checklist_inspections ci
+            WHERE ci.technician_id = $1
+               OR EXISTS (
+                   SELECT 1 FROM checklist_inspection_assistants cia
+                   WHERE cia.inspection_id = ci.id AND cia.technician_id = $1
+               )
+            ORDER BY ci.inspection_date DESC, ci.created_at DESC
+            LIMIT 2
+            "#,
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("delete_technician checklist samples", e))?;
+
+        let suffix = if checklist_samples.is_empty() {
+            String::new()
+        } else {
+            format!(" (ej. {})", checklist_samples.join(", "))
+        };
         return Err((
             StatusCode::CONFLICT,
-            "No se puede eliminar este técnico porque registra auditorías o checklists en su historial. Para preservar la trazabilidad, desactívalo en lugar de eliminarlo.".to_string(),
+            format!(
+                "No se puede eliminar este técnico porque registra {checklist_history_count} auditoría(s) o checklist(s) en su historial{suffix}. Para preservar la trazabilidad, desactívalo en lugar de eliminarlo."
+            ),
         ));
     }
+
+    // Limpiar únicamente filas vacías residuales ('FREE' sin categoría, tope, justificación ni historial)
+    sqlx::query(
+        r#"
+        DELETE FROM technician_daily_assignments tda
+        WHERE tda.technician_id = $1
+          AND tda.role_source = 'FREE'
+          AND NULLIF(TRIM(COALESCE(tda.assigned_category_code, '')), '') IS NULL
+          AND tda.adjusted_quota IS NULL
+          AND tda.shortage_justified = FALSE
+          AND NOT EXISTS (
+              SELECT 1 FROM technician_route_history trh
+              WHERE trh.technician_id = tda.technician_id
+                AND trh.route_date = tda.work_date
+          )
+        "#,
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("delete_technician cleanup empty daily", e))?;
 
     // Desvincular órdenes de trabajo programadas con este técnico
     sqlx::query!("UPDATE work_orders SET scheduled_technician_id = NULL WHERE scheduled_technician_id = $1", id)
@@ -1982,6 +2117,716 @@ pub async fn get_technician_orders(
     .map_err(|e| crate::errors::db_err("get_technician_orders", e))?;
 
     Ok(Json(orders))
+}
+
+#[derive(sqlx::FromRow)]
+struct TechDependencyMetaRow {
+    full_name: String,
+    code: Option<String>,
+    base_id: Option<Uuid>,
+    base_name: Option<String>,
+    is_active: bool,
+    crew_role: String,
+}
+
+pub async fn get_technician_dependencies(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<TechnicianDependenciesReport>, (StatusCode, String)> {
+    require_any_perm(
+        &auth_user,
+        &["can_view_catalog_technicians", "can_manage_catalog_technicians"],
+        "No tienes permiso para consultar los vínculos operativos de técnicos.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+
+    let tech = sqlx::query_as::<_, TechDependencyMetaRow>(
+        r#"
+        SELECT t.full_name, t.code, t.base_id, b.name AS base_name, t.is_active, t.crew_role
+        FROM technicians t
+        LEFT JOIN bases b ON b.id = t.base_id
+        WHERE t.id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_dependencies lookup", e))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
+
+    if !auth_user.all_bases && !auth_user.can_access_base(tech.base_id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "No tienes acceso a la base operativa de este técnico.".to_string(),
+        ));
+    }
+
+    let wo_scope = build_technician_wo_scope(&auth_user);
+
+    let counts_sql = format!(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE wo.scheduled_technician_id = $1 AND TRUE {wo_scope})::BIGINT AS scheduled_in_scope,
+            COUNT(*) FILTER (
+                WHERE (
+                    wo.resolved_jireh_tech_id = $1
+                    OR EXISTS (
+                        SELECT 1 FROM jireh_technician_mappings jtm
+                        WHERE jtm.technician_id = $1
+                          AND UPPER(TRIM(jtm.jireh_tech_name)) = UPPER(TRIM(COALESCE(wo.jireh_official_tech, '')))
+                    )
+                )
+                AND TRUE {wo_scope}
+            )::BIGINT AS jireh_in_scope,
+            COUNT(*) FILTER (
+                WHERE (
+                    wo.scheduled_technician_id = $1
+                    OR wo.resolved_jireh_tech_id = $1
+                    OR EXISTS (
+                        SELECT 1 FROM jireh_technician_mappings jtm
+                        WHERE jtm.technician_id = $1
+                          AND UPPER(TRIM(jtm.jireh_tech_name)) = UPPER(TRIM(COALESCE(wo.jireh_official_tech, '')))
+                    )
+                )
+                AND NOT (TRUE {wo_scope})
+            )::BIGINT AS hidden_out_of_scope
+        FROM work_orders wo
+        WHERE wo.scheduled_technician_id = $1
+           OR wo.resolved_jireh_tech_id = $1
+           OR EXISTS (
+               SELECT 1 FROM jireh_technician_mappings jtm
+               WHERE jtm.technician_id = $1
+                 AND UPPER(TRIM(jtm.jireh_tech_name)) = UPPER(TRIM(COALESCE(wo.jireh_official_tech, '')))
+           )
+        "#
+    );
+    let (scheduled_orders_count, jireh_linked_orders_count, hidden_scope_orders_count) =
+        sqlx::query_as::<_, (i64, i64, i64)>(&counts_sql)
+            .bind(id)
+            .fetch_one(pool.as_ref())
+            .await
+            .map_err(|e| crate::errors::db_err("get_technician_dependencies order counts", e))?;
+
+    let orders_sql = format!(
+        r#"
+        SELECT
+            wo.id,
+            wo.customer_code,
+            wo.sequential,
+            wo.customer_name,
+            wo.source_system,
+            b.name AS base_name,
+            CASE
+                WHEN wo.is_excluded_from_ense THEN 'Fuera de Área'
+                WHEN wo.resolved_tab = 'EJECUTADA' OR COALESCE(ms.code, '') = 'CERRADA_CONFIRMADA' THEN 'OT ejecutadas'
+                WHEN wo.resolved_tab = 'ANULADA' THEN 'Anuladas'
+                WHEN wo.resolved_tab = 'ABIERTA' AND wo.scheduled_technician_id IS NOT NULL THEN 'OT con técnicos'
+                WHEN wo.resolved_tab = 'ABIERTA' THEN 'Abiertas'
+                ELSE COALESCE(wo.resolved_tab, 'Todas')
+            END AS tab_bucket,
+            wo.resolved_tab,
+            wo.is_excluded_from_ense,
+            wo.jireh_official_status,
+            wo.jireh_official_tech,
+            wo.scheduled_date,
+            wo.scheduled_technician_id,
+            st.full_name AS scheduled_technician_name,
+            wo.resolved_jireh_tech_id,
+            CASE
+                WHEN wo.scheduled_technician_id = $1
+                 AND (
+                    wo.resolved_jireh_tech_id = $1
+                    OR EXISTS (
+                        SELECT 1 FROM jireh_technician_mappings jtm
+                        WHERE jtm.technician_id = $1
+                          AND UPPER(TRIM(jtm.jireh_tech_name)) = UPPER(TRIM(COALESCE(wo.jireh_official_tech, '')))
+                    )
+                 )
+                THEN 'AMBOS'
+                WHEN wo.scheduled_technician_id = $1 THEN 'PROGRAMADO'
+                ELSE 'HOMOLOGADO_JIREH'
+            END AS link_type
+        FROM work_orders wo
+        LEFT JOIN bases b ON b.id = wo.base_id
+        LEFT JOIN technicians st ON st.id = wo.scheduled_technician_id
+        LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
+        WHERE (
+            wo.scheduled_technician_id = $1
+            OR wo.resolved_jireh_tech_id = $1
+            OR EXISTS (
+                SELECT 1 FROM jireh_technician_mappings jtm
+                WHERE jtm.technician_id = $1
+                  AND UPPER(TRIM(jtm.jireh_tech_name)) = UPPER(TRIM(COALESCE(wo.jireh_official_tech, '')))
+            )
+        )
+        {wo_scope}
+        ORDER BY
+            CASE WHEN wo.resolved_tab = 'ABIERTA' AND NOT wo.is_excluded_from_ense THEN 0 ELSE 1 END ASC,
+            CASE WHEN wo.scheduled_technician_id = $1 THEN 0 ELSE 1 END ASC,
+            COALESCE(wo.scheduled_date, wo.order_date, wo.created_at::date) DESC
+        LIMIT 200
+        "#
+    );
+    let orders = sqlx::query_as::<_, TechnicianDependencyOrder>(&orders_sql)
+        .bind(id)
+        .fetch_all(pool.as_ref())
+        .await
+        .map_err(|e| crate::errors::db_err("get_technician_dependencies orders", e))?;
+
+    let route_sql = format!(
+        r#"
+        SELECT
+            trh.id,
+            trh.work_order_id,
+            CASE WHEN TRUE {wo_scope} THEN wo.customer_code ELSE NULL END AS customer_code,
+            CASE WHEN TRUE {wo_scope} THEN wo.sequential ELSE NULL END AS sequential,
+            CASE WHEN TRUE {wo_scope} THEN wo.customer_name ELSE 'Orden en ámbito restringido' END AS customer_name,
+            CASE WHEN TRUE {wo_scope} THEN wo.source_system ELSE NULL END AS source_system,
+            CASE
+                WHEN NOT (TRUE {wo_scope}) THEN 'Ámbito restringido'
+                WHEN wo.is_excluded_from_ense THEN 'Fuera de Área'
+                WHEN wo.resolved_tab = 'EJECUTADA' OR COALESCE(ms.code, '') = 'CERRADA_CONFIRMADA' THEN 'OT ejecutadas'
+                WHEN wo.resolved_tab = 'ANULADA' THEN 'Anuladas'
+                WHEN wo.resolved_tab = 'ABIERTA' AND wo.scheduled_technician_id IS NOT NULL THEN 'OT con técnicos'
+                WHEN wo.resolved_tab = 'ABIERTA' THEN 'Abiertas'
+                ELSE COALESCE(wo.resolved_tab, 'Todas')
+            END AS tab_bucket,
+            trh.route_date,
+            trh.outcome,
+            trh.mct_label_snapshot,
+            trh.is_valid,
+            NOT (TRUE {wo_scope}) AS masked_scope
+        FROM technician_route_history trh
+        JOIN work_orders wo ON wo.id = trh.work_order_id
+        LEFT JOIN mct_tracking_statuses ms ON ms.id = wo.mct_status_id
+        WHERE trh.technician_id = $1
+        ORDER BY trh.route_date DESC, trh.created_at DESC
+        LIMIT 100
+        "#
+    );
+    let route_history = sqlx::query_as::<_, TechnicianRouteDependency>(&route_sql)
+        .bind(id)
+        .fetch_all(pool.as_ref())
+        .await
+        .map_err(|e| crate::errors::db_err("get_technician_dependencies routes", e))?;
+
+    let route_history_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM technician_route_history WHERE technician_id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_dependencies route count", e))?;
+
+    let daily_assignments = sqlx::query_as::<_, TechnicianDailyDependency>(
+        r#"
+        SELECT
+            tda.id,
+            tda.work_date,
+            tda.assigned_category_code,
+            tda.role_source,
+            tda.adjusted_quota,
+            tda.shortage_justified,
+            tda.shortage_justification_note
+        FROM technician_daily_assignments tda
+        WHERE tda.technician_id = $1
+          AND (
+              tda.role_source <> 'FREE'
+              OR NULLIF(TRIM(COALESCE(tda.assigned_category_code, '')), '') IS NOT NULL
+              OR tda.adjusted_quota IS NOT NULL
+              OR tda.shortage_justified = TRUE
+              OR EXISTS (
+                  SELECT 1 FROM technician_route_history trh
+                  WHERE trh.technician_id = tda.technician_id
+                    AND trh.route_date = tda.work_date
+              )
+          )
+        ORDER BY tda.work_date DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(id)
+    .fetch_all(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_dependencies daily", e))?;
+
+    let (daily_assignments_count, cleanable_free_daily_count) = sqlx::query_as::<_, (i64, i64)>(
+        r#"
+        SELECT
+            COUNT(*) FILTER (
+                WHERE tda.role_source <> 'FREE'
+                   OR NULLIF(TRIM(COALESCE(tda.assigned_category_code, '')), '') IS NOT NULL
+                   OR tda.adjusted_quota IS NOT NULL
+                   OR tda.shortage_justified = TRUE
+                   OR EXISTS (
+                       SELECT 1 FROM technician_route_history trh
+                       WHERE trh.technician_id = tda.technician_id
+                         AND trh.route_date = tda.work_date
+                   )
+            )::BIGINT AS real_daily_cnt,
+            COUNT(*) FILTER (
+                WHERE tda.role_source = 'FREE'
+                  AND NULLIF(TRIM(COALESCE(tda.assigned_category_code, '')), '') IS NULL
+                  AND tda.adjusted_quota IS NULL
+                  AND tda.shortage_justified = FALSE
+                  AND NOT EXISTS (
+                      SELECT 1 FROM technician_route_history trh
+                      WHERE trh.technician_id = tda.technician_id
+                        AND trh.route_date = tda.work_date
+                  )
+            )::BIGINT AS free_empty_cnt
+        FROM technician_daily_assignments tda
+        WHERE tda.technician_id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_one(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_dependencies daily counts", e))?;
+
+    let checklists = sqlx::query_as::<_, TechnicianChecklistDependency>(
+        r#"
+        SELECT
+            ci.id,
+            ci.template_name_snapshot,
+            ci.inspection_date,
+            ci.result_status,
+            ci.score_pct::DOUBLE PRECISION AS score_pct,
+            CASE
+                WHEN ci.technician_id = $1 THEN 'TITULAR'
+                ELSE 'AUXILIAR'
+            END AS role_in_checklist
+        FROM checklist_inspections ci
+        WHERE ci.technician_id = $1
+           OR EXISTS (
+               SELECT 1 FROM checklist_inspection_assistants cia
+               WHERE cia.inspection_id = ci.id
+                 AND cia.technician_id = $1
+           )
+        ORDER BY ci.inspection_date DESC, ci.created_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(id)
+    .fetch_all(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_dependencies checklists", e))?;
+
+    let checklists_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT (
+            (SELECT COUNT(*) FROM checklist_inspections WHERE technician_id = $1)
+            + (SELECT COUNT(*) FROM checklist_inspection_assistants WHERE technician_id = $1)
+        )
+        "#,
+    )
+    .bind(id)
+    .fetch_one(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_dependencies checklist count", e))?;
+
+    let jireh_mappings = sqlx::query_as::<_, TechnicianJirehMappingDependency>(
+        r#"
+        SELECT
+            jtm.id,
+            jtm.jireh_tech_name,
+            COALESCE(
+                (
+                    SELECT COUNT(*)::BIGINT
+                    FROM work_orders wo
+                    WHERE UPPER(TRIM(COALESCE(wo.jireh_official_tech, ''))) = UPPER(TRIM(jtm.jireh_tech_name))
+                ),
+                0
+            ) AS linked_orders_count
+        FROM jireh_technician_mappings jtm
+        WHERE jtm.technician_id = $1
+        ORDER BY linked_orders_count DESC, jtm.jireh_tech_name ASC
+        "#,
+    )
+    .bind(id)
+    .fetch_all(pool.as_ref())
+    .await
+    .map_err(|e| crate::errors::db_err("get_technician_dependencies jtm", e))?;
+
+    let jireh_mappings_count = jireh_mappings.len() as i64;
+
+    let mut blocking_reasons: Vec<String> = Vec::new();
+    if route_history_count > 0 {
+        blocking_reasons.push(format!(
+            "Registra {route_history_count} evento(s) en historial diario de rutas (protegido por integridad)."
+        ));
+    }
+    if daily_assignments_count > 0 {
+        blocking_reasons.push(format!(
+            "Registra {daily_assignments_count} turno(s) o ajuste(s) de cuota diaria (protegido por integridad)."
+        ));
+    }
+    if checklists_count > 0 {
+        blocking_reasons.push(format!(
+            "Registra {checklists_count} auditoría(s) o checklist(s) aplicado(s) (protegido para trazabilidad)."
+        ));
+    }
+    if hidden_scope_orders_count > 0 && !auth_user.all_systems {
+        blocking_reasons.push(format!(
+            "Tiene {hidden_scope_orders_count} orden(es) vinculada(s) en sistemas o bases fuera de tu alcance."
+        ));
+    }
+
+    let can_delete = route_history_count == 0
+        && daily_assignments_count == 0
+        && checklists_count == 0
+        && (auth_user.all_systems || hidden_scope_orders_count == 0);
+
+    Ok(Json(TechnicianDependenciesReport {
+        technician_id: id,
+        full_name: tech.full_name,
+        code: tech.code,
+        is_active: tech.is_active,
+        crew_role: tech.crew_role,
+        base_name: tech.base_name,
+        can_delete,
+        blocking_reasons,
+        scheduled_orders_count,
+        jireh_linked_orders_count,
+        route_history_count,
+        daily_assignments_count,
+        cleanable_free_daily_count,
+        checklists_count,
+        jireh_mappings_count,
+        hidden_scope_orders_count,
+        orders,
+        route_history,
+        daily_assignments,
+        checklists,
+        jireh_mappings,
+    }))
+}
+
+pub async fn sync_technician_jireh_links(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<SyncTechJirehLinksResponse>, (StatusCode, String)> {
+    require_governance_admin(
+        &auth_user,
+        "Solo usuarios de Gerencia / Gobernanza Global pueden limpiar vínculos JIREH residuales.",
+    )?;
+    let pool = crate::db::require_pool(&pool)?;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("sync_technician_jireh_links begin tx", e))?;
+
+    let tech_meta = sqlx::query_as::<_, (String, Option<Uuid>)>(
+        "SELECT full_name, base_id FROM technicians WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("sync_technician_jireh_links lookup", e))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
+
+    let res = sqlx::query(
+        r#"
+        UPDATE work_orders wo
+        SET resolved_jireh_tech_id = NULL
+        WHERE wo.resolved_jireh_tech_id = $1
+          AND NOT EXISTS (
+              SELECT 1 FROM jireh_technician_mappings jtm
+              WHERE jtm.technician_id = $1
+                AND UPPER(TRIM(jtm.jireh_tech_name)) = UPPER(TRIM(COALESCE(wo.jireh_official_tech, '')))
+          )
+        "#,
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("sync_technician_jireh_links update", e))?;
+
+    let cleared = res.rows_affected() as i64;
+    if cleared > 0 {
+        let details = format!(
+            "Se limpiaron {} referencia(s) residuales de JIREH apuntando al técnico '{}'.",
+            cleared, tech_meta.0
+        );
+        crate::audit::log_actor_event_tx(
+            &mut tx,
+            &auth_user,
+            crate::audit::ActivityEvent {
+                module: "GOBERNANZA",
+                action_type: "TECNICO_JIREH_HUERFANO_LIMPIO",
+                title: "Vínculo JIREH residual sincronizado",
+                details: Some(&details),
+                base_id: tech_meta.1,
+                target_label: Some(&tech_meta.0),
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("sync_technician_jireh_links commit", e))?;
+
+    let message = if cleared == 0 {
+        "No había referencias residuales pendientes de limpiar.".to_string()
+    } else {
+        format!(
+            "Se limpiaron {} vínculo(s) JIREH residuales de {}. Las órdenes y sus bitácoras permanecen intactas.",
+            cleared, tech_meta.0
+        )
+    };
+
+    Ok(Json(SyncTechJirehLinksResponse {
+        cleared_orders_count: cleared,
+        message,
+    }))
+}
+
+pub async fn governance_delete_technician(
+    State(pool): State<Option<Arc<PgPool>>>,
+    Extension(auth_user): Extension<AuthenticatedUser>,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<GovernanceDeleteTechnicianRequest>,
+) -> Result<Json<GovernanceDeleteTechnicianResponse>, (StatusCode, String)> {
+    require_governance_admin(
+        &auth_user,
+        "Solo usuarios de Gerencia / Gobernanza Global pueden ejecutar la depuración y eliminación definitiva de técnicos.",
+    )?;
+
+    let clean_reason = payload.reason.trim();
+    if clean_reason.chars().count() < 5 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Debes ingresar un motivo de eliminación de al menos 5 caracteres.".to_string(),
+        ));
+    }
+    if clean_reason.chars().count() > 500 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "El motivo de eliminación no debe exceder 500 caracteres.".to_string(),
+        ));
+    }
+
+    let pool = crate::db::require_pool(&pool)?;
+
+    super::settings::verify_gerente_password_or_log(
+        pool.as_ref(),
+        &auth_user,
+        &payload.confirm_password,
+        super::settings::GerenteAuthCheckOpts {
+            empty_error_msg: "Debes ingresar tu contraseña actual para confirmar la eliminación definitiva.",
+            reject_action_type: "TECNICO_PURGA_RECHAZADA",
+            reject_title: "Contraseña inválida al intentar eliminar técnico por Gobernanza",
+            reject_details: "El usuario de Gerencia intentó eliminar definitivamente un técnico, pero la contraseña ingresada no coincidió.",
+            incorrect_error_msg: "La contraseña ingresada es incorrecta. La eliminación fue cancelada.",
+        },
+    )
+    .await?;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::errors::db_err("governance_delete_technician begin tx", e))?;
+
+    let tech_row = sqlx::query_as::<_, (Option<String>, String, Option<Uuid>, Option<Uuid>, String, bool)>(
+        "SELECT code, full_name, base_id, contractor_id, crew_role, is_active FROM technicians WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("governance_delete_technician lookup", e))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "Técnico no encontrado.".to_string()))?;
+
+    let (tech_code, tech_name, tech_base_id, tech_contractor_id, tech_crew_role, tech_was_active) = tech_row;
+
+    let checklist_history_count: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM checklist_inspections WHERE technician_id = $1) + (SELECT COUNT(*) FROM checklist_inspection_assistants WHERE technician_id = $1)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("governance_delete_technician checklists", e))?;
+
+    if checklist_history_count > 0 {
+        return Err((
+            StatusCode::CONFLICT,
+            format!(
+                "Este técnico registra {} auditoría(s)/checklist(s) protegidas por trazabilidad. Para no alterar auditorías históricas, desactívalo en lugar de eliminarlo.",
+                checklist_history_count
+            ),
+        ));
+    }
+
+    #[derive(sqlx::FromRow, serde::Serialize)]
+    struct RouteArchiveRow {
+        id: Uuid,
+        work_order_id: Uuid,
+        customer_code: Option<String>,
+        sequential: Option<String>,
+        route_date: NaiveDate,
+        outcome: String,
+        mct_label_snapshot: Option<String>,
+        notes: Option<String>,
+        is_valid: bool,
+    }
+
+    let route_archive = sqlx::query_as::<_, RouteArchiveRow>(
+        r#"
+        SELECT
+            trh.id, trh.work_order_id, wo.customer_code, wo.sequential,
+            trh.route_date, trh.outcome, trh.mct_label_snapshot, trh.notes, trh.is_valid
+        FROM technician_route_history trh
+        LEFT JOIN work_orders wo ON wo.id = trh.work_order_id
+        WHERE trh.technician_id = $1
+        ORDER BY trh.route_date DESC, trh.created_at DESC
+        "#,
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("governance_delete_technician route archive", e))?;
+
+    #[derive(sqlx::FromRow, serde::Serialize)]
+    struct DailyArchiveRow {
+        id: Uuid,
+        work_date: NaiveDate,
+        assigned_category_code: Option<String>,
+        role_source: String,
+        adjusted_quota: Option<i32>,
+        shortage_justified: bool,
+        shortage_justification_note: Option<String>,
+    }
+
+    let daily_archive = sqlx::query_as::<_, DailyArchiveRow>(
+        r#"
+        SELECT
+            id, work_date, assigned_category_code, role_source,
+            adjusted_quota, shortage_justified, shortage_justification_note
+        FROM technician_daily_assignments
+        WHERE technician_id = $1
+        ORDER BY work_date DESC
+        "#,
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("governance_delete_technician daily archive", e))?;
+
+    let jireh_mapping_names: Vec<String> = sqlx::query_scalar(
+        "SELECT jireh_tech_name FROM jireh_technician_mappings WHERE technician_id = $1 ORDER BY jireh_tech_name ASC",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("governance_delete_technician jtm", e))?;
+
+    let unlinked_sched = sqlx::query(
+        "UPDATE work_orders SET scheduled_technician_id = NULL WHERE scheduled_technician_id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("governance_delete_technician unlink sched", e))?
+    .rows_affected() as i64;
+
+    let cleared_jireh = sqlx::query(
+        "UPDATE work_orders SET resolved_jireh_tech_id = NULL WHERE resolved_jireh_tech_id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| crate::errors::db_err("governance_delete_technician unlink jireh", e))?
+    .rows_affected() as i64;
+
+    let removed_jireh_mappings = sqlx::query("DELETE FROM jireh_technician_mappings WHERE technician_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("governance_delete_technician delete jtm", e))?
+        .rows_affected() as i64;
+
+    let archived_route_events = sqlx::query("DELETE FROM technician_route_history WHERE technician_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("governance_delete_technician delete routes", e))?
+        .rows_affected() as i64;
+
+    let archived_daily_assignments = sqlx::query("DELETE FROM technician_daily_assignments WHERE technician_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("governance_delete_technician delete daily", e))?
+        .rows_affected() as i64;
+
+    sqlx::query("DELETE FROM technicians WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::errors::db_err("governance_delete_technician delete tech", e))?;
+
+    let details = format!(
+        "Eliminación definitiva por Gobernanza de '{}' (DNI: {}). Motivo: {}. OTs prog. desvinculadas: {}, vínculos JIREH limpiados: {}, rutas respaldadas en log: {}, turnos respaldados: {}, mapeos JIREH: {}. Todas las bitácoras de OTs y logs previos permanecen intactos.",
+        tech_name,
+        tech_code.as_deref().unwrap_or("SIN DNI"),
+        clean_reason,
+        unlinked_sched,
+        cleared_jireh,
+        archived_route_events,
+        archived_daily_assignments,
+        removed_jireh_mappings,
+    );
+
+    crate::audit::log_actor_event_tx(
+        &mut tx,
+        &auth_user,
+        crate::audit::ActivityEvent {
+            module: "GOBERNANZA",
+            action_type: "TECNICO_PURGADO_GOBERNANZA",
+            title: "Técnico eliminado definitivamente por Gobernanza",
+            details: Some(&details),
+            base_id: tech_base_id,
+            target_label: Some(&tech_name),
+            before_data: Some(serde_json::json!({
+                "id": id,
+                "code": &tech_code,
+                "full_name": &tech_name,
+                "base_id": tech_base_id,
+                "contractor_id": tech_contractor_id,
+                "crew_role": &tech_crew_role,
+                "is_active": tech_was_active,
+                "reason": clean_reason,
+                "jireh_mappings": jireh_mapping_names,
+                "route_history_snapshot": route_archive,
+                "daily_assignments_snapshot": daily_archive,
+            })),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::errors::db_err("governance_delete_technician commit", e))?;
+
+    Ok(Json(GovernanceDeleteTechnicianResponse {
+        success: true,
+        technician_id: id,
+        full_name: tech_name.clone(),
+        unlinked_scheduled_orders: unlinked_sched,
+        cleared_jireh_links: cleared_jireh,
+        archived_route_events,
+        archived_daily_assignments,
+        removed_jireh_mappings,
+        message: format!(
+            "Técnico '{}' eliminado definitivamente. Todas las órdenes, bitácoras y menciones previas permanecen intactas y el detalle de rutas/turnos quedó archivado en Logs de Actividad.",
+            tech_name
+        ),
+    }))
 }
 
 #[derive(sqlx::FromRow)]

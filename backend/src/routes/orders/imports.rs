@@ -357,6 +357,7 @@ pub async fn import_orders(
     }
 
     // Registrar lote de importación y auditoría dentro de la misma transacción
+    crate::db::sync_resolved_jireh_techs_all(&mut *tx).await?;
     let total_rows = parsed_orders.len();
     sqlx::query!(
         r#"
@@ -1168,7 +1169,7 @@ async fn upsert_commit_orders_chunk(
                 resolved_tab = EXCLUDED.resolved_tab,
                 resolved_category = COALESCE(EXCLUDED.resolved_category, work_orders.resolved_category),
                 resolved_sector_id = COALESCE(EXCLUDED.resolved_sector_id, work_orders.resolved_sector_id),
-                resolved_jireh_tech_id = COALESCE(EXCLUDED.resolved_jireh_tech_id, work_orders.resolved_jireh_tech_id),
+                resolved_jireh_tech_id = EXCLUDED.resolved_jireh_tech_id,
                 updated_at = CURRENT_TIMESTAMP
             RETURNING id, source_system, customer_code, sequential, jireh_official_status, resolved_tab, jireh_official_tech, (xmax = 0) AS inserted_new
             "#,

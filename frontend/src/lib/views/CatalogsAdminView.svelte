@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { formatIsoDate as formatDate } from '../dateFormat';
   import LazyView from '../LazyView.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ModalShell from '../components/ModalShell.svelte';
@@ -1524,8 +1525,21 @@
               {/snippet}
 
               {#snippet techActionButtons(t: Technician)}
-                {#if appSession.canManageCatTechs}
-                  <div class="inline-flex items-center gap-1 flex-shrink-0">
+                <div class="inline-flex items-center gap-1 flex-shrink-0">
+                  <button
+                    type="button"
+                    data-testid={`tech-dependencies-${t.id}`}
+                    onclick={() => void catalogsStore.openTechnicianDependencies(t)}
+                    class={`p-1.5 rounded transition-colors cursor-pointer ${
+                      appSession.isDarkMode
+                        ? 'text-slate-400 hover:bg-slate-800 hover:text-sky-300'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-sky-700'
+                    }`}
+                    title="Ver vínculos, OTs relacionadas e historial"
+                  >
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                  </button>
+                  {#if appSession.canManageCatTechs}
                     <button
                       type="button"
                       data-testid={`tech-toggle-status-${t.id}`}
@@ -1569,8 +1583,8 @@
                     >
                       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                     </button>
-                  </div>
-                {/if}
+                  {/if}
+                </div>
               {/snippet}
 
               <div class={`border rounded-lg p-4 sm:p-5 shadow-sm transition-colors duration-200 ${appSession.isDarkMode ? 'bg-[#0d1424] border-slate-800/80' : 'bg-white border-slate-200'}`}>
@@ -6353,6 +6367,481 @@
           {catalogsStore.isSavingCompanyRules ? 'Guardando...' : 'Guardar Reglas del Contrato'}
         </button>
       </div>
+  </ModalShell>
+{/if}
+
+<!-- MODAL: INSPECTOR DE VÍNCULOS E HISTORIAL DEL TÉCNICO -->
+{#if catalogsStore.techDependenciesModalOpen && catalogsStore.techDependenciesTarget}
+  {@const depTech = catalogsStore.techDependenciesTarget}
+  {@const rep = catalogsStore.techDependenciesReport}
+  <ModalShell
+    zIndexClass="z-50"
+    panelClass={`border rounded-2xl max-w-3xl w-full max-h-[86vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 ${
+      appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700/80 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+    }`}
+  >
+    <div class={`px-5 py-4 border-b flex items-start justify-between gap-3 flex-shrink-0 ${
+      appSession.isDarkMode ? 'border-slate-800 bg-[#090e1a]' : 'border-slate-200 bg-slate-50'
+    }`}>
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-sm font-bold truncate">{depTech.full_name}</h3>
+          <span class={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+            depTech.is_active
+              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+          }`}>
+            {depTech.is_active ? 'Activo' : 'Inactivo'}
+          </span>
+          <span class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 text-sky-400">
+            {depTech.crew_role || 'LIDER'}
+          </span>
+        </div>
+        <p class={`text-xs mt-1 ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+          DNI: <span class="font-mono">{depTech.code || 'SIN DNI'}</span> · {depTech.base_name || 'Sin Base'} · {depTech.contractor_name || 'Sin Empresa'}
+        </p>
+      </div>
+      <button
+        type="button"
+        onclick={catalogsStore.closeTechnicianDependencies}
+        class={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+          appSession.isDarkMode ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-500 hover:bg-slate-200 hover:text-slate-900'
+        }`}
+        aria-label="Cerrar"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="p-5 overflow-y-auto space-y-4 flex-1">
+      {#if catalogsStore.techDependenciesLoading}
+        <div class={`py-10 text-center text-xs ${appSession.isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+          Analizando OTs vinculadas, historial de rutas, turnos, checklists y homologaciones...
+        </div>
+      {:else if catalogsStore.techDependenciesError}
+        <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+          {catalogsStore.techDependenciesError}
+        </div>
+      {:else if rep}
+        {#if catalogsStore.techDependenciesBlockMessage || !rep.can_delete}
+          <div class={`rounded-xl border p-3.5 text-xs space-y-2 ${
+            appSession.isDarkMode ? 'border-amber-500/35 bg-amber-500/10 text-amber-100' : 'border-amber-300 bg-amber-50 text-amber-950'
+          }`}>
+            <div class="font-semibold flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-amber-400 flex-shrink-0"></span>
+              <span>Eliminación física bloqueada para preservar trazabilidad</span>
+            </div>
+            {#if catalogsStore.techDependenciesBlockMessage}
+              <p class="leading-relaxed opacity-95">{catalogsStore.techDependenciesBlockMessage}</p>
+            {/if}
+            {#if rep.blocking_reasons.length > 0}
+              <ul class="list-disc pl-5 space-y-0.5 text-[11px] opacity-90">
+                {#each rep.blocking_reasons as reason}
+                  <li>{reason}</li>
+                {/each}
+              </ul>
+            {/if}
+            <div class="pt-1 flex flex-wrap items-center gap-2">
+              {#if depTech.is_active && appSession.canManageCatTechs}
+                <button
+                  type="button"
+                  onclick={catalogsStore.switchToDeactivateFromDependencies}
+                  class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold transition cursor-pointer"
+                >
+                  Desactivar técnico en su lugar
+                </button>
+              {/if}
+              {#if rep.checklists_count === 0 && appSession.canManageGovernance}
+                <button
+                  type="button"
+                  data-testid="tech-gov-purge-toggle"
+                  onclick={() => { catalogsStore.govPurgeExpanded = !catalogsStore.govPurgeExpanded; }}
+                  class="px-3 py-1.5 rounded-lg border border-rose-500/50 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-semibold transition cursor-pointer"
+                >
+                  {catalogsStore.govPurgeExpanded ? 'Ocultar eliminación Gobernanza' : 'Eliminar definitivamente (Gobernanza)'}
+                </button>
+              {/if}
+            </div>
+            {#if rep.checklists_count === 0 && !appSession.canManageGovernance}
+              <p class="text-[11px] opacity-80 pt-1">
+                Si necesitas borrarlo definitivamente depurando rutas y turnos sin perder las bitácoras de OTs, solicítalo a un usuario con permiso <strong>Administrar Gobernanza Global (Gerencia)</strong>.
+              </p>
+            {/if}
+            {#if catalogsStore.govPurgeExpanded && rep.checklists_count === 0 && appSession.canManageGovernance}
+              <div class={`mt-2 rounded-xl border p-3.5 space-y-3 ${
+                appSession.isDarkMode ? 'border-rose-500/40 bg-[#090d16] text-slate-200' : 'border-rose-300 bg-white text-slate-800'
+              }`}>
+                <div class="text-xs font-bold text-rose-400">
+                  Depuración y Eliminación Definitiva (Gobernanza Global)
+                </div>
+                <p class="text-[11px] leading-relaxed opacity-90">
+                  Esta acción elimina a <strong>{depTech.full_name}</strong> del catálogo activo y depura sus <strong>{rep.route_history_count}</strong> evento(s) de ruta / <strong>{rep.daily_assignments_count}</strong> turno(s) diarios, pero <strong>conserva intactas todas las órdenes, sus bitácoras y menciones previas, el texto original de JIREH y un respaldo JSON forense en Logs de Actividad</strong>.
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label for="gov-purge-reason" class="block text-[11px] font-medium mb-1">Motivo obligatorio *</label>
+                    <input
+                      id="gov-purge-reason"
+                      type="text"
+                      maxlength="500"
+                      bind:value={catalogsStore.govPurgeReason}
+                      placeholder="Ej: Usuario temporal MCT depurado de catálogo..."
+                      class={`w-full px-2.5 py-1.5 rounded-lg border text-xs ${
+                        appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label for="gov-purge-password" class="block text-[11px] font-medium mb-1">Contraseña de Gobernanza *</label>
+                    <input
+                      id="gov-purge-password"
+                      type="password"
+                      autocomplete="current-password"
+                      bind:value={catalogsStore.govPurgePassword}
+                      placeholder="Confirma tu contraseña actual"
+                      class={`w-full px-2.5 py-1.5 rounded-lg border text-xs ${
+                        appSession.isDarkMode ? 'bg-[#0d1424] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                </div>
+                <div class="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={catalogsStore.isExecutingGovPurge || catalogsStore.govPurgeReason.trim().length < 5 || !catalogsStore.govPurgePassword}
+                    onclick={() => void catalogsStore.handleGovernanceDeleteTechnician()}
+                    class="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-bold transition cursor-pointer"
+                  >
+                    {catalogsStore.isExecutingGovPurge ? 'Eliminando...' : 'Confirmar Eliminación Definitiva'}
+                  </button>
+                </div>
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <div class={`rounded-xl border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            appSession.isDarkMode ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+          }`}>
+            <div>
+              <strong>Sin historial restrictivo:</strong> este técnico puede eliminarse de forma segura.
+              {#if rep.cleanable_free_daily_count > 0}
+                <span class="opacity-85"> Se limpiarán {rep.cleanable_free_daily_count} turno(s) vacío(s) sin ruta.</span>
+              {/if}
+            </div>
+            {#if appSession.canManageCatTechs}
+              <button
+                type="button"
+                onclick={() => { catalogsStore.closeTechnicianDependencies(); catalogsStore.handleDeleteTechnician(depTech); }}
+                class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold transition cursor-pointer"
+              >
+                Eliminar técnico
+              </button>
+            {/if}
+          </div>
+        {/if}
+
+        {#if rep.hidden_scope_orders_count > 0}
+          <div class={`rounded-lg border px-3 py-2 text-[11px] ${
+            appSession.isDarkMode ? 'border-slate-700 bg-slate-900/60 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-700'
+          }`}>
+            Además existen <strong>{rep.hidden_scope_orders_count}</strong> orden(es) en bases o sistemas externos fuera de tu alcance actual.
+          </div>
+        {/if}
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button
+            type="button"
+            onclick={() => { catalogsStore.techDependenciesTab = 'ordenes'; }}
+            class={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+              catalogsStore.techDependenciesTab === 'ordenes'
+                ? 'border-sky-500 bg-sky-500/10'
+                : appSession.isDarkMode ? 'border-slate-800 bg-[#080d18] hover:border-slate-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+            }`}
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] opacity-75">Órdenes vinculadas</span>
+              <span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-400">No bloquea</span>
+            </div>
+            <div class="text-base font-bold font-mono mt-0.5">{rep.orders.length}</div>
+            <div class="text-[10px] opacity-70 truncate">Prog: {rep.scheduled_orders_count} · JIREH: {rep.jireh_linked_orders_count}</div>
+          </button>
+
+          <button
+            type="button"
+            onclick={() => { catalogsStore.techDependenciesTab = 'rutas'; }}
+            class={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+              catalogsStore.techDependenciesTab === 'rutas'
+                ? 'border-sky-500 bg-sky-500/10'
+                : appSession.isDarkMode ? 'border-slate-800 bg-[#080d18] hover:border-slate-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+            }`}
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] opacity-75">Rutas y Turnos</span>
+              {#if rep.route_history_count + rep.daily_assignments_count > 0}
+                <span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400">Bloquea</span>
+              {/if}
+            </div>
+            <div class="text-base font-bold font-mono mt-0.5">{rep.route_history_count + rep.daily_assignments_count}</div>
+            <div class="text-[10px] opacity-70 truncate">Rutas: {rep.route_history_count} · Turnos: {rep.daily_assignments_count}</div>
+          </button>
+
+          <button
+            type="button"
+            onclick={() => { catalogsStore.techDependenciesTab = 'checklists'; }}
+            class={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+              catalogsStore.techDependenciesTab === 'checklists'
+                ? 'border-sky-500 bg-sky-500/10'
+                : appSession.isDarkMode ? 'border-slate-800 bg-[#080d18] hover:border-slate-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+            }`}
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] opacity-75">Checklists</span>
+              {#if rep.checklists_count > 0}
+                <span class="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400">Bloquea</span>
+              {/if}
+            </div>
+            <div class="text-base font-bold font-mono mt-0.5">{rep.checklists_count}</div>
+            <div class="text-[10px] opacity-70 truncate">Titular o auxiliar</div>
+          </button>
+
+          <button
+            type="button"
+            onclick={() => { catalogsStore.techDependenciesTab = 'homologaciones'; }}
+            class={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+              catalogsStore.techDependenciesTab === 'homologaciones'
+                ? 'border-sky-500 bg-sky-500/10'
+                : appSession.isDarkMode ? 'border-slate-800 bg-[#080d18] hover:border-slate-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+            }`}
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] opacity-75">Mapeos JIREH</span>
+              <span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-400">Se limpia</span>
+            </div>
+            <div class="text-base font-bold font-mono mt-0.5">{rep.jireh_mappings_count}</div>
+            <div class="text-[10px] opacity-70 truncate">Nombres externos</div>
+          </button>
+        </div>
+
+        {#if catalogsStore.techDependenciesTab === 'ordenes'}
+          <div class={`rounded-xl border px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+            appSession.isDarkMode ? 'border-slate-800 bg-[#080d18] text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-700'
+          }`}>
+            <span>
+              <strong>Nota:</strong> Las órdenes vinculadas son solo informativas y <strong>no impiden borrar</strong> al técnico (se desvinculan sin afectar OTs ni bitácoras).
+              {#if rep.jireh_mappings_count === 0 && rep.jireh_linked_orders_count > 0}
+                {' '}Existe un vínculo residual de JIREH sin mapeo activo.
+              {/if}
+            </span>
+            {#if rep.jireh_mappings_count === 0 && rep.jireh_linked_orders_count > 0 && appSession.canManageGovernance}
+              <button
+                type="button"
+                disabled={catalogsStore.isSyncingStaleJirehLinks}
+                onclick={() => void catalogsStore.handleSyncStaleJirehLinks()}
+                class="px-2.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-50 text-sky-400 text-[11px] font-semibold transition cursor-pointer flex-shrink-0"
+              >
+                {catalogsStore.isSyncingStaleJirehLinks ? 'Limpiando...' : 'Limpiar vínculo residual JIREH'}
+              </button>
+            {/if}
+          </div>
+          {#if rep.orders.length === 0}
+            <div class={`rounded-xl border p-4 text-center text-xs ${appSession.isDarkMode ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-500'}`}>
+              No hay órdenes dentro de tu alcance vinculadas directamente o por homologación JIREH a este técnico.
+            </div>
+          {:else}
+            <div class="space-y-2">
+              {#each rep.orders as ord (ord.id)}
+                <div class={`rounded-xl border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  appSession.isDarkMode ? 'border-slate-800 bg-[#080d18]' : 'border-slate-200 bg-slate-50'
+                }`}>
+                  <div class="min-w-0 space-y-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="font-mono font-bold text-[#0080FF]">#{ord.customer_code || ord.sequential || ord.id.slice(0, 8)}</span>
+                      <span class={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
+                        ord.tab_bucket === 'Anuladas'
+                          ? 'border-rose-500/30 bg-rose-500/10 text-rose-400'
+                          : ord.tab_bucket === 'OT ejecutadas'
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                            : ord.tab_bucket === 'Fuera de Área'
+                              ? 'border-slate-500/30 bg-slate-500/10 text-slate-400'
+                              : 'border-sky-500/30 bg-sky-500/10 text-sky-400'
+                      }`}>
+                        {ord.tab_bucket}
+                      </span>
+                      <span class={`text-[10px] px-2 py-0.5 rounded-full border ${
+                        ord.link_type === 'PROGRAMADO'
+                          ? 'border-emerald-500/30 text-emerald-400'
+                          : ord.link_type === 'AMBOS'
+                            ? 'border-sky-500/30 text-sky-400'
+                            : 'border-amber-500/30 text-amber-400'
+                      }`}>
+                        {ord.link_type === 'PROGRAMADO'
+                          ? 'Prog. interno'
+                          : ord.link_type === 'AMBOS'
+                            ? 'Prog. + JIREH'
+                            : 'Homologado JIREH'}
+                      </span>
+                      <span class="text-[10px] opacity-70">{ord.source_system}</span>
+                    </div>
+                    <div class="font-medium truncate">{ord.customer_name || 'Cliente sin nombre'}</div>
+                    <div class="text-[11px] opacity-75 flex flex-wrap gap-x-3 gap-y-0.5">
+                      {#if ord.jireh_official_tech}
+                        <span>JIREH: {ord.jireh_official_tech}</span>
+                      {/if}
+                      {#if ord.scheduled_technician_name}
+                        <span>Prog. interno: {ord.scheduled_technician_name}</span>
+                      {/if}
+                      {#if ord.scheduled_date}
+                        <span>Cita: {formatDate(ord.scheduled_date)}</span>
+                      {/if}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => catalogsStore.openOrderFromTechDependency(ord)}
+                    class="px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-[11px] font-semibold transition cursor-pointer flex-shrink-0"
+                  >
+                    Ver ficha
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {:else if catalogsStore.techDependenciesTab === 'rutas'}
+          <div class="space-y-3">
+            {#if rep.route_history.length === 0 && rep.daily_assignments.length === 0}
+              <div class={`rounded-xl border p-4 text-center text-xs ${appSession.isDarkMode ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-500'}`}>
+                Sin eventos en historial diario de rutas ni turnos registrados.
+              </div>
+            {/if}
+            {#if rep.route_history.length > 0}
+              <div class="space-y-1.5">
+                <div class="text-[11px] font-semibold uppercase tracking-wide opacity-75">Historial de rutas ({rep.route_history_count})</div>
+                {#each rep.route_history as rh (rh.id)}
+                  <div class={`rounded-xl border p-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    appSession.isDarkMode ? 'border-slate-800 bg-[#080d18]' : 'border-slate-200 bg-slate-50'
+                  }`}>
+                    <div class="min-w-0 space-y-0.5">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="font-mono font-semibold text-amber-400">{formatDate(rh.route_date)}</span>
+                        <span>·</span>
+                        {#if !rh.masked_scope}
+                          <span class="font-mono font-bold text-[#0080FF]">#{rh.customer_code || rh.sequential || rh.work_order_id.slice(0, 8)}</span>
+                        {:else}
+                          <span class="opacity-75">Orden en otro ámbito</span>
+                        {/if}
+                        <span class="text-[10px] px-2 py-0.5 rounded-full border border-slate-600/50">{rh.tab_bucket}</span>
+                        <span class="text-[10px] font-mono opacity-80">{rh.outcome}</span>
+                      </div>
+                      <div class="text-[11px] opacity-75 truncate">
+                        {rh.customer_name || ''}{rh.mct_label_snapshot ? ` · ${rh.mct_label_snapshot}` : ''}
+                      </div>
+                    </div>
+                    {#if !rh.masked_scope}
+                      <button
+                        type="button"
+                        onclick={() => catalogsStore.openOrderFromTechDependency({ id: rh.work_order_id, customer_code: rh.customer_code, sequential: rh.sequential })}
+                        class="px-2.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-[11px] font-semibold transition cursor-pointer"
+                      >
+                        Ver ficha
+                      </button>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {/if}
+            {#if rep.daily_assignments.length > 0}
+              <div class="space-y-1.5">
+                <div class="text-[11px] font-semibold uppercase tracking-wide opacity-75">Turnos / cuotas diarias ({rep.daily_assignments_count})</div>
+                {#each rep.daily_assignments as da (da.id)}
+                  <div class={`rounded-xl border p-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    appSession.isDarkMode ? 'border-slate-800 bg-[#080d18]' : 'border-slate-200 bg-slate-50'
+                  }`}>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-mono font-semibold text-sky-400">{formatDate(da.work_date)}</span>
+                      <span class="text-[10px] px-2 py-0.5 rounded-full border border-slate-600/50">{da.role_source}</span>
+                      {#if da.assigned_category_code}
+                        <span class="text-[11px] font-medium">{da.assigned_category_code}</span>
+                      {/if}
+                      {#if da.adjusted_quota !== null && da.adjusted_quota !== undefined}
+                        <span class="text-[11px] opacity-80">Tope: {da.adjusted_quota}</span>
+                      {/if}
+                      {#if da.shortage_justified}
+                        <span class="text-[10px] text-amber-400">Meta justificada{da.shortage_justification_note ? `: ${da.shortage_justification_note}` : ''}</span>
+                      {/if}
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {:else if catalogsStore.techDependenciesTab === 'checklists'}
+          {#if rep.checklists.length === 0}
+            <div class={`rounded-xl border p-4 text-center text-xs ${appSession.isDarkMode ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-500'}`}>
+              Este técnico no registra auditorías ni checklists aplicados.
+            </div>
+          {:else}
+            <div class="space-y-2">
+              {#each rep.checklists as ck (ck.id)}
+                <div class={`rounded-xl border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  appSession.isDarkMode ? 'border-slate-800 bg-[#080d18]' : 'border-slate-200 bg-slate-50'
+                }`}>
+                  <div>
+                    <div class="font-semibold">{ck.template_name_snapshot}</div>
+                    <div class="text-[11px] opacity-75">
+                      {formatDate(ck.inspection_date)} · Rol: {ck.role_in_checklist} · Estado: {ck.result_status}
+                    </div>
+                  </div>
+                  <span class="font-mono font-bold text-sky-400">{Number(ck.score_pct).toFixed(1)}%</span>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {:else if catalogsStore.techDependenciesTab === 'homologaciones'}
+          {#if rep.jireh_mappings.length === 0}
+            <div class={`rounded-xl border p-4 text-center text-xs ${appSession.isDarkMode ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-500'}`}>
+              Sin alias homologados desde JIREH / sistemas externos.
+            </div>
+          {:else}
+            <div class="space-y-2">
+              {#each rep.jireh_mappings as jm (jm.id)}
+                <div class={`rounded-xl border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  appSession.isDarkMode ? 'border-slate-800 bg-[#080d18]' : 'border-slate-200 bg-slate-50'
+                }`}>
+                  <div class="min-w-0">
+                    <div class="font-semibold truncate">{jm.jireh_tech_name}</div>
+                    <div class="text-[11px] opacity-75">{jm.linked_orders_count} orden(es) con este texto de origen</div>
+                  </div>
+                  {#if appSession.canManageGovernance}
+                    <button
+                      type="button"
+                      disabled={catalogsStore.unlinkingJirehMappingId === jm.id}
+                      onclick={() => void catalogsStore.unlinkJirehMappingFromDependencies(jm.id, jm.jireh_tech_name)}
+                      class="px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-rose-400 text-[11px] font-semibold transition cursor-pointer"
+                    >
+                      {catalogsStore.unlinkingJirehMappingId === jm.id ? 'Desvinculando...' : 'Desvincular'}
+                    </button>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      {/if}
+    </div>
+
+    <div class={`px-5 py-3 border-t flex items-center justify-end gap-2 flex-shrink-0 ${
+      appSession.isDarkMode ? 'border-slate-800 bg-[#090e1a]' : 'border-slate-200 bg-slate-50'
+    }`}>
+      <button
+        type="button"
+        onclick={catalogsStore.closeTechnicianDependencies}
+        class={`px-4 py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+          appSession.isDarkMode ? 'border-slate-700 hover:bg-slate-800 text-slate-300' : 'border-slate-300 hover:bg-slate-100 text-slate-700'
+        }`}
+      >
+        Cerrar
+      </button>
+    </div>
   </ModalShell>
 {/if}
 

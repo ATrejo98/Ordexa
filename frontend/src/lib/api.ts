@@ -12,6 +12,9 @@ import type {
   OperationSubcategory,
   Technician,
   TechnicianDailyAvailability,
+  TechnicianDependenciesReport,
+  GovernanceDeleteTechnicianResponse,
+  SyncTechJirehLinksResponse,
   ContractorCategoryLimitInput,
   ContractorQuotaGroupInput,
   Company,
@@ -1253,6 +1256,40 @@ export async function deleteTechnician(id: string): Promise<void> {
   },
     'Error al eliminar técnico'
   );
+}
+
+export async function fetchTechnicianDependencies(id: string): Promise<TechnicianDependenciesReport> {
+  const res = await fetch(
+    `${BASE_URL}/technicians/${id}/dependencies`,
+    undefined,
+    'Error al consultar los vínculos operativos del técnico'
+  );
+  return res.json();
+}
+
+export async function syncTechnicianJirehLinks(id: string): Promise<SyncTechJirehLinksResponse> {
+  const res = await fetch(
+    `${BASE_URL}/technicians/${id}/sync-jireh-links`,
+    { method: 'POST' },
+    'Error al limpiar vínculos JIREH residuales'
+  );
+  return res.json();
+}
+
+export async function governanceDeleteTechnician(
+  id: string,
+  payload: { reason: string; confirm_password: string }
+): Promise<GovernanceDeleteTechnicianResponse> {
+  const res = await fetch(
+    `${BASE_URL}/technicians/${id}/governance-delete`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Error al ejecutar eliminación definitiva por Gobernanza'
+  );
+  return res.json();
 }
 
 export async function updateTechnician(

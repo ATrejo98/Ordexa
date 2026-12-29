@@ -321,6 +321,10 @@ pub struct AddLogRequest {
     pub mct_status_code: Option<String>,
     pub scheduled_date: Option<NaiveDate>,
     pub scheduled_technician_id: Option<Uuid>,
+    #[serde(default)]
+    pub clear_technician: Option<bool>,
+    #[serde(default)]
+    pub clear_date: Option<bool>,
     pub was_in_route: Option<bool>,
     pub allow_exception: Option<bool>,
     pub exception_reason: Option<String>,

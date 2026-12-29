@@ -48,11 +48,14 @@ import {
   fetchSystemMappings,
   fetchSystems,
   fetchTargetFields,
+  fetchTechnicianDependencies,
   fetchTechnicians,
   fetchTechniciansDailyAvailability,
   fetchWarrantyRulesConfig,
+  governanceDeleteTechnician,
   purgeUnusedOrderTypes,
   purgeUnusedStatusMappings,
+  syncTechnicianJirehLinks,
   saveJirehBaseMapping,
   saveJirehColoniaMapping,
   saveJirehTechnicianMapping,
@@ -79,6 +82,7 @@ import {
   updateWarrantyPolicy,
   updateWarrantySchemeRule,
   uploadBrandLogo,
+  isIgnorableSessionOrAbortError,
   logStoreLoadError,
 } from '../api';
 import { formatIsoDate as formatDate } from '../dateFormat';
@@ -116,6 +120,7 @@ import type {
   TargetFieldDefinition,
   Technician,
   TechnicianDailyAvailability,
+  TechnicianDependenciesReport,
   WarrantyRulesConfigResponse,
   WarrantySchemeRule,
   WorkOrder,
@@ -362,6 +367,21 @@ export class CatalogsStore {
   statusTargetActive = $state<boolean>(false);
   statusObservation = $state<string>('');
   isUpdatingTechStatus = $state<boolean>(false);
+
+  techDependenciesModalOpen = $state<boolean>(false);
+  techDependenciesTarget = $state<Technician | null>(null);
+  techDependenciesReport = $state<TechnicianDependenciesReport | null>(null);
+  techDependenciesLoading = $state<boolean>(false);
+  techDependenciesError = $state<string | null>(null);
+  techDependenciesBlockMessage = $state<string | null>(null);
+  techDependenciesTab = $state<'ordenes' | 'rutas' | 'checklists' | 'homologaciones'>('ordenes');
+  unlinkingJirehMappingId = $state<string | null>(null);
+  isSyncingStaleJirehLinks = $state<boolean>(false);
+  govPurgeExpanded = $state<boolean>(false);
+  govPurgeReason = $state<string>('');
+  govPurgePassword = $state<string>('');
+  isExecutingGovPurge = $state<boolean>(false);
+  private techDependenciesSeq = 0;
 
   jirehMappingsLoading = $state<boolean>(false);
   jirehTechSearch = $state<string>('');
@@ -871,6 +891,20 @@ export class CatalogsStore {
     this.statusObservation = '';
     this.isUpdatingTechStatus = false;
     this.isExportingTechExcel = false;
+    this.techDependenciesSeq += 1;
+    this.techDependenciesModalOpen = false;
+    this.techDependenciesTarget = null;
+    this.techDependenciesReport = null;
+    this.techDependenciesLoading = false;
+    this.techDependenciesError = null;
+    this.techDependenciesBlockMessage = null;
+    this.techDependenciesTab = 'ordenes';
+    this.unlinkingJirehMappingId = null;
+    this.isSyncingStaleJirehLinks = false;
+    this.govPurgeExpanded = false;
+    this.govPurgeReason = '';
+    this.govPurgePassword = '';
+    this.isExecutingGovPurge = false;
     this.resetTechCatalogFilters();
     this.resetTechMappingFilters();
   }
@@ -2195,22 +2229,212 @@ export class CatalogsStore {
     }
   };
 
+  openTechnicianDependencies = async (
+    tech: Technician,
+    blockMessage: string | null = null
+  ): Promise<void> => {
+    if (!appSession.canViewCatTechs) return;
+    const reqSeq = ++this.techDependenciesSeq;
+    const reqGen = appSession.sessionGeneration;
+    this.techDependenciesTarget = tech;
+    this.techDependenciesModalOpen = true;
+    this.techDependenciesReport = null;
+    this.techDependenciesError = null;
+    this.techDependenciesBlockMessage = blockMessage;
+    this.techDependenciesLoading = true;
+    this.techDependenciesTab = 'ordenes';
+    this.isSyncingStaleJirehLinks = false;
+    this.govPurgeExpanded = false;
+    this.govPurgeReason = '';
+    this.govPurgePassword = '';
+    this.isExecutingGovPurge = false;
+    try {
+      const report = await fetchTechnicianDependencies(tech.id);
+      if (reqSeq !== this.techDependenciesSeq || reqGen !== appSession.sessionGeneration) return;
+      this.techDependenciesReport = report;
+      if (blockMessage) {
+        if (report.route_history_count > 0 || report.daily_assignments_count > 0) {
+          this.techDependenciesTab = 'rutas';
+        } else if (report.checklists_count > 0) {
+          this.techDependenciesTab = 'checklists';
+        } else if (report.orders.length > 0) {
+          this.techDependenciesTab = 'ordenes';
+        } else if (report.jireh_mappings.length > 0) {
+          this.techDependenciesTab = 'homologaciones';
+        }
+      } else if (report.orders.length > 0) {
+        this.techDependenciesTab = 'ordenes';
+      } else if (report.route_history_count > 0 || report.daily_assignments_count > 0) {
+        this.techDependenciesTab = 'rutas';
+      } else if (report.checklists_count > 0) {
+        this.techDependenciesTab = 'checklists';
+      } else if (report.jireh_mappings.length > 0) {
+        this.techDependenciesTab = 'homologaciones';
+      }
+    } catch (e: any) {
+      if (reqSeq !== this.techDependenciesSeq || reqGen !== appSession.sessionGeneration) return;
+      if (!isIgnorableSessionOrAbortError(e)) {
+        this.techDependenciesError = e?.message || 'No se pudieron consultar los vínculos del técnico.';
+      }
+    } finally {
+      if (reqSeq === this.techDependenciesSeq && reqGen === appSession.sessionGeneration) {
+        this.techDependenciesLoading = false;
+      }
+    }
+  };
+
+  closeTechnicianDependencies = (): void => {
+    this.techDependenciesSeq += 1;
+    this.techDependenciesModalOpen = false;
+    this.techDependenciesTarget = null;
+    this.techDependenciesReport = null;
+    this.techDependenciesLoading = false;
+    this.techDependenciesError = null;
+    this.techDependenciesBlockMessage = null;
+    this.unlinkingJirehMappingId = null;
+    this.isSyncingStaleJirehLinks = false;
+    this.govPurgeExpanded = false;
+    this.govPurgeReason = '';
+    this.govPurgePassword = '';
+    this.isExecutingGovPurge = false;
+  };
+
+  handleSyncStaleJirehLinks = async (): Promise<void> => {
+    if (!appSession.ensureCanManageGovernance('limpiar vínculos JIREH residuales')) return;
+    const targetTech = this.techDependenciesTarget;
+    if (!targetTech || this.isSyncingStaleJirehLinks) return;
+    this.isSyncingStaleJirehLinks = true;
+    try {
+      const res = await syncTechnicianJirehLinks(targetTech.id);
+      await this.loadJirehMappings();
+      await this.loadTechnicians();
+      emitDomainEvent('orders:reload');
+      appSession.showNotification(res.message, 'info', 'Vínculos Sincronizados');
+      await this.openTechnicianDependencies(targetTech, this.techDependenciesBlockMessage);
+    } catch (e: any) {
+      appSession.showNotification(e?.message || 'Error al sincronizar vínculos JIREH', 'error', 'Error');
+    } finally {
+      this.isSyncingStaleJirehLinks = false;
+    }
+  };
+
+  handleGovernanceDeleteTechnician = async (): Promise<void> => {
+    if (!appSession.ensureCanManageGovernance('eliminar definitivamente técnicos con historial')) return;
+    const targetTech = this.techDependenciesTarget;
+    if (!targetTech || this.isExecutingGovPurge) return;
+    const cleanReason = this.govPurgeReason.trim();
+    if (cleanReason.length < 5) {
+      appSession.showNotification(
+        'Ingresa un motivo de al menos 5 caracteres para la auditoría.',
+        'warning',
+        'Motivo Requerido'
+      );
+      return;
+    }
+    if (!this.govPurgePassword) {
+      appSession.showNotification(
+        'Ingresa tu contraseña de Gobernanza para confirmar.',
+        'warning',
+        'Contraseña Requerida'
+      );
+      return;
+    }
+    this.isExecutingGovPurge = true;
+    try {
+      const res = await governanceDeleteTechnician(targetTech.id, {
+        reason: cleanReason,
+        confirm_password: this.govPurgePassword,
+      });
+      this.closeTechnicianDependencies();
+      await this.loadTechnicians();
+      await this.loadBases();
+      await this.loadJirehMappings();
+      await this.loadMctDailyAvailability(this.mctAvailabilityDate, 'strip');
+      emitDomainEvent('orders:reload');
+      appSession.showNotification(res.message, 'success', 'Técnico Eliminado (Gobernanza)');
+    } catch (e: any) {
+      appSession.showNotification(
+        e?.message || 'No se pudo completar la eliminación por Gobernanza.',
+        'error',
+        'Error al Eliminar'
+      );
+    } finally {
+      this.isExecutingGovPurge = false;
+    }
+  };
+
+  openOrderFromTechDependency = (order: {
+    id: string;
+    customer_code?: string | null;
+    sequential?: string | null;
+  }): void => {
+    this.closeTechnicianDependencies();
+    emitDomainEvent('order:openById', {
+      orderId: order.id,
+      customerCode: order.customer_code || undefined,
+      sequential: order.sequential || undefined,
+    });
+  };
+
+  switchToDeactivateFromDependencies = (): void => {
+    const tech = this.techDependenciesTarget;
+    if (!tech) return;
+    this.closeTechnicianDependencies();
+    this.openToggleTechnicianStatus(tech);
+  };
+
+  unlinkJirehMappingFromDependencies = async (
+    mappingId: string,
+    jirehName: string
+  ): Promise<void> => {
+    if (!appSession.ensureCanManageGovernance('desvincular homologaciones externas')) return;
+    const targetTech = this.techDependenciesTarget;
+    if (!targetTech || this.unlinkingJirehMappingId) return;
+    this.unlinkingJirehMappingId = mappingId;
+    try {
+      await deleteJirehTechnicianMapping(mappingId);
+      await this.loadJirehMappings();
+      await this.loadTechnicians();
+      emitDomainEvent('orders:reload');
+      appSession.showNotification(
+        `Homologación externa "${jirehName}" desvinculada de ${targetTech.full_name}.`,
+        'info',
+        'Homologación Eliminada'
+      );
+      await this.openTechnicianDependencies(targetTech, this.techDependenciesBlockMessage);
+    } catch (e: any) {
+      appSession.showNotification(e?.message || 'Error al desvincular homologación', 'error', 'Error');
+    } finally {
+      this.unlinkingJirehMappingId = null;
+    }
+  };
+
   handleDeleteTechnician = (tech: Technician): void => {
     if (!appSession.ensureCanManageCatalog('technicians', 'eliminar técnicos')) return;
     appSession.requestDeleteConfirmation(
       '¿Eliminar Técnico de Campo?',
       `¿Confirmas la eliminación del técnico "${tech.full_name}" (DNI: ${tech.code || 'SIN DNI'})? Se desvinculará de las órdenes donde figure asignado.`,
       async () => {
-        await deleteTechnician(tech.id);
-        await this.loadTechnicians();
-        await this.loadBases();
-        await this.loadJirehMappings();
-        emitDomainEvent('orders:reload');
-        appSession.showNotification(
-          `Técnico "${tech.full_name}" eliminado del catálogo.`,
-          'success',
-          'Técnico Eliminado'
-        );
+        try {
+          await deleteTechnician(tech.id);
+          this.closeTechnicianDependencies();
+          await this.loadTechnicians();
+          await this.loadBases();
+          await this.loadJirehMappings();
+          emitDomainEvent('orders:reload');
+          appSession.showNotification(
+            `Técnico "${tech.full_name}" eliminado del catálogo.`,
+            'success',
+            'Técnico Eliminado'
+          );
+        } catch (err: any) {
+          const msg = err?.message || 'No se puede eliminar este técnico porque registra historial vinculado.';
+          if (err?.status === 409 || msg.includes('No se puede eliminar')) {
+            void this.openTechnicianDependencies(tech, msg);
+            return;
+          }
+          throw err;
+        }
       }
     );
   };

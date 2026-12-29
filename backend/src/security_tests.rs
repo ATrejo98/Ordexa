@@ -16846,3 +16846,821 @@ async fn technicians_v71_status_toggle_excel_and_historical_stats_e2e() {
         panic!("{}", e);
     }
 }
+
+#[tokio::test]
+async fn order_unassign_and_technician_dependencies_e2e() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("warn")
+        .with_test_writer()
+        .try_init();
+    let pool = connect_test_pool().await;
+    let role_guard = IsolatedPgRoleGuard::acquire(&pool, &["jantrar_app", "jantrar_migrator"]).await;
+    let tag = alpha_tag();
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL requerida");
+    let iso_db = format!("ordexa_unassign_dep_{}", tag.to_lowercase());
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", iso_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD aislada unassign/dep");
+
+    let res: Result<(), String> = async {
+        let mut adm_u = url::Url::parse(&base_url).map_err(|e| e.to_string())?;
+        adm_u.set_path(&format!("/{}", iso_db));
+        let mut app_u = adm_u.clone();
+        let admin_pool = create_pool(adm_u.as_str()).await.map_err(|e| e.to_string())?;
+        run_migrations(&admin_pool).await.map_err(|e| e.to_string())?;
+        sqlx::raw_sql(include_str!("../scripts/harden_pg_roles_and_audit.sql"))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let app_pw = format!("UnassignDep!{}", tag);
+        sqlx::raw_sql(&format!(
+            "ALTER ROLE jantrar_app WITH PASSWORD '{}';",
+            app_pw.replace('\'', "''")
+        ))
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let _ = app_u.set_username("jantrar_app");
+        let _ = app_u.set_password(Some(&app_pw));
+        let app_pool = create_pool(app_u.as_str()).await.map_err(|e| e.to_string())?;
+
+        let mut cfg = Config::from_env();
+        cfg.cookie_secure = false;
+        let router = crate::build_app_router(Some(Arc::new(app_pool.clone())), cfg)
+            .map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv_handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ('Contratista Dep', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let base_sps: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ('SPSU', 'SAN PEDRO SULA', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let base_other: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ('TEGU', 'TEGUCIGALPA', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query(
+            "INSERT INTO external_systems (code, name, is_active) VALUES ('JIREH_SPS', 'JIREH SPS', TRUE), ('OTRO_SYS', 'Otro Sistema', TRUE) ON CONFLICT (code) DO NOTHING",
+        )
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let tech_luis_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active) VALUES ('0501199200011', 'LUIS FERNANDO HERRERA', $1, $2, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(base_sps)
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let tech_mct_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active) VALUES ('0501199200022', 'MCT SPS', $1, $2, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(base_sps)
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let tech_blocked_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active) VALUES ('0501199200033', 'TECNICO BLOQUEADO RUTA', $1, $2, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(base_sps)
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Mapeo JIREH que vincula texto origen a MCT SPS
+        sqlx::query(
+            "INSERT INTO jireh_technician_mappings (jireh_tech_name, technician_id) VALUES ('SAN PEDRO SULA MESA DE CONTROL', $1)",
+        )
+        .bind(tech_mct_id)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Orden ANULADA con origen JIREH = SAN PEDRO SULA MESA DE CONTROL y prog interno = LUIS (y antes pasada luego a clear_technician)
+        let today = chrono::Utc::now().date_naive();
+        let order_anul_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, source_system, base_id,
+                jireh_sucursal, jireh_official_status, jireh_official_tech, resolved_jireh_tech_id,
+                scheduled_technician_id, scheduled_date, order_date, is_excluded_from_ense, resolved_tab
+            )
+            VALUES (
+                '20884', '000006084', 'SAMUEL ANTONIO CASTRO', 'REPARACION DE INTERNET',
+                'JIREH_SPS', $1, 'SAN PEDRO SULA', 'ANULADO',
+                'SAN PEDRO SULA MESA DE CONTROL', $2, $3, $4, $4, FALSE, 'ANULADA'
+            )
+            RETURNING id
+            "#,
+        )
+        .bind(base_sps)
+        .bind(tech_mct_id)
+        .bind(tech_luis_id)
+        .bind(today)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Simular fila residual de asignación AUTO_FIRST_ORDER en Luis + MCT SPS con una OT en OTRO_SYS
+        let order_foreign_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, source_system, base_id,
+                scheduled_technician_id, scheduled_date, order_date, is_excluded_from_ense, resolved_tab
+            )
+            VALUES ('99887', '000099887', 'CLIENTE SECRETO OTRO SYS', 'REPARACION', 'OTRO_SYS', $1, $2, $3, $3, FALSE, 'ABIERTA')
+            RETURNING id
+            "#,
+        )
+        .bind(base_sps)
+        .bind(tech_blocked_id)
+        .bind(today)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query(
+            "INSERT INTO technician_route_history (work_order_id, technician_id, route_date, outcome, mct_label_snapshot, is_valid) VALUES ($1, $2, $3, 'ASSIGNED', 'Confirmada', TRUE)",
+        )
+        .bind(order_foreign_id)
+        .bind(tech_blocked_id)
+        .bind(today)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Usuario gerencia y usuario sin permiso de catálogo / con alcance parcial
+        let ger_role: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE code = 'GERENCIA_ENSE' LIMIT 1")
+            .fetch_one(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let adm_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('UDEPADM', 'Admin Dep', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("UdepAdm#2026").map_err(|e| e.to_string())?)
+        .bind(ger_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let scoped_role: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('UDEP_SCOPED', 'Vista Scoped', 60, TRUE, '{\"can_view_catalogs_masters\":true,\"can_view_catalog_technicians\":true}') RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let scoped_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('UDEPSCOPED', 'Scoped SPS', $1, $2, FALSE, FALSE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("UdepScp#2026").map_err(|e| e.to_string())?)
+        .bind(scoped_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO user_bases (user_id, base_id) VALUES ($1, $2)")
+            .bind(scoped_uid)
+            .bind(base_sps)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO user_systems (user_id, system_id) SELECT $1, id FROM external_systems WHERE code = 'JIREH_SPS' LIMIT 1")
+            .bind(scoped_uid)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let other_base_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('UDEPTEGU', 'Scoped Tegu', $1, $2, FALSE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("UdepTeg#2026").map_err(|e| e.to_string())?)
+        .bind(scoped_role)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO user_bases (user_id, base_id) VALUES ($1, $2)")
+            .bind(other_base_uid)
+            .bind(base_other)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let (tok_adm, _) = create_user_session(&app_pool, adm_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_scp, _) = create_user_session(&app_pool, scoped_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_oth, _) = create_user_session(&app_pool, other_base_uid, None).await.map_err(|e| e.to_string())?;
+        let csrf_adm = derive_csrf_token(&tok_adm);
+        let ck_adm = format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok_adm, CSRF_COOKIE_NAME, csrf_adm);
+        let ck_scp = format!("{}={}", SESSION_COOKIE_NAME, tok_scp);
+        let ck_oth = format!("{}={}", SESSION_COOKIE_NAME, tok_oth);
+
+        let client = reqwest::Client::new();
+        let base_http = format!("http://{}", addr);
+
+        // 1) Asignar luego quitar técnico desde Ficha y Gestión (clear_technician=true, was_in_route=false)
+        let bad_conflict = client
+            .post(format!("{}/api/orders/{}/logs", base_http, order_anul_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .json(&json!({
+                "scheduled_technician_id": tech_luis_id,
+                "clear_technician": true,
+                "expected_version": 1
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if bad_conflict.status() != StatusCode::BAD_REQUEST {
+            return Err(format!("clear_technician + tech_id debió dar 400, dio {}", bad_conflict.status()));
+        }
+
+        // Simular fila diaria FREE residual en Luis para probar que no bloquea posterior borrado
+        sqlx::query(
+            "INSERT INTO technician_daily_assignments (technician_id, work_date, role_source, shortage_justified) VALUES ($1, $2, 'FREE', FALSE)",
+        )
+        .bind(tech_luis_id)
+        .bind(today)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Versión incorrecta debe fallar con 409 porque clear_technician muta la orden
+        let stale_ver = client
+            .post(format!("{}/api/orders/{}/logs", base_http, order_anul_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .json(&json!({
+                "clear_technician": true,
+                "was_in_route": false,
+                "expected_version": 999
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if stale_ver.status() != StatusCode::CONFLICT {
+            return Err(format!("clear_technician con version obsoleta debió dar 409, dio {}", stale_ver.status()));
+        }
+
+        // Desasignación válida limpia scheduled_technician_id en BD y registra título descriptivo
+        let clear_res = client
+            .post(format!("{}/api/orders/{}/logs", base_http, order_anul_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .json(&json!({
+                "clear_technician": true,
+                "clear_date": true,
+                "was_in_route": false,
+                "expected_version": 1
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if clear_res.status() != StatusCode::OK {
+            let st = clear_res.status();
+            let txt = clear_res.text().await.unwrap_or_default();
+            return Err(format!("clear_technician válido falló con {}: {}", st, txt));
+        }
+        let log_json: Value = clear_res.json().await.map_err(|e| e.to_string())?;
+        if log_json["title"].as_str() != Some("Retiro de técnico asignado") {
+            return Err(format!("Título inesperado al retirar técnico: {:?}", log_json["title"]));
+        }
+
+        let (sched_tech_after, sched_date_after): (Option<Uuid>, Option<chrono::NaiveDate>) =
+            sqlx::query_as("SELECT scheduled_technician_id, scheduled_date FROM work_orders WHERE id = $1")
+                .bind(order_anul_id)
+                .fetch_one(&app_pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        if sched_tech_after.is_some() || sched_date_after.is_some() {
+            return Err(format!(
+                "scheduled_technician_id y scheduled_date debieron quedar NULL, quedaron {:?} / {:?}",
+                sched_tech_after, sched_date_after
+            ));
+        }
+
+        // 2) Luis solo tiene fila residual 'FREE' vacía -> ahora DELETE /api/technicians/{id} debe limpiar esa fila y permitir 204
+        let del_luis = client
+            .delete(format!("{}/api/technicians/{}", base_http, tech_luis_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if del_luis.status() != StatusCode::NO_CONTENT {
+            let st = del_luis.status();
+            let txt = del_luis.text().await.unwrap_or_default();
+            return Err(format!("DELETE de técnico con solo fila FREE vacía debió dar 204, dio {}: {}", st, txt));
+        }
+
+        // 3) MCT SPS tiene orden 20884 en Anuladas vinculada vía HOMOLOGADO_JIREH ('SAN PEDRO SULA MESA DE CONTROL')
+        let dep_mct_res = client
+            .get(format!("{}/api/technicians/{}/dependencies", base_http, tech_mct_id))
+            .header("Cookie", &ck_adm)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if dep_mct_res.status() != StatusCode::OK {
+            return Err(format!("GET dependencies MCT falló con {}", dep_mct_res.status()));
+        }
+        let dep_mct: Value = dep_mct_res.json().await.map_err(|e| e.to_string())?;
+        if dep_mct["can_delete"].as_bool() != Some(true) {
+            return Err(format!("MCT sin rutas ni checklists debió permitir can_delete=true: {:?}", dep_mct));
+        }
+        let mct_orders = dep_mct["orders"].as_array().ok_or("orders array faltante")?;
+        if !mct_orders.iter().any(|o| {
+            o["customer_code"].as_str() == Some("20884")
+                && o["tab_bucket"].as_str() == Some("Anuladas")
+                && o["link_type"].as_str() == Some("HOMOLOGADO_JIREH")
+        }) {
+            return Err(format!("No apareció la OT 20884 en Anuladas bajo HOMOLOGADO_JIREH: {:?}", mct_orders));
+        }
+
+        // 4) Bloqueo de base externa (403) y enmascaramiento de sistema fuera de alcance en dependencies
+        let oth_res = client
+            .get(format!("{}/api/technicians/{}/dependencies", base_http, tech_blocked_id))
+            .header("Cookie", &ck_oth)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if oth_res.status() != StatusCode::FORBIDDEN {
+            return Err(format!("Usuario de otra base debió recibir 403 en dependencies, recibió {}", oth_res.status()));
+        }
+
+        let scp_res = client
+            .get(format!("{}/api/technicians/{}/dependencies", base_http, tech_blocked_id))
+            .header("Cookie", &ck_scp)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if scp_res.status() != StatusCode::OK {
+            return Err(format!("Scoped user SPS falló en dependencies: {}", scp_res.status()));
+        }
+        let scp_json: Value = scp_res.json().await.map_err(|e| e.to_string())?;
+        if scp_json["can_delete"].as_bool() != Some(false) {
+            return Err("Técnico con ruta debe reportar can_delete=false".to_string());
+        }
+        if scp_json["hidden_scope_orders_count"].as_i64() != Some(1) {
+            return Err(format!("hidden_scope_orders_count debió ser 1, fue {:?}", scp_json["hidden_scope_orders_count"]));
+        }
+        let routes_scp = scp_json["route_history"].as_array().ok_or("route_history faltante")?;
+        if routes_scp.is_empty()
+            || routes_scp[0]["masked_scope"].as_bool() != Some(true)
+            || routes_scp[0]["customer_code"].as_str().is_some()
+        {
+            return Err(format!("route_history debió enmascarar OT de sistema externo: {:?}", routes_scp));
+        }
+
+        // 5) Admin consulta dependencies y DELETE /api/technicians/{id} -> 409 con código de OT concreto
+        let adm_blk_res = client
+            .get(format!("{}/api/technicians/{}/dependencies", base_http, tech_blocked_id))
+            .header("Cookie", &ck_adm)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let adm_blk_json: Value = adm_blk_res.json().await.map_err(|e| e.to_string())?;
+        let adm_routes = adm_blk_json["route_history"].as_array().ok_or("admin routes faltante")?;
+        if adm_routes.is_empty() || adm_routes[0]["customer_code"].as_str() != Some("99887") {
+            return Err(format!("Admin no vio customer_code 99887 en route_history: {:?}", adm_routes));
+        }
+
+        let del_blk = client
+            .delete(format!("{}/api/technicians/{}", base_http, tech_blocked_id))
+            .header("Cookie", &ck_adm)
+            .header("X-CSRF-Token", &csrf_adm)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if del_blk.status() != StatusCode::CONFLICT {
+            return Err(format!("DELETE bloqueado por ruta debió dar 409, dio {}", del_blk.status()));
+        }
+        let del_blk_msg = del_blk.text().await.unwrap_or_default();
+        if !del_blk_msg.contains("99887") {
+            return Err(format!("Mensaje 409 debió incluir la OT ejemplo 99887, dijo: {}", del_blk_msg));
+        }
+
+        srv_handle.abort();
+        app_pool.close().await;
+        admin_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", iso_db))
+        .execute(&pool)
+        .await;
+    role_guard.restore().await;
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}
+
+#[tokio::test]
+async fn governance_delete_technician_preserving_logs_and_stale_jireh_sync_e2e() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("warn")
+        .with_test_writer()
+        .try_init();
+    let pool = connect_test_pool().await;
+    let role_guard = IsolatedPgRoleGuard::acquire(&pool, &["jantrar_app", "jantrar_migrator"]).await;
+    let tag = alpha_tag();
+
+    let base_url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("TEST_DATABASE_URL requerida");
+    let iso_db = format!("ordexa_gov_del_{}", tag.to_lowercase());
+    sqlx::query(&format!("CREATE DATABASE \"{}\"", iso_db))
+        .execute(&pool)
+        .await
+        .expect("crear BD aislada gov delete");
+
+    let res: Result<(), String> = async {
+        let mut adm_u = url::Url::parse(&base_url).map_err(|e| e.to_string())?;
+        adm_u.set_path(&format!("/{}", iso_db));
+        let mut app_u = adm_u.clone();
+        let admin_pool = create_pool(adm_u.as_str()).await.map_err(|e| e.to_string())?;
+        run_migrations(&admin_pool).await.map_err(|e| e.to_string())?;
+        sqlx::raw_sql(include_str!("../scripts/harden_pg_roles_and_audit.sql"))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let app_pw = format!("GovDel!{}", tag);
+        sqlx::raw_sql(&format!(
+            "ALTER ROLE jantrar_app WITH PASSWORD '{}';",
+            app_pw.replace('\'', "''")
+        ))
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let _ = app_u.set_username("jantrar_app");
+        let _ = app_u.set_password(Some(&app_pw));
+        let app_pool = create_pool(app_u.as_str()).await.map_err(|e| e.to_string())?;
+
+        let mut cfg = Config::from_env();
+        cfg.cookie_secure = false;
+        let router = crate::build_app_router(Some(Arc::new(app_pool.clone())), cfg)
+            .map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv_handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors (name, is_active) VALUES ('Cable net Broadband / Grupo Multicables', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let base_sps: Uuid = sqlx::query_scalar(
+            "INSERT INTO bases (code, name, is_active) VALUES ('GVSPS', 'SAN PEDRO SULA', TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let tech_mct_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active) VALUES ('0000000000000', 'MCT SPS', NULL, $1, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let tech_ck_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO technicians (code, full_name, base_id, contractor_id, crew_role, is_active) VALUES ('0501199300099', 'TECNICO CON AUDITORIA', $1, $2, 'LIDER', TRUE) RETURNING id",
+        )
+        .bind(base_sps)
+        .bind(contractor_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Usuario de Gobernanza Global (rango 100 + all_bases + all_systems + can_manage_governance)
+        let gov_role_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('GOV_PRUEBA', 'Gobernanza Prueba', 100, TRUE, '{\"can_view_governance\":true,\"can_manage_governance\":true,\"can_view_catalogs_masters\":true,\"can_view_catalog_technicians\":true,\"can_manage_catalog_technicians\":true,\"can_view_orders\":true}') RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let gov_pw = "GovPass#2026";
+        let gov_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('GOBERNANZATEST', 'Usuario Gobernanza', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password(gov_pw).map_err(|e| e.to_string())?)
+        .bind(gov_role_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Usuario Jefatura sin Gobernanza (rango 80, gestiona catálogo técnicos pero SIN permiso de Gobernanza)
+        let mgr_role_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO roles (code, name, hierarchy_rank, is_active, permissions) VALUES ('JEF_SIN_GOV', 'Jefatura Sin Gov', 80, TRUE, '{\"can_view_catalogs_masters\":true,\"can_view_catalog_technicians\":true,\"can_manage_catalog_technicians\":true}') RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let mgr_uid: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (username, full_name, password_hash, role_id, all_bases, all_systems, is_active, must_change_password) VALUES ('JEFSINGOV', 'Jefe Sin Gov', $1, $2, TRUE, TRUE, TRUE, FALSE) RETURNING id",
+        )
+        .bind(hash_password("JefePass#2026").map_err(|e| e.to_string())?)
+        .bind(mgr_role_id)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Crear órdenes con logs mencionando 'MCT SPS', una con vínculo huérfano resolved_jireh_tech_id (0 filas en jireh_technician_mappings)
+        let d1 = chrono::NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+        let d2 = chrono::NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let d3 = chrono::NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+
+        let wo_jireh_stale: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, source_system, base_id,
+                jireh_official_status, jireh_official_tech, resolved_jireh_tech_id,
+                order_date, is_excluded_from_ense, resolved_tab
+            )
+            VALUES ('41091', '000041091', 'ALMA LILIBETH RAMIREZ CRUZ', 'INSTALACION', 'JIREH_SPS', $1, 'TERMINADO', 'LUIS FERNANDO HERRERA', $2, $3, FALSE, 'EJECUTADA')
+            RETURNING id
+            "#,
+        )
+        .bind(base_sps)
+        .bind(tech_mct_id)
+        .bind(d3)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let wo_anul: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO work_orders (
+                customer_code, sequential, customer_name, order_type, source_system, base_id,
+                jireh_official_status, jireh_official_tech, order_date, is_excluded_from_ense, resolved_tab
+            )
+            VALUES ('20002', '000020002', 'CLIENTE ANULADA HIST', 'REPARACION', 'JIREH_SPS', $1, 'ANULADO', 'SAN PEDRO SULA MESA DE CONTROL', $2, FALSE, 'ANULADA')
+            RETURNING id
+            "#,
+        )
+        .bind(base_sps)
+        .bind(d2)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // Logs previos mencionando a MCT SPS en work_order_logs y system_activity_logs
+        sqlx::query(
+            "INSERT INTO work_order_logs (work_order_id, user_id, action_type, title, notes) VALUES ($1, $2, 'ASIGNACION', 'Asignación inicial', 'Asignado temporalmente a MCT SPS en pruebas'), ($3, $2, 'DESASIGNACION', 'Retiro de ruta', 'Retirado de MCT SPS antes de anulación')",
+        )
+        .bind(wo_jireh_stale)
+        .bind(gov_uid)
+        .bind(wo_anul)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO system_activity_logs (module, action_type, title, details, target_label) VALUES ('TECNICOS', 'EVENTO_PREVIO', 'Mención previa', 'MCT SPS participó en prueba de despacho', 'MCT SPS')",
+        )
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // 6 eventos de ruta UNASSIGNED_ROUTE + 3 turnos diarios (d1, d2, d3) como en la captura real
+        for (idx, dt) in [d1, d1, d2, d2, d3, d3].iter().enumerate() {
+            let wo_ref = if idx % 2 == 0 { wo_jireh_stale } else { wo_anul };
+            sqlx::query(
+                "INSERT INTO technician_route_history (work_order_id, technician_id, route_date, outcome, mct_label_snapshot, notes, is_valid) VALUES ($1, $2, $3, 'UNASSIGNED_ROUTE', 'Sin etiqueta', $4, TRUE) ON CONFLICT (work_order_id, technician_id, route_date) DO NOTHING",
+            )
+            .bind(wo_ref)
+            .bind(tech_mct_id)
+            .bind(*dt)
+            .bind(format!("Evento histórico MCT #{}", idx + 1))
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        for dt in [d1, d2, d3] {
+            sqlx::query(
+                "INSERT INTO technician_daily_assignments (technician_id, work_date, assigned_category_code, role_source) VALUES ($1, $2, 'INSTALACION', 'AUTO_FIRST_ORDER')",
+            )
+            .bind(tech_mct_id)
+            .bind(dt)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+
+        // Técnico con checklist finalizado debe seguir protegido incluso ante Gobernanza
+        let tpl_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO checklist_templates (code, name, category_tag, pass_score_pct, is_active) VALUES ('TPL_GOV_GUARD', 'Auditoria Guard', 'GENERAL', 80, TRUE) RETURNING id",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query(
+            "INSERT INTO checklist_inspections (template_id, template_name_snapshot, technician_id, technician_name_snapshot, inspector_user_id, inspector_name_snapshot, inspection_date, earned_points, max_points, score_pct, result_status, workflow_status) VALUES ($1, 'Auditoria Guard', $2, 'TECNICO CON AUDITORIA', $3, 'Usuario Gobernanza', $4, 100, 100, 100.00, 'APROBADO', 'FINALIZADA')",
+        )
+        .bind(tpl_id)
+        .bind(tech_ck_id)
+        .bind(gov_uid)
+        .bind(d3)
+        .execute(&admin_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let (tok_gov, _) = create_user_session(&app_pool, gov_uid, None).await.map_err(|e| e.to_string())?;
+        let (tok_mgr, _) = create_user_session(&app_pool, mgr_uid, None).await.map_err(|e| e.to_string())?;
+        let csrf_gov = derive_csrf_token(&tok_gov);
+        let csrf_mgr = derive_csrf_token(&tok_mgr);
+        let ck_gov = format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok_gov, CSRF_COOKIE_NAME, csrf_gov);
+        let ck_mgr = format!("{}={}; {}={}", SESSION_COOKIE_NAME, tok_mgr, CSRF_COOKIE_NAME, csrf_mgr);
+
+        let client = reqwest::Client::new();
+        let base_http = format!("http://{}", addr);
+
+        // 1) Jefe SIN Gobernanza no puede ejecutar sync-jireh-links ni governance-delete (403)
+        let denied_sync = client
+            .post(format!("{}/api/technicians/{}/sync-jireh-links", base_http, tech_mct_id))
+            .header("Cookie", &ck_mgr)
+            .header("X-CSRF-Token", &csrf_mgr)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if denied_sync.status() != StatusCode::FORBIDDEN {
+            return Err(format!("sync-jireh-links sin gobernanza debió dar 403, dio {}", denied_sync.status()));
+        }
+
+        let denied_purge = client
+            .post(format!("{}/api/technicians/{}/governance-delete", base_http, tech_mct_id))
+            .header("Cookie", &ck_mgr)
+            .header("X-CSRF-Token", &csrf_mgr)
+            .json(&json!({ "reason": "Intento sin gobernanza", "confirm_password": "JefePass#2026" }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if denied_purge.status() != StatusCode::FORBIDDEN {
+            return Err(format!("governance-delete sin gobernanza debió dar 403, dio {}", denied_purge.status()));
+        }
+
+        // 2) Usuario de Gobernanza limpia vínculo huérfano JIREH (JIREH: 1 con 0 mapeos -> 0)
+        let sync_res = client
+            .post(format!("{}/api/technicians/{}/sync-jireh-links", base_http, tech_mct_id))
+            .header("Cookie", &ck_gov)
+            .header("X-CSRF-Token", &csrf_gov)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if sync_res.status() != StatusCode::OK {
+            return Err(format!("sync-jireh-links con Gobernanza falló: {}", sync_res.status()));
+        }
+        let sync_json: Value = sync_res.json().await.map_err(|e| e.to_string())?;
+        if sync_json["cleared_orders_count"].as_i64() != Some(1) {
+            return Err(format!("sync-jireh-links debió limpiar 1 orden residual: {:?}", sync_json));
+        }
+
+        // 3) Borrado normal sigue bloqueado (409) preservando ON DELETE RESTRICT por rutas/turnos
+        let norm_del = client
+            .delete(format!("{}/api/technicians/{}", base_http, tech_mct_id))
+            .header("Cookie", &ck_gov)
+            .header("X-CSRF-Token", &csrf_gov)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if norm_del.status() != StatusCode::CONFLICT {
+            return Err(format!("DELETE normal con rutas debió dar 409, dio {}", norm_del.status()));
+        }
+
+        // 4) Contraseña inválida en governance-delete falla y audita; motivo corto da 400
+        let bad_pw = client
+            .post(format!("{}/api/technicians/{}/governance-delete", base_http, tech_mct_id))
+            .header("Cookie", &ck_gov)
+            .header("X-CSRF-Token", &csrf_gov)
+            .json(&json!({ "reason": "Depurar MCT SPS", "confirm_password": "WrongPassword!" }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if bad_pw.status().is_success() {
+            return Err("Contraseña incorrecta no debió autorizar governance-delete".to_string());
+        }
+
+        // 5) Técnico con checklist finalizado sigue protegido (409) incluso en governance-delete
+        let ck_guard = client
+            .post(format!("{}/api/technicians/{}/governance-delete", base_http, tech_ck_id))
+            .header("Cookie", &ck_gov)
+            .header("X-CSRF-Token", &csrf_gov)
+            .json(&json!({ "reason": "Intentar borrar técnico con checklist", "confirm_password": gov_pw }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if ck_guard.status() != StatusCode::CONFLICT {
+            return Err(format!("Técnico con checklist debió dar 409 incluso en Gobernanza, dio {}", ck_guard.status()));
+        }
+
+        // 6) Gobernanza ejecuta governance-delete sobre MCT SPS -> 200 OK y conserva OTs + bitácoras + menciones
+        let purge_res = client
+            .post(format!("{}/api/technicians/{}/governance-delete", base_http, tech_mct_id))
+            .header("Cookie", &ck_gov)
+            .header("X-CSRF-Token", &csrf_gov)
+            .json(&json!({ "reason": "Usuario temporal MCT ya no requerido en catálogo", "confirm_password": gov_pw }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if purge_res.status() != StatusCode::OK {
+            let st = purge_res.status();
+            let txt = purge_res.text().await.unwrap_or_default();
+            return Err(format!("governance-delete válido falló con {}: {}", st, txt));
+        }
+        let purge_json: Value = purge_res.json().await.map_err(|e| e.to_string())?;
+        if purge_json["success"].as_bool() != Some(true)
+            || purge_json["archived_daily_assignments"].as_i64() != Some(3)
+        {
+            return Err(format!("Respuesta inesperada de governance-delete: {:?}", purge_json));
+        }
+
+        // Verificar eliminación del catálogo y preservación íntegra de órdenes, bitácoras y auditoría inmutable
+        let tech_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM technicians WHERE id = $1)")
+            .bind(tech_mct_id)
+            .fetch_one(&app_pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        if tech_exists {
+            return Err("MCT SPS debió quedar eliminado de technicians".to_string());
+        }
+
+        let wo_logs_preserved: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM work_order_logs WHERE notes ILIKE '%MCT SPS%'",
+        )
+        .fetch_one(&app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if wo_logs_preserved != 2 {
+            return Err(format!("Se esperaban 2 menciones preservadas en work_order_logs, hubo {}", wo_logs_preserved));
+        }
+
+        let origin_txt: Option<String> = sqlx::query_scalar(
+            "SELECT jireh_official_tech FROM work_orders WHERE id = $1",
+        )
+        .bind(wo_anul)
+        .fetch_one(&app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if origin_txt.as_deref() != Some("SAN PEDRO SULA MESA DE CONTROL") {
+            return Err(format!("Texto original de JIREH debió conservarse intacto: {:?}", origin_txt));
+        }
+
+        let gov_audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM system_activity_logs WHERE action_type = 'TECNICO_PURGADO_GOBERNANZA' AND target_label = 'MCT SPS'",
+        )
+        .fetch_one(&app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let prior_mentions: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM system_activity_logs WHERE target_label = 'MCT SPS'",
+        )
+        .fetch_one(&app_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if gov_audit_count != 1 || prior_mentions < 2 {
+            return Err(format!("Logs de Gobernanza/menciones incompletos: gov={} total_mct={}", gov_audit_count, prior_mentions));
+        }
+
+        srv_handle.abort();
+        app_pool.close().await;
+        admin_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", iso_db))
+        .execute(&pool)
+        .await;
+    role_guard.restore().await;
+    if let Err(e) = res {
+        panic!("{}", e);
+    }
+}
